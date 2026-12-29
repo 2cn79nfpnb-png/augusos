@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus Shift 图形应用 · 异构任务调度面板（GTK3，V1.0.0 原型）。"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for p in (os.path.normpath(os.path.join(HERE, "..", "lib", "augusos")), "/usr/local/lib/augusos"):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk  # noqa: E402
+except Exception as exc:  # noqa: BLE001
+    print("augus-shift-gui 需要 GTK3：%s" % exc, file=sys.stderr)
+    raise SystemExit(1)
+import shift_engine as se  # noqa: E402
+
+APP_TITLE = "Augus Shift · 异构任务调度"
+VERSION = se.VERSION
+CSS = b"""
+window.shift { background-color: rgba(13, 15, 27, 0.97); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
+.title { font-size: 26px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.68); }
+.panel { background-color: rgba(255,255,255,0.065); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 14px 16px; }
+.card { background-color: rgba(255,255,255,0.055); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; padding: 10px 12px; }
+.hint { font-size: 12px; color: rgba(235,235,245,0.60); }
+.card-title { font-size: 15px; font-weight: 700; color: #EAF2FF; }
+.card-meta { font-size: 12px; color: rgba(225,235,250,0.68); }
+.result { font-size: 13px; color: #D8ECFF; }
+.err { font-size: 13px; color: #FF8A80; }
+"""
+
+
+class ShiftWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title=APP_TITLE)
+        self.set_wmclass("augus-shift", "AugusOS-Shift")
+        self.get_style_context().add_class("shift")
+        self.set_default_size(800, 660)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, "set_margin_" + side)(22)
+        self.add(root)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t = Gtk.Label(label="⚡ Augus Shift 异构任务调度", xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label="%s · 分析任务画像，决定在 CPU 或 GPU 上运行，并记录真实耗时" % VERSION, xalign=0)
+        s.get_style_context().add_class("subtitle")
+        col.pack_start(t, False, False, 0); col.pack_start(s, False, False, 0)
+        head.pack_start(col, True, True, 0)
+        self.btn_refresh = Gtk.Button(); self.btn_refresh.set_label("🔄 刷新")
+        self.btn_refresh.connect("clicked", lambda *_: self.refresh())
+        head.pack_end(self.btn_refresh, False, False, 0)
+        root.pack_start(head, False, False, 0)
+
+        self.status_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.status_label.get_style_context().add_class("panel")
+        root.pack_start(self.status_label, False, False, 0)
+
+        # 任务控制面板
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        panel.get_style_context().add_class("panel")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.combo = Gtk.ComboBoxText()
+        for w in ("hash", "matmul", "textindex"):
+            self.combo.append_text(w)
+        self.combo.set_active(1)
+        self.size_entry = Gtk.Entry()
+        self.size_entry.set_placeholder_text("规模 size（留空用默认）")
+        self.btn_analyze = Gtk.Button(); self.btn_analyze.set_label("🔍 分析")
+        self.btn_analyze.connect("clicked", self.on_analyze)
+        self.btn_run = Gtk.Button(); self.btn_run.set_label("▶ 运行")
+        self.btn_run.connect("clicked", self.on_run)
+        self.btn_bench = Gtk.Button(); self.btn_bench.set_label("🧪 基准测试")
+        self.btn_bench.connect("clicked", self.on_bench)
+        row.pack_start(self.combo, False, False, 0)
+        row.pack_start(self.size_entry, True, True, 0)
+        row.pack_start(self.btn_analyze, False, False, 0)
+        row.pack_start(self.btn_run, False, False, 0)
+        row.pack_start(self.btn_bench, False, False, 0)
+        panel.pack_start(row, False, False, 0)
+        self.result = Gtk.Label(label="选择一个负载，点击「分析」查看决策，或「运行」真实执行。", xalign=0, wrap=True)
+        self.result.get_style_context().add_class("result")
+        panel.pack_start(self.result, False, False, 0)
+        root.pack_start(panel, False, False, 0)
+
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sw.add(self.cards)
+        root.pack_start(sw, True, True, 0)
+
+        tip = Gtk.Label(
+            label="内置负载：hash（CPU 长任务）、matmul（规则并行矩阵，有 CUDA/PyTorch 时才可走 GPU）、textindex（分支文本索引）。\n"
+                  "本原型不做“GPU 模拟 CPU”的通用翻译；GPU 不可用时自动回退 CPU 并在记录中说明原因。",
+            xalign=0, wrap=True)
+        tip.get_style_context().add_class("hint")
+        root.pack_end(tip, False, False, 0)
+        self.refresh()
+
+    def _selected(self):
+        w = self.combo.get_active_text()
+        if w not in ("hash", "matmul", "textindex"):
+            w = "matmul"
+        raw = str(self.size_entry.get_text()).strip()
+        size = int(raw) if raw.isdigit() and int(raw) > 0 else None
+        return w, size
+
+    def on_analyze(self, *_):
+        w, size = self._selected()
+        try:
+            d = se.decide(w, size)
+        except Exception as exc:  # noqa: BLE001
+            self.result.set_text("分析失败：%s" % exc); return
+        self.result.set_text("🔍 %s(size=%s)：建议 %s ｜ %s ｜ 预计收益 ×%.1f" % (
+            w, d["features"]["size"], d["backend"].upper(), d["reason"], d["estimated_gain"]))
+
+    def on_run(self, *_):
+        w, size = self._selected()
+        try:
+            j = se.run_workload(w, size, "auto")
+        except Exception as exc:  # noqa: BLE001
+            self.result.set_text("执行失败：%s" % exc); return
+        self.result.set_text("✅ %s(size=%s) → %s 后端，耗时 %.2f ms ｜ %s" % (
+            w, j["size"], j["backend_used"], j["elapsed_ms"], j["reason"]))
+        self.refresh()
+
+    def on_bench(self, *_):
+        try:
+            r = se.bench()
+        except Exception as exc:  # noqa: BLE001
+            self.result.set_text("基准测试失败：%s" % exc); return
+        self.result.set_text("🧪 已完成 3 项真实基准：" + "；".join(
+            "%s %.2fms" % (j["workload"], j["elapsed_ms"]) for j in r["jobs"]))
+        self.refresh()
+
+    def _clear_cards(self):
+        for child in list(self.cards.get_children()):
+            self.cards.remove(child)
+
+    def refresh(self):
+        st = se.status()
+        gpu = "✅ " + st["gpu"]["detail"] if st["gpu"]["available"] else "— 未检测到 CUDA/PyTorch（GPU 负载将回退 CPU）"
+        self.status_label.set_text("CPU：%s（%s 核） ｜ GPU：%s\n策略：%s" % (
+            st["cpu"]["model"], st["cpu"]["cores"], gpu, st["policy_note"]))
+        self._clear_cards()
+        hist = st["history"]
+        if not hist:
+            empty = Gtk.Label(label="暂无任务历史。点击「运行」或「基准测试」开始。", xalign=0, wrap=True)
+            empty.get_style_context().add_class("hint")
+            self.cards.pack_start(empty, False, False, 6)
+        for j in hist:
+            self.cards.pack_start(self._make_card(j), False, False, 0)
+
+    def _make_card(self, j):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        card.get_style_context().add_class("card")
+        icon = "🟢" if j.get("backend_used") == "gpu" else "🔵"
+        title = Gtk.Label(label="%s %s · size=%s · %s · %.2f ms" % (
+            icon, j.get("workload"), j.get("size"), j.get("backend_used"), j.get("elapsed_ms", 0.0)), xalign=0)
+        title.get_style_context().add_class("card-title")
+        meta = Gtk.Label(label="请求=%s ｜ GPU可用=%s ｜ %s ｜ %s" % (
+            j.get("requested_backend"), "是" if j.get("gpu_available") else "否", j.get("ts"), j.get("reason")),
+            xalign=0, wrap=True)
+        meta.get_style_context().add_class("card-meta")
+        card.pack_start(title, False, False, 0); card.pack_start(meta, False, False, 0)
+        return card
+
+
+def main():
+    win = ShiftWindow()
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🗣️ Augus 语令
+Comment=中文自然语言指令台：预览、执行、撤销
+Exec=/usr/local/bin/augus-lingo-gui
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

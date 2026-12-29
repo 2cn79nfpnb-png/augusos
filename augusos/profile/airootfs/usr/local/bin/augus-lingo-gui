@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus 语令图形应用 · 中文自然语言指令台（GTK3，V1.0.0 原型）：预览 → 确认执行 → 撤销。"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for p in (os.path.normpath(os.path.join(HERE, "..", "lib", "augusos")), "/usr/local/lib/augusos"):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk  # noqa: E402
+except Exception as exc:  # noqa: BLE001
+    print("augus-lingo-gui 需要 GTK3：%s" % exc, file=sys.stderr)
+    raise SystemExit(1)
+import lingo_engine as le  # noqa: E402
+
+APP_TITLE = "Augus 语令 · 中文系统指令台"
+VERSION = le.VERSION
+CSS = b"""
+window.lingo { background-color: rgba(13, 15, 27, 0.97); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
+.title { font-size: 26px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.68); }
+.panel { background-color: rgba(255,255,255,0.065); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 14px 16px; }
+.plan-card { background-color: rgba(120, 170, 255, 0.10); border: 1px solid rgba(140, 190, 255, 0.30); border-radius: 14px; padding: 11px 13px; }
+.plan-title { font-size: 15px; font-weight: 700; color: #EAF4FF; }
+.plan-detail { font-size: 12px; color: rgba(225,236,250,0.74); }
+.plan-undo { font-size: 12px; color: #9BE7B0; }
+.hint { font-size: 12px; color: rgba(235,235,245,0.58); }
+.msg { font-size: 13px; color: #D8ECFF; }
+.err { font-size: 13px; color: #FF8A80; }
+.ok { font-size: 13px; color: #8EEB9E; }
+"""
+
+
+class LingoWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title=APP_TITLE)
+        self.set_wmclass("augus-lingo", "AugusOS-Lingo")
+        self.get_style_context().add_class("lingo")
+        self.set_default_size(820, 680)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+        self.current_plan_id = None
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, "set_margin_" + side)(22)
+        self.add(root)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t = Gtk.Label(label="🗣️ Augus 语令", xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label="%s · 用中文直接操作电脑：先预览动作，确认后执行，可撤销" % VERSION, xalign=0)
+        s.get_style_context().add_class("subtitle")
+        col.pack_start(t, False, False, 0); col.pack_start(s, False, False, 0)
+        head.pack_start(col, True, True, 0)
+        self.btn_undo = Gtk.Button(); self.btn_undo.set_label("↩️ 撤销上一步")
+        self.btn_undo.connect("clicked", self.on_undo)
+        head.pack_end(self.btn_undo, False, False, 0)
+        root.pack_start(head, False, False, 0)
+
+        # 输入区
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.get_style_context().add_class("panel")
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.entry = Gtk.Entry()
+        self.entry.set_placeholder_text("用中文说，例如：打开深色模式，然后开启帧生成")
+        self.entry.connect("activate", lambda *_: self.on_preview())
+        self.btn_preview = Gtk.Button(); self.btn_preview.set_label("👀 预览")
+        self.btn_preview.connect("clicked", lambda *_: self.on_preview())
+        self.btn_exec = Gtk.Button(); self.btn_exec.set_label("✅ 执行")
+        self.btn_exec.connect("clicked", lambda *_: self.on_execute())
+        self.btn_exec.set_sensitive(False)
+        row.pack_start(self.entry, True, True, 0)
+        row.pack_start(self.btn_preview, False, False, 0)
+        row.pack_start(self.btn_exec, False, False, 0)
+        box.pack_start(row, False, False, 0)
+        self.msg = Gtk.Label(label="输入一条中文指令，点击「预览」查看将要执行的动作；确认后点击「执行」。", xalign=0, wrap=True)
+        self.msg.get_style_context().add_class("msg")
+        box.pack_start(self.msg, False, False, 0)
+        root.pack_start(box, False, False, 0)
+
+        # 预览卡片
+        self.preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        root.pack_start(self.preview_box, False, False, 0)
+
+        # 消息/结果
+        self.result = Gtk.Label(label="", xalign=0, wrap=True)
+        self.result.get_style_context().add_class("msg")
+        root.pack_start(self.result, False, False, 0)
+
+        # 最近撤销栈
+        self.history_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.add(self.history_box)
+        root.pack_start(sw, True, True, 0)
+
+        tip = Gtk.Label(
+            label="本地规则中文指令，不联网、不调用 API；未匹配到内置动作会明确拒绝，不会假装执行。\n"
+                  "可撤销：主题、模式、帧生成、区域模拟、冰封（解冻即撤销）；不可撤销：应用启动、Shift 负载、解冻。\n"
+                  "区域模拟是软件级地区画像，不改变真实公网出口 IP，不能替代 VPN。",
+            xalign=0, wrap=True)
+        tip.get_style_context().add_class("hint")
+        root.pack_end(tip, False, False, 0)
+        self.refresh_stack()
+
+    def _clear_box(self, box):
+        for child in list(box.get_children()):
+            box.remove(child)
+
+    def refresh_stack(self):
+        self._clear_box(self.history_box)
+        recs = le.list_undo()
+        head = Gtk.Label(label="↩️ 可撤销记录（最近 5 条）", xalign=0)
+        head.get_style_context().add_class("hint")
+        self.history_box.pack_start(head, False, False, 0)
+        recs = list(reversed(recs))[:5]
+        if not recs:
+            e = Gtk.Label(label="撤销栈为空。执行一个可撤销动作后会出现在这里。", xalign=0, wrap=True)
+            e.get_style_context().add_class("hint")
+            self.history_box.pack_start(e, False, False, 0)
+        for r in recs:
+            mark = {"available": "🟢 可撤销", "partial": "🟠 部分撤销失败", "undone": "⚪ 已撤销"}.get(r.get("status"), r.get("status"))
+            lab = Gtk.Label(label="%s  %s  %s  ｜ %s" % (mark, r.get("ts", ""), r.get("id", ""), r.get("label", "")), xalign=0, wrap=True)
+            lab.get_style_context().add_class("hint")
+            self.history_box.pack_start(lab, False, False, 0)
+
+    def on_preview(self):
+        text = str(self.entry.get_text()).strip()
+        self._clear_box(self.preview_box)
+        self.current_plan_id = None
+        self.btn_exec.set_sensitive(False)
+        self.result.set_text("")
+        r = le.preview(text)
+        if not r.get("ok"):
+            self.msg.set_text("❌ " + r.get("error", "无法解析").split("\n")[0])
+            return
+        plan = r["plan"]
+        self.current_plan_id = plan["plan_id"]
+        self.btn_exec.set_sensitive(True)
+        self.msg.set_text("📋 已生成预览（计划 %s）：尚未执行任何操作。确认后点击「执行」。" % plan["plan_id"])
+        for a in plan["actions"]:
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            card.get_style_context().add_class("plan-card")
+            title = Gtk.Label(label="%d. %s" % (a.get("index", 0), a.get("title", "")), xalign=0, wrap=True)
+            title.get_style_context().add_class("plan-title")
+            detail = Gtk.Label(label=a.get("detail", ""), xalign=0, wrap=True)
+            detail.get_style_context().add_class("plan-detail")
+            undo = Gtk.Label(label="↩️ " + a.get("undo_hint", ""), xalign=0, wrap=True)
+            undo.get_style_context().add_class("plan-undo")
+            card.pack_start(title, False, False, 0)
+            card.pack_start(detail, False, False, 0)
+            card.pack_start(undo, False, False, 0)
+            self.preview_box.pack_start(card, False, False, 0)
+        for n in plan.get("notes") or []:
+            note = Gtk.Label(label=n, xalign=0, wrap=True)
+            note.get_style_context().add_class("hint")
+            self.preview_box.pack_start(note, False, False, 0)
+
+    def on_execute(self):
+        if not self.current_plan_id:
+            self.msg.set_text("请先点击「预览」生成动作卡，确认后再执行。")
+            return
+        pid = self.current_plan_id
+        res = le.execute(pid)
+        self.current_plan_id = None
+        self.btn_exec.set_sensitive(False)
+        self.result.set_text(le.format_execution(res))
+        if res.get("ok"):
+            self.msg.set_text("✅ 已执行计划 %s" % pid)
+        else:
+            self.msg.set_text("❌ 执行未完成：%s" % res.get("error", "失败"))
+        self.refresh_stack()
+
+    def on_undo(self):
+        res = le.undo()
+        self.result.set_text(le.format_undo(res))
+        if res.get("ok"):
+            self.msg.set_text("↩️ 已撤销上一步")
+        else:
+            self.msg.set_text("❌ " + res.get("error", "撤销失败"))
+        self.refresh_stack()
+
+
+def main():
+    win = LingoWindow()
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

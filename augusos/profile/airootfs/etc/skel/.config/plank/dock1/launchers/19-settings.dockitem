@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=⚙️ Augus 设置
+Comment=统一设置中心（外观/性能/五模式/AI/区域/语令）
+Exec=/usr/local/bin/augus-settings
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

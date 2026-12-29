@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🧮 计算器
+Comment=Augus OS Dock
+Exec=gnome-calculator
+Icon=org.gnome.Calculator
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

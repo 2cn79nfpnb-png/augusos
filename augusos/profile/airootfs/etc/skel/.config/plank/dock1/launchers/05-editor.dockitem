@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=📝 文本编辑器
+Comment=Augus OS Dock
+Exec=gnome-text-editor %U
+Icon=org.gnome.TextEditor
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

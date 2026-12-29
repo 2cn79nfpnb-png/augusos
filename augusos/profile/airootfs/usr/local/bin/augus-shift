@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus Shift · 异构任务调度 CLI（V1.0.0 原型）。"""
+import argparse
+import json
+import os
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for p in (os.path.normpath(os.path.join(HERE, "..", "lib", "augusos")), "/usr/local/lib/augusos"):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+import shift_engine as se  # noqa: E402
+
+VERSION = se.VERSION
+
+
+def cmd_status(args):
+    st = se.status()
+    if args.json:
+        print(json.dumps(st, ensure_ascii=False, indent=2)); return 0
+    print("⚡ Augus Shift 异构任务调度 · %s" % VERSION)
+    print("  CPU：%s（%s 核，负载 %s）" % (st["cpu"]["model"], st["cpu"]["cores"],
+          " ".join("%.2f" % x for x in st["cpu"]["loadavg"]) or "—"))
+    print("  GPU：%s" % ("✅ " + st["gpu"]["detail"] if st["gpu"]["available"] else "— " + st["gpu"]["detail"]))
+    print("  策略：%s" % st["policy_note"])
+    t = st["totals"]
+    print("  累计任务：%s（CPU %s / GPU %s）总耗时 %.1f ms" % (
+        t.get("jobs", 0), t.get("cpu_jobs", 0), t.get("gpu_jobs", 0), t.get("ms", 0.0)))
+    print("  最近任务：")
+    for j in st["history"][:5]:
+        print("    %s %s(size=%s) → %s · %.2f ms · %s" % (
+            "🟢" if j["backend_used"] == "gpu" else "🔵", j["workload"], j["size"],
+            j["backend_used"], j["elapsed_ms"], j["reason"]))
+    if not st["history"]:
+        print("    （暂无记录，运行 augus-shift bench）")
+    return 0
+
+
+def cmd_analyze(args):
+    try:
+        d = se.decide(args.workload, args.size, forced=args.backend)
+    except Exception as exc:  # noqa: BLE001
+        print("分析失败：%s" % exc, file=sys.stderr); return 1
+    if args.json:
+        print(json.dumps(d, ensure_ascii=False, indent=2)); return 0
+    f = d["features"]
+    print("⚡ 负载画像：%s（size=%s）—— %s" % (f["name"], f["size"], f["kind"]))
+    print("  并行度≈%.2f · 分支=%s · 算术强度=%s · 传输=%s" % (
+        f["parallel_ratio"], f["branchiness"], f["arithmetic_intensity"], f["transfer_per_op"]))
+    print("  GPU 后端：%s" % ("可用" if d["gpu_available"] else "不可用"))
+    print("  决策：%s（%s）｜预计收益：×%.1f" % (d["backend"].upper(), d["reason"], d["estimated_gain"]))
+    return 0
+
+
+def cmd_run(args):
+    try:
+        j = se.run_workload(args.workload, args.size, backend=args.backend)
+    except Exception as exc:  # noqa: BLE001
+        print("执行失败：%s" % exc, file=sys.stderr); return 1
+    if args.json:
+        print(json.dumps(j, ensure_ascii=False, indent=2)); return 0
+    print("⚡ 已执行 %s（size=%s）→ %s 后端，耗时 %.2f ms（请求=%s）" % (
+        j["workload"], j["size"], j["backend_used"], j["elapsed_ms"], j["requested_backend"]))
+    print("  决策理由：%s" % j["reason"])
+    print("  数据：%s" % json.dumps(j["detail"], ensure_ascii=False))
+    return 0
+
+
+def cmd_bench(args):
+    try:
+        r = se.bench()
+    except Exception as exc:  # noqa: BLE001
+        print("基准测试失败：%s" % exc, file=sys.stderr); return 1
+    if args.json:
+        print(json.dumps(r, ensure_ascii=False, indent=2)); return 0
+    print("⚡ Augus Shift 基准测试（真实执行，无 GPU 时不伪造 GPU 数据）")
+    for j in r["jobs"]:
+        print("  %s %-9s size=%-4s %-4s %9.2f ms  %s" % (
+            "🟢" if j["backend_used"] == "gpu" else "🔵", j["workload"], j["size"],
+            j["backend_used"], j["elapsed_ms"], j["reason"]))
+    return 0
+
+
+def cmd_list(args):
+    st = se.load_state()
+    if args.json:
+        print(json.dumps(st.get("history") or [], ensure_ascii=False, indent=2)); return 0
+    hist = st.get("history") or []
+    if not hist:
+        print("暂无任务记录")
+    for j in hist:
+        print("%s %s  %s  %s  %.2f ms" % (j["ts"], j["id"], j["workload"], j["backend_used"], j["elapsed_ms"]))
+    return 0
+
+
+def cmd_gui(args):
+    for cand in (os.path.join(HERE, "augus-shift-gui"), shutil.which("augus-shift-gui")):
+        if cand and os.path.exists(cand):
+            os.execv(cand, [cand])
+    print("找不到 augus-shift-gui", file=sys.stderr); return 1
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="augus-shift", description="Augus Shift 异构任务调度：分析并在 CPU/GPU 之间选择真实后端")
+    sub = ap.add_subparsers(dest="cmd")
+    p = sub.add_parser("status", help="CPU/GPU 状态与最近任务"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("analyze", help="分析负载并给出 CPU/GPU 决策（不执行）")
+    p.add_argument("workload", choices=("hash", "matmul", "textindex"))
+    p.add_argument("--size", type=int); p.add_argument("--backend", choices=("auto", "cpu", "gpu"), default="auto")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("run", help="调度并执行一个负载")
+    p.add_argument("workload", choices=("hash", "matmul", "textindex"))
+    p.add_argument("--size", type=int); p.add_argument("--backend", choices=("auto", "cpu", "gpu"), default="auto")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("bench", help="运行三个内置负载基准（真实执行）"); p.add_argument("--json", action="store_true")
+    p = sub.add_parser("list", help="列出最近任务记录"); p.add_argument("--json", action="store_true")
+    sub.add_parser("gui", help="打开 Shift 图形面板")
+    ap.add_argument("--version", action="version", version="Augus Shift %s" % VERSION)
+    args = ap.parse_args()
+    if args.cmd == "status": return cmd_status(args)
+    if args.cmd == "analyze": return cmd_analyze(args)
+    if args.cmd == "run": return cmd_run(args)
+    if args.cmd == "bench": return cmd_bench(args)
+    if args.cmd == "list": return cmd_list(args)
+    if args.cmd == "gui": return cmd_gui(args)
+    ap.print_help(); return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

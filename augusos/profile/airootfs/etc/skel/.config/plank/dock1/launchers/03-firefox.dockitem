@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🌐 Firefox 浏览器
+Comment=Augus OS Dock
+Exec=/opt/firefox/firefox %u
+Icon=firefox
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

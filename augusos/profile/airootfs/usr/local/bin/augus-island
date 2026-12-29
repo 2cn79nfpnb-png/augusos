@@ -224,11 +224,11 @@ class AugusIsland:
         # 顶行：标题 + 帧生成开关 + 收起
         head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.lbl_title = Gtk.Label()
-        self.lbl_title.set_markup('<span size="large" weight="bold">灵动岛</span>')
+        self.lbl_title.set_markup('<span size="large" weight="bold">🏝️ 灵动岛</span>')
         self.lbl_title.set_xalign(0)
         head.pack_start(self.lbl_title, True, True, 0)
 
-        self.lbl_fg = Gtk.Label(label="帧生成")
+        self.lbl_fg = Gtk.Label(label="🎞️ 帧生成")
         head.pack_end(self.lbl_fg, False, False, 0)
         self.sw_fg = Gtk.Switch()
         self.sw_fg.set_valign(Gtk.Align.CENTER)
@@ -340,10 +340,11 @@ class AugusIsland:
         self.lbl_info.set_ellipsize(Pango.EllipsizeMode.END)
         foot.pack_start(self.lbl_info, True, True, 0)
         for text, cmd, tip in (
-            ("搜索", ["augus-spotlight"], "Augus Spotlight 全局搜索（Super+Space）"),
-            ("截屏", ["xfce4-screenshooter"], "Xfce 截屏工具"),
-            ("控制中心", ["augus-hub"], "打开 Augus Hub"),
-            ("锁屏", ["xflock4"], "锁定屏幕"),
+            ("🔒 锁屏", ["xflock4"], "锁定屏幕"),
+            ("⚙️ 设置", ["augus-settings"], "打开 Augus 设置中心"),
+            ("🗣️ 语令", ["augus-lingo-gui"], "打开 Augus 语令（中文指令台）"),
+            ("🚀 应用", ["augus-hub"], "打开 Augus Hub 应用库与控制中心"),
+            ("🔍 搜索", ["augus-spotlight"], "Augus Spotlight 全局搜索（Super+Space）"),
         ):
             b = self._pill_button(text, tip)
             b.connect("clicked", self._run_detached, cmd)
@@ -588,11 +589,16 @@ class AugusIsland:
     def _show_menu(self, event):
         menu = Gtk.Menu()
         items = [
-            ("收起 / 展开", self.toggle),
-            ("免打扰: %s" % ("开" if self.dnd else "关"), lambda *_: setattr(self, "dnd", not self.dnd)),
-            ("打开控制中心", lambda *_: self._run_detached(None, ["augus-hub"])),
-            ("设置灵动岛", lambda *_: self._run_detached(None, ["xfce4-terminal", "--", "bash", "-c", "nano ~/.config/augusos/island.conf"])),
-            ("退出灵动岛", lambda *_: Gtk.main_quit()),
+            ("↕️ 收起 / 展开", self.toggle),
+            ("🌙 免打扰: %s" % ("开" if self.dnd else "关"), lambda *_: setattr(self, "dnd", not self.dnd)),
+            ("🗣️ 打开语令", lambda *_: self._run_detached(None, ["augus-lingo-gui"])),
+            ("❄️ Frost 管理器", lambda *_: self._run_detached(None, ["augus-frost-gui"])),
+            ("⚡ Shift 面板", lambda *_: self._run_detached(None, ["augus-shift-gui"])),
+            ("⚙️ Augus 设置", lambda *_: self._run_detached(None, ["augus-settings"])),
+            ("🚀 打开应用库", lambda *_: self._run_detached(None, ["augus-hub"])),
+            ("📸 截屏", lambda *_: self._run_detached(None, ["xfce4-screenshooter"])),
+            ("🔧 编辑灵动岛配置", lambda *_: self._run_detached(None, ["xfce4-terminal", "--", "bash", "-c", "nano ~/.config/augusos/island.conf"])),
+            ("🚪 退出灵动岛", lambda *_: Gtk.main_quit()),
         ]
         for text, cb in items:
             mi = Gtk.MenuItem(label=text)

@@ -30,24 +30,34 @@ LOCAL_APPS_DIR = "/usr/local/share/applications"
 _APP_CACHE = {"stamp": None, "entries": [], "loaded_at": 0.0}
 
 SYSTEM_ACTIONS = [
-    (("工作", "办公", "work"), "切到 Work 工作模式", ["/usr/local/bin/augus-mode", "set", "work"], True),
-    (("游戏", "game"), "切到 Game 游戏模式", ["/usr/local/bin/augus-mode", "set", "game"], True),
-    (("工作站", "studio", "性能"), "切到 Studio 工作站模式", ["/usr/local/bin/augus-mode", "set", "studio"], True),
-    (("root", "开发者", "无护栏"), "切到 Root 开发者模式（无护栏）", ["/usr/local/bin/augus-mode", "set", "root"], True),
-    (("服务器", "server", "命令行", "cli", "headless"), "切到 Server 纯命令行模式（关闭桌面）", ["/usr/local/bin/augus-mode", "set", "server"], True),
-    (("root", "性能档", "performance"), "Root 模式切换为性能档", ["/usr/local/bin/augus-mode", "power", "performance"], True),
-    (("root", "省电档", "powersave"), "Root 模式切换为省电档", ["/usr/local/bin/augus-mode", "power", "powersave"], True),
-    (("截屏", "截图", "screenshot", "capture"), "截屏（Augus Capture / xfce4-screenshooter）",
+    (("工作", "办公", "work"), "💼 切到 Work 工作模式", ["/usr/local/bin/augus-mode", "set", "work"], True),
+    (("游戏", "game"), "🎮 切到 Game 游戏模式", ["/usr/local/bin/augus-mode", "set", "game"], True),
+    (("工作站", "studio", "性能"), "🎬 切到 Studio 工作站模式", ["/usr/local/bin/augus-mode", "set", "studio"], True),
+    (("root", "开发者", "无护栏"), "🔓 切到 Root 开发者模式（无护栏）", ["/usr/local/bin/augus-mode", "set", "root"], True),
+    (("服务器", "server", "命令行", "cli", "headless"), "🖥️ 切到 Server 纯命令行模式（关闭桌面）", ["/usr/local/bin/augus-mode", "set", "server"], True),
+    (("root", "性能档", "performance"), "⚡ Root 模式切换为性能档", ["/usr/local/bin/augus-mode", "power", "performance"], True),
+    (("root", "省电档", "powersave"), "🔋 Root 模式切换为省电档", ["/usr/local/bin/augus-mode", "power", "powersave"], True),
+    (("截屏", "截图", "screenshot", "capture"), "📸 截屏（Augus Capture / xfce4-screenshooter）",
      ["xfce4-screenshooter"], False),
-    (("锁屏", "lock"), "锁定屏幕", ["xflock4"], False),
-    (("灵动岛", "island"), "显示 / 收起灵动岛", ["/usr/local/bin/augus-island-ctl", "toggle"], False),
-    (("区域模拟", "region", "地区", "城市", "模拟"), "打开 Augus 区域模拟",
+    (("锁屏", "lock"), "🔒 锁定屏幕", ["xflock4"], False),
+    (("灵动岛", "island"), "🏝️ 显示 / 收起灵动岛", ["/usr/local/bin/augus-island-ctl", "toggle"], False),
+    (("语令", "lingo", "中文指令", "指令"), "🗣️ 打开 Augus 语令（中文指令台）",
+     ["/usr/local/bin/augus-lingo-gui"], False),
+    (("冰封", "frost", "冻结", "冻住"), "❄️ 打开 Augus Frost 冰封窗口管理器",
+     ["/usr/local/bin/augus-frost-gui"], False),
+    (("异构", "调度", "shift", "矩阵", "哈希"), "⚡ 打开 Augus Shift 异构调度面板",
+     ["/usr/local/bin/augus-shift-gui"], False),
+    (("设置", "settings", "偏好"), "⚙️ 打开 Augus 统一设置中心",
+     ["/usr/local/bin/augus-settings"], False),
+    (("应用库", "控制中心", "hub", "体检"), "🚀 打开 Augus Hub 应用库与控制中心",
+     ["/usr/local/bin/augus-hub"], False),
+    (("区域模拟", "region", "地区", "城市", "模拟"), "🌍 打开 Augus 区域模拟",
      ["/usr/local/bin/augus-region-gui"], False),
-    (("快捷指令", "shortcut", "shortcuts", "自动化"), "打开 Augus 快捷指令",
+    (("快捷指令", "shortcut", "shortcuts", "自动化"), "🧩 打开 Augus 快捷指令",
      ["/usr/local/bin/augus-shortcuts-gui"], False),
-    (("快速使用", "quickuse", "快捷键", "keymap"), "打开 AUGUS 快速使用",
+    (("快速使用", "quickuse", "快捷键", "keymap"), "⌨️ 打开 AUGUS 快速使用",
      ["/usr/local/bin/augus-quickuse-gui"], False),
-    (("帧生成", "framegen", "frame gen"), "开关系统级帧生成", ["/usr/local/bin/augus-framegen", "toggle"], True),
+    (("帧生成", "framegen", "frame gen"), "🎞️ 开关系统级帧生成", ["/usr/local/bin/augus-framegen", "toggle"], True),
     (("关机", "poweroff", "shutdown"), "关机", ["systemctl", "poweroff"], True),
     (("重启", "reboot", "restart"), "重启", ["systemctl", "reboot"], True),
 ]
@@ -238,7 +248,7 @@ def launch_command(cmd, need_root=False):
 
 class SpotlightWindow(Gtk.Window):
     def __init__(self):
-        super().__init__(title="Augus Spotlight")
+        super().__init__(title="🔍 Augus Spotlight")
         self.set_wmclass("augus-spotlight", "AugusOS-Spotlight")
         self.set_decorated(False)
         self.set_keep_above(True)

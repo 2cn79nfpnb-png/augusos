@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=📥 安装 Augus OS
+Comment=Augus OS Dock
+Exec=pkexec calamares
+Icon=augusos-installer
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

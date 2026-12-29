@@ -43,7 +43,7 @@
 - **10 项真实体检**：防火墙、AppArmor、APT 源、自动安全更新、待装更新、磁盘、内存、关键服务、时间同步、负载
 - **一键修复**：缺什么补什么（启动 ufw、启用 AppArmor、修复源、清理缓存），需要管理员权限时走 polkit 弹窗
 - **主题模式一键切换**：自动 / 晨曦 / 晴昼 / 暮光 / 深夜
-- **防火墙开关**、系统更新、Timeshift 快照、Calamares 安装、系统设置、欢迎中心
+- **防火墙开关**、系统更新、Timeshift 快照、Calamares 安装、⚙️ Augus 设置、欢迎中心，以及第二排 ❄️ Frost / ⚡ Shift / 🗣️ 语令 / ⚙️ 设置 / 🌍 区域模拟 / 🧩 快捷指令 / ⌨️ 快速使用 / 🔍 Spotlight 应用入口
 
 ### 1.3 `augus` 命令中心
 
@@ -58,6 +58,13 @@ augus theme dusk        # auto|dawn|day|dusk|night|light|dark|next
 augus update            # 刷新 APT 并升级
 augus clean             # 清 APT 缓存、缩略图缓存、journal
 augus apps              # 列出内置应用
+augus mode game         # 五模式（work|game|studio|root|server；power powersave|performance）
+augus framegen on       # 系统级帧生成（on|off|toggle|status）
+augus region status     # 软件级区域模拟（不改变真实公网 IP）
+augus frost status      # ❄️ 冰封窗口（freeze/thaw/list/gui）
+augus shift bench       # ⚡ 异构任务调度（analyze/run/bench/gui）
+augus lingo "打开深色模式，然后开启帧生成"   # 🗣️ 中文语令：预览 → confirm → undo
+augus settings          # ⚙️ 打开统一设置中心
 augus version           # 版本与构建信息
 ```
 
@@ -81,7 +88,7 @@ augus version           # 版本与构建信息
 - **Root 性能档（V1.0.0）**：在 Root 模式内可随时切换 `powersave`（省电：powersave governor / 低功耗 EPP / no_turbo / 30fps 合成器）与 `performance`（性能：performance governor / 高性能 EPP / 144fps 合成器 / 关闭 vsync）；支持 `sudo augus mode power powersave|performance`、`augus-mode power`、`augus mode root --power performance`，以及灵动岛 / Augus Hub / Spotlight 按钮。切换只重放 Root 的 power 档并保留无护栏配置，退出 Root 仍按原始基线完整还原；上次选择写入 `/etc/augusos/root-power.conf` 下次沿用。
 - **Server 纯命令行（V1.0.0）**：`sudo augus mode server` 进入 headless 模式：以 `ConditionPathExists=!` drop-in 锁住显示管理器、`systemctl set-default multi-user.target` 并延迟 isolate 关闭桌面；仅保留 tty 登录（Live 账号 `augus` / 密码 `augus`）、网络、SSH、`augus` CLI。`sudo augus mode work`（或其他模式）会移除锁、恢复默认 target 并拉起 display-manager。`sudo augus mode default server` 可设为开机默认；BIOS isolinux 与 UEFI GRUB 菜单均新增「Server 模式（纯命令行）」独立启动项（`systemd.unit=multi-user.target`）。
 - **命令**：`augus mode [work|game|studio|root|server|status] [--dry-run]`、`augus mode power [status|powersave|performance]`、`augus-mode server --default`。
-- **灵动岛 `augus-island`**：桌面顶部正中黑色毛玻璃胶囊（GTK3 + Cairo，208×38 收起 / 500×356 展开，点击穿透形状裁剪）。收起态显示模式徽标（含 Server 的 `SV / Server CLI`）与帧生成/多 Wi-Fi 指示点；展开可一键切换五模式、仅在 Root 模式显示「Root 性能档：省电 / 性能」开关、开关系统级帧生成、调音量、看电量/CPU/内存/链路数，并提供搜索 / 截屏 / 控制中心 / 锁屏快捷按钮。`augus island [show|hide|toggle|on|off]`，配置 `~/.config/augusos/island.conf`。
+- **灵动岛 `augus-island`**：桌面顶部正中黑色毛玻璃胶囊（GTK3 + Cairo，208×38 收起 / 500×356 展开，点击穿透形状裁剪）。收起态显示模式徽标（含 Server 的 `SV / Server CLI`）与帧生成/多 Wi-Fi 指示点；展开可一键切换五模式、仅在 Root 模式显示「Root 性能档：省电 / 性能」开关、开关系统级帧生成、调音量、看电量/CPU/内存/链路数，并提供 🔍 搜索 / 🗣️ 语令 / 🚀 应用（Hub）/ ⚙️ 设置 / 🔒 锁屏快捷按钮；右键菜单可直达语令、Frost、Shift、设置、截屏与配置。`augus island [show|hide|toggle|on|off]`，配置 `~/.config/augusos/island.conf`。
 - **多 Wi-Fi 聚合 `augus-netd` + `augus-net`**：自动发现 Wi-Fi/有线/USB 网卡并采集 SSID/频段/信道/信号/IP/网关/RTT，支持 `smart|balance|mptcp|failover|turbo`（turbo 仅 Studio）五种策略，生成 nexthop 加权 ECMP/主备路由计划（`augus net plan`；`apply --yes` 才下发），`wifi scan/connect` 走 NetworkManager。单块无线网卡只能连一个 AP，真正多 Wi-Fi 需 ≥2 块无线网卡。
 - **系统级帧生成 `augus-framegen`**：系统控制面 + 合成器全屏直通/去垂直同步 + 会话帧节拍环境 + 守护进程全屏检测；`on/off/toggle`、`set quality|balanced|performance`、`multiplier 2-4`，默认仅全屏应用生效。**灵动岛展开卡右侧有「帧生成」开关**，收起态显示绿色 `2x` 指示点。真实中间帧插值最终依赖 GPU 驱动或应用支持，本模块不伪造硬件帧率翻倍。
 
@@ -108,7 +115,7 @@ augus version           # 版本与构建信息
 ### 1.5.4 V1.0.0 快捷指令与快速使用（源码已并入 airootfs）
 
 - **Augus 快捷指令（类 macOS 快捷指令）**：新增 `augus-shortcuts` CLI 与 `augus-shortcuts-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-Shortcuts`）。数据保存在 `~/.config/augusos/shortcuts/shortcuts.json`，内置 5 条示例（专注工作 / 游戏加速 / 夜色玻璃 / 快速截图 / 问候输入）。支持 **19 种动作块**：切换五模式、帧生成开关与档位、Liquid Glass 主题、多链路网络策略、灵动岛、打开应用 / 网址 / 文件、Shell 命令、桌面通知、询问输入、设置变量、等待、音量、屏幕亮度、截屏、锁屏、嵌套运行其他快捷指令；支持 `{{变量}}` 模板、运行输入弹窗、嵌套最多 5 层、dry-run、JSON 导入导出，以及给快捷指令绑定 Xfce 全局快捷键（实时会话走 `xfconf-query`，否则回写 `xfce4-keyboard-shortcuts.xml`，重新登录后生效）。CLI：`augus-shortcuts list|show|run|import|export|delete|seed|bind|last|types|gui`，命令中心入口 `augus shortcuts ...`。
-- **AUGUS 快速使用（兼容 Windows / macOS 快捷键）**：新增 `augus-quickuse` CLI、`augus-quickuse-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-QuickUse`）与 X11 动作助手 `augus-quickuse-helper`。三套系统级键位方案：**Windows 兼容 16 项**（Win+E/D/R/S/I/A/L、Ctrl+Shift+Esc、Win+方向键平铺/最大化、Win+Tab 等）、**macOS 兼容 13 项**（Cmd+Space/Q/W/M/H/`,`、Shift+3/4/5 截图、Ctrl+Cmd+Q 锁屏等）、**Augus 原生 6 项**；Win / Cmd 均映射为 `Super`。切换方案时先清理全部受管键位再写入新方案，状态记录在 `~/.config/augusos/quickuse/state.json`。助手实现 19 个动作（文件管理器、显示桌面切换、聚焦搜索、控制中心、设置、任务管理器、锁屏、fcitx5 中英切换、关闭/最小化/最大化/左右半屏平铺窗口、全屏/区域/工具截图、Alt+Tab 切换器等）；GUI 提供键帽速查卡片（可点击执行、可搜索）、19 个快速动作网格和方案一键切换。CLI：`augus-quickuse status|use windows|macos|augus|list|run <动作>|profiles|open`，命令中心入口 `augus quickuse ...`。
+- **AUGUS 快速使用（兼容 Windows / macOS 快捷键）**：新增 `augus-quickuse` CLI、`augus-quickuse-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-QuickUse`）与 X11 动作助手 `augus-quickuse-helper`。三套系统级键位方案：**Windows 兼容 16 项**（Win+E/D/R/S/I/A/L、Ctrl+Shift+Esc、Win+方向键平铺/最大化、Win+Tab 等）、**macOS 兼容 13 项**（Cmd+Space/Q/W/M/H/`,`、Shift+3/4/5 截图、Ctrl+Cmd+Q 锁屏等）、**Augus 原生 6 项**；Win / Cmd 均映射为 `Super`。切换方案时先清理全部受管键位再写入新方案，状态记录在 `~/.config/augusos/quickuse/state.json`。助手实现 22 个动作（文件管理器、显示桌面切换、聚焦搜索、应用库/控制中心、Augus 设置、语令、Frost、Shift、任务管理器、锁屏、fcitx5 中英切换、关闭/最小化/最大化/左右半屏平铺窗口、全屏/区域/工具截图、Alt+Tab 切换器等）；GUI 提供键帽速查卡片（可点击执行、可搜索）、22 个带 emoji 标志的快速动作网格和方案一键切换；新增 `Super+Shift+Y` 打开 Augus 语令。CLI：`augus-quickuse status|use windows|macos|augus|list|run <动作>|profiles|open`，命令中心入口 `augus quickuse ...`。
 - **入口与集成**：新增桌面入口 `augusos-shortcuts.desktop` / `augusos-quickuse.desktop`、Plank Dock 第 13/14 项；全尺寸 `augusos-shortcuts` / `augusos-quickuse` 图标从主徽标派生；Xfce 骨架快捷键新增 `Super+Shift+K` 打开快捷指令、`Super+Shift+U` 打开 AUGUS 快速使用；`augus help` 与子命令已接入 `shortcuts` / `quickuse`。
 - **验证**：`shortcuts_engine` 真实执行测试（input → setvar → shell → notify、嵌套快捷指令、dry-run、绑定/清除热点、删除后 reseed）通过；`keymap_engine` 在隔离目录下验证三方案切换与 XML 清理/写入通过；`augus-quickuse-helper` 以伪造的 `xdotool/xprop/wmctrl/fcitx5-remote/xfce4-screenshooter` 逐项验证 16 个动作调用通过；两个 GTK 界面在无头 GTK stub 下验证列表/搜索/新建/编辑/排序/删除/运行/导出导入/绑定快捷键/方案切换/动作回调通过；`py_compile` 与 `bash -n` 通过。真实 Xfce/X11 会话中的渲染与 xfconf 即时生效仍待 ISO 实机验证。
 
@@ -147,6 +154,16 @@ augus version           # 版本与构建信息
 - **教程**：`AugusOS_安装后设置教程.txt`（并安装到 `/usr/share/doc/augusos/`），含六步逐步说明、实际写入文件、AI API 示例、模式表、许可全文、开源地址如实说明、内置软件完整清单、常见问题与诚实边界。
 - **验证**：GTK stub 逻辑测试覆盖 7 个 Stack 页面、AI 无 Key 阻止、启用后保留旧 Key、停用恢复原配置、44 地区选择、默认模式写入、许可记录、完成页内容与完成标记；`augus-ai` 隔离实测启用/保留密钥/状态/测试/停用恢复均通过；真实 Xfce 会话与最终 ISO 尚未人工点验。
 
+### 1.5.8 V1.0.0 新主轴：Augus Frost · Augus Shift · Augus 语令 · 统一设置 · Emoji 标志
+
+- **❄️ Augus Frost 冰封窗口**（`frost_engine.py` + `augus-frost` + `augus-frost-gui`，WMClass `AugusOS-Frost`）：把目标进程及其整棵子进程树放进 cgroup v2 `augus-freeze/<id>`，写 `cgroup.freeze=1`，再尝试通过 `memory.reclaim` 把匿名内存换出到 swap；状态文件记录 `memory.current` / `memory.swap.current` 前后差值与真实 `freed_bytes`。**没有可写 cgroup/swap 时自动回退为 SIGSTOP/SIGCONT**，并在界面与 `notes` 中明确标注“仅暂停，未释放 RAM”，绝不把暂停宣传成释放内存。X11 下通过 `xdotool` 查找窗口、取消映射原窗口并弹出灰色占位 `GhostWindow`（点击「🔥 解冻并恢复窗口」调用 `thaw`）；`augus-frost freeze --pid/--title --json`、`list`、`thaw`、`status`、`gui --ghost <id>`。保护 PID≤1、自身/祖先进程、其他用户进程（非 root）与 systemd/Xorg/WM/桌面等关键进程。**边界**：共享库、GPU 显存、共享内存不会随进程匿名页一起释放；无 swap 时无法释放 RAM；网络/音频/文件锁在冻结期间可能超时或断开；不使用 CRIU 等对任意图形程序不可靠的硬序列化。
+- **⚡ Augus Shift 异构任务调度**（`shift_engine.py` + `augus-shift` + `augus-shift-gui`，WMClass `AugusOS-Shift`）：先对任务做画像（数据规模、并行度、分支规则度、算术强度、传输代价），再决定 CPU/GPU 后端。内置 3 个**真实执行**的负载：`hash`（SHA-256 批处理，仅 CPU 后端 → 长而规则任务留在 CPU）、`matmul`（规则并行矩阵，仅在检测到 PyTorch + CUDA 时尝试 GPU；小矩阵或无 GPU 回退 CPU）、`textindex`（分支/随机访问文本索引 → CPU 更合适）。支持 `augus-shift analyze|run|bench|status|list|gui`，每次运行记录真实耗时、决策理由与 GPU 可用性（`~/.config/augusos/shift/state.json`）。**不做**“GPU 模拟 CPU”的通用指令翻译：SIMT 线程模型、分支发散、PCIe 搬运与解释器开销会让它极慢且不通用；本模块只对具备双后端的负载做 CPU↔GPU 调度，GPU 不可用时如实回退并写明原因。
+- **🗣️ Augus 语令**（`lingo_engine.py` + `augus-lingo` + `augus-lingo-gui`，WMClass `AugusOS-Lingo`）：本地规则解析中文系统指令（不联网、不调用 API），**先生成预览动作卡，确认后才执行**，并保存执行前快照形成**撤销栈**。支持单动作与多动作（“打开深色模式，然后开启帧生成”）：🎨 主题（浅/深/夜间/自动）、⚙️ 五模式（work/game/studio/root/server 及退出回 work）、🎞️ 帧生成（on/off/toggle）、🌍 区域模拟（地区别名 + 城市匹配，如“模拟日本东京”）、❄️ Frost 冻结/解冻、⚡ Shift 负载与基准、🚀 打开应用。`augus-lingo "指令"` 预览并保存 pending 计划；`confirm [计划ID]` 执行；`cancel` 取消；`run "指令"` 一步预览并执行；`undo [计划ID]` 按相反顺序撤回可撤销动作；`undo-list` / `history` / `status` / `gui`。可撤销：主题、模式、帧生成、区域模拟、冰封（解冻即撤销）；不可撤销：应用启动、Shift 负载、解冻（如实提示）。执行中途失败会停止后续动作，并保留前面已生效动作的撤销记录；重复执行已执行计划会被拒绝。**边界**：它是内置动作的规则解析器，不是任意自然语言理解；模式切换需要管理员权限；区域模拟不能改变真实公网 IP/替代 VPN。
+- **⚙️ Augus 设置中心**（`augus-settings`，WMClass `AugusOS-Settings`）：统一 9 个分区——🎨 外观（浅/深/自动/夜间）、🚀 性能（五模式按钮与当前状态、Shift 基准、Shift 面板、Frost 管理器）、🎞️ 帧生成与 🏝️ 灵动岛开关、🤖 AI 智能助手状态（只显示是否启用/模型/接口，不读取或回显 API Key）、🌍 区域模拟状态与入口、🗣️ 语令/撤销/快捷指令/快速使用/Spotlight、🧩 应用库与设置向导、ℹ️ 关于/开源地址/教程、🛠️ 系统体检。模式切换在图形会话优先走 `pkexec augus-mode set <mode>`（无 polkit/无 DISPLAY 时回退 `augus mode <mode>`）；其余按钮调用对应组件真实命令。`augus settings` 可打开。
+- **Emoji 简化标志**：所有桌面入口、Plank Dock、Hub 应用库、欢迎中心、设置向导、Spotlight、灵动岛、AUGUS 快速使用均使用简单表情作标志：🚀 应用库/控制中心 · ⚙️ 设置 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🌍 区域模拟 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ 快速使用 · 🎨 外观 · 🤖 AI · 🧭 设置向导 · 🩺 体检 · 🛡️ 防火墙 · 🔄 更新 · 👋 欢迎中心。`fonts-noto-color-emoji` 已在包列表中。
+- **集成**：`augus` 命令中心新增 `frost` / `shift` / `lingo` / `settings` 子命令与帮助；新增桌面入口 `augusos-frost.desktop`、`augusos-shift.desktop`、`augusos-lingo.desktop`、`augusos-settings.desktop`；Dock 新增 16–19 项；Spotlight 新增语令/Frost/Shift/设置/应用库动作；灵动岛快捷按钮与右键菜单、欢迎中心 12 张卡片、Hub 第二排应用入口、AUGUS 快速使用（`Super+Shift+Y` 打开语令）与设置向导内置清单同步更新。
+- **验证（诚实）**：全量 `py_compile` / `bash -n` 通过；Frost 在当前云主机以 `signal` 后端实际冻结/解冻 `sleep` 子进程（`/proc/<pid>/stat` 状态 `T` → `S`），并用假的 cgroup 目录验证 `cgroup.freeze` 写入与解冻清理；真实 root 可写 cgroup v2 + swap 换出在当前无 root/只读 cgroup 的云主机**未能实测**；Lingo 用假系统命令端到端验证预览/确认/取消/执行/撤销/多动作/部分失败保留撤销/重复执行拒绝与 CLI；Shift 在本机无 CUDA/PyTorch（GPU 不可用）验证 CPU 路径、决策器与 3 个真实负载基准（hash 约 9 ms、textindex 约 0.8 ms、matmul（numpy）约 0.04 ms），GPU 路径未实测；四个新 GTK 界面在无头 GTK stub 下完成初始化与核心回调测试，**真实 Xfce/X11 渲染、真实 Freeze 窗口灰卡、pkexec 授权框与最终 ISO 尚未人工点验**。
+
 ### 1.6 安全基线（默认加固）
 
 - `ufw` 默认 **拒绝全部入站**，仅放行必要出站
@@ -158,6 +175,8 @@ augus version           # 版本与构建信息
 ---
 
 ## 2. 内置应用一览（发行版该有的，一个不少）
+
+- **Augus 自研应用（V1.0.0 全量）**：❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令 · ⚙️ Augus 设置 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 · 🤖 OpenCode AI 编程助手。
 
 | 类别 | 应用 |
 |---|---|
@@ -173,7 +192,7 @@ augus version           # 版本与构建信息
 | 日历/工具 | GNOME Calendar、Clocks、Weather、Calculator、Characters、Font Viewer、Logs、Maps |
 | 输入法 | fcitx5 + 拼音 + 中文云拼音候选，`Ctrl+Space` 切换 |
 | 自动化 | Augus 快捷指令（`augus-shortcuts-gui` / `augus-shortcuts`）：类 macOS 快捷指令，19 种动作块、变量、嵌套、全局快捷键、导入导出 |
-| 快捷键 | AUGUS 快速使用（`augus-quickuse-gui` / `augus-quickuse`）：Windows / macOS / Augus 三套系统级键位方案 + 19 个快速动作 |
+| 快捷键 | AUGUS 快速使用（`augus-quickuse-gui` / `augus-quickuse`）：Windows / macOS / Augus 三套系统级键位方案 + 22 个带 emoji 的快速动作 |
 | 区域模拟 | Augus 区域模拟（`augus-region-gui` / `augus-region`）：非中国大陆基础地区下模拟海外地区与城市（时区/语言/定位 API/模拟 IP 画像，不改变公网出口 IP） |
 | 初始设置 | Augus 初始设置（`augus-setup`）：语言 → 国家与地区 → AI 智能助手（API 可选）→ 默认模式 → 用户许可 → 完成页（开源地址 + 内置软件清单） |
 | 安装 | Calamares 图形安装器（中文向导，支持 alongside / erase / manual 分区） |
@@ -191,7 +210,7 @@ augus version           # 版本与构建信息
 4. **桌面**：四个时段壁纸之一铺满，无桌面图标；顶部一条 34px 半透明“悬浮玻璃”面板（左：Augus OS 徽标菜单、时钟；右：音量、托盘、显示桌面、会话）；底部 Plank 居中 Dock（放大动画 + 玻璃底）。
 5. **窗口**：标题栏为 Breeze 玻璃风，右上角关闭/最小化/最大化；所有 GTK 应用共用 Liquid Glass 主题；终端 78% 透明。
 6. **约 3 秒后**弹出 **Augus OS 初始设置**向导（6 步：选择语言 → 选择国家与地区 → 启用 AI 智能助手（可填 API 或选择不使用）→ 选择默认模式 → 同意用户许可 → 完成页查看开源地址与内置软件清单）。
-7. 点击“完成”后自动打开 **Augus OS 欢迎中心**（9 张卡片：安装到硬盘 / 控制中心 / 切换外观 / 系统更新 / 系统设置 / 终端 / 区域模拟 / 快捷指令 / 快速使用 + 系统信息条）；之后登录不再自动弹向导。完整操作见 `AugusOS_安装后设置教程.txt`。
+7. 点击“完成”后自动打开 **Augus OS 欢迎中心**（9 张卡片：安装到硬盘 / 控制中心 / 切换外观 / 系统更新 / 系统设置 / 终端 / 区域模拟 / 快捷指令 / 快速使用 + 系统信息条）；之后登录不再自动弹向导。完整操作见 `../AugusOS_安装后设置教程.txt`。
 
 ---
 
@@ -286,9 +305,10 @@ sudo dd if=out/augusos-V1.0.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=f
 - ✅ 可构建：`build-ubuntu.sh` 全流程在本仓库完成（jammy rootfs → squashfs → BIOS/UEFI 双引导 ISO）。
 - ✅ 已落地：6.8 HWE 内核、Liquid Glass 暗/亮主题、四时段壁纸与主题引擎、欢迎中心、Augus Hub、`augus` CLI、Plank Dock、picom 毛玻璃、fcitx5 中文输入法、Calamares 中文安装器、367 包应用集。
 - ✅ V1.0.0 版本号冻结：系统版本统一为 **V1.0.0**（`augus` / `augus-island` / `augus-mode` / `augus-shortcuts` / `augus-quickuse` / `augusos-welcome` / `os-release` / `lsb-release` / Calamares 品牌 / ISO 文件名 `augusos-V1.0.0-amd64.iso` / 文档），后续只做功能完善，不再升级版本号。
-- ✅ V1.0.0 核心功能（源码已入 airootfs，待重打 ISO 实机验证）：五模式引擎 `augus-mode` + `augus-mode-guard`（Work / Game / Studio / Root / Server，Root 可切省电/性能档）、灵动岛 `augus-island`（含帧生成开关与 Root 性能档）、多 Wi-Fi 聚合 `augus-netd`/`augus-net`、系统级帧生成 `augus-framegen` + 守护进程；**Augus 快捷指令**（`augus-shortcuts` + GUI）与 **AUGUS 快速使用**（`augus-quickuse` + GUI + helper，Windows / macOS 系统级快捷键兼容）；**Augus 区域模拟**（`augus-region` + GUI + 本机模拟定位服务）；开发目标书已更新到 V1.0.0（`AugusOS_开发目标_四模式与灵动岛.txt`）。
-- ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 6 项）与 19 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
-- ✅ V1.0.0 首次设置向导：`augus-setup`（6 步向导 + 许可 + 完成页）、`augus-ai`（OpenAI 兼容 API 启用/停用恢复/状态/测试，密钥 600 且不回显）、`augus setup` / `augus ai` 子命令、`augusos-setup.desktop`、session-init 首启接入、`/etc/augusos/about.json` 与完整教程 `AugusOS_安装后设置教程.txt`；GTK stub 逻辑测试与 augus-ai 隔离测试通过，真实 Xfce 会话与 ISO 待验证；开源仓库已发布：**<https://github.com/2cn79nfpnb-png/augusos>**（GPL-2.0）。
+- ✅ V1.0.0 核心功能（源码已入 airootfs，待重打 ISO 实机验证）：五模式引擎 `augus-mode` + `augus-mode-guard`（Work / Game / Studio / Root / Server，Root 可切省电/性能档）、灵动岛 `augus-island`（含帧生成开关与 Root 性能档）、多 Wi-Fi 聚合 `augus-netd`/`augus-net`、系统级帧生成 `augus-framegen` + 守护进程；**Augus 快捷指令**（`augus-shortcuts` + GUI）与 **AUGUS 快速使用**（`augus-quickuse` + GUI + helper，Windows / macOS 系统级快捷键兼容）；**Augus 区域模拟**（`augus-region` + GUI + 本机模拟定位服务）；开发目标书已更新到 V1.0.0（`../AugusOS_开发目标_四模式与灵动岛.txt`）。
+- ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 7 项，Augus 原生新增语令快捷键）与 22 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
+- ✅ V1.0.0 首次设置向导：`augus-setup`（6 步向导 + 许可 + 完成页）、`augus-ai`（OpenAI 兼容 API 启用/停用恢复/状态/测试，密钥 600 且不回显）、`augus setup` / `augus ai` 子命令、`augusos-setup.desktop`、session-init 首启接入、`/etc/augusos/about.json` 与完整教程 `../AugusOS_安装后设置教程.txt`；GTK stub 逻辑测试与 augus-ai 隔离测试通过，真实 Xfce 会话与 ISO 待验证；开源仓库已发布：**<https://github.com/2cn79nfpnb-png/augusos>**（GPL-2.0）。
+- ✅ V1.0.0 新主轴源码已并入 airootfs 但**尚未重打 ISO**：`frost_engine.py`/`augus-frost`/`augus-frost-gui`、`shift_engine.py`/`augus-shift`/`augus-shift-gui`、`lingo_engine.py`/`augus-lingo`/`augus-lingo-gui`、`augus-settings`、4 个新桌面入口与 4 个 Dock 项、全应用 Emoji 标志。隔离测试通过；真实 root cgroup+swap、真实 Xfce 窗口灰卡、CUDA GPU 与 ISO 实机未验证（详见 1.5.8）。
 - ⚠️ **macos-de（独立 Rust/Smithay Wayland 合成器，约 5.6 万行，原仓库另一子项目）未作为主桌面交付**：其 `compositor` crate 仍有 125 个编译错误（wgpu 38、drm 25、gles 20、winit 18 等），`shell`/`theme`/`installer` 可通过 `cargo check`，`installer` 中的 waydroid 兼容模块已重写。它保留在源码中作为实验性路线，不打包进 ISO（除非 `--with-macos-de`）。
 - ⚠️ QEMU TCG（无 KVM）下流畅度较低属正常现象，真机/有 KVM 的机器上 picom 走 GLX 硬件加速。
 

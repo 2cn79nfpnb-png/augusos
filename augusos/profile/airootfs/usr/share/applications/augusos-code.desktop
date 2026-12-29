@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=OpenCode AI 编程助手
-Name[en]=OpenCode AI Coding Assistant
-Comment=Augus OS 内置 AI 编程助手（已预配置大模型）
+Name=🤖 OpenCode AI 编程助手
+Name[en]=🤖 OpenCode AI Coding Assistant
+Comment=Augus OS 内置 AI 编程助手（已预配置大模型；首次设置向导可更换 API）
 Comment[en]=Built-in AI coding assistant with preconfigured model
 Exec=/usr/local/bin/augus-code %U
 Icon=augusos

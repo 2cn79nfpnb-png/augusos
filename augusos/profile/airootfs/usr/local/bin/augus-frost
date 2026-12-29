@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus Frost · 冰封窗口 / 进程 CLI（V1.0.0 原型）。
+
+用法：
+  augus-frost status [--json]
+  augus-frost list [--json]
+  augus-frost freeze --pid PID [--title 名称] [--window-id WID] [--backend auto|cgroup|signal] [--json]
+  augus-frost freeze --title 名称 [...]
+  augus-frost thaw <ID|PID|标题> [--json]
+  augus-frost gui
+"""
+import argparse
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LIB = os.path.normpath(os.path.join(HERE, "..", "lib", "augusos"))
+for p in (LIB, "/usr/local/lib/augusos"):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+try:
+    import frost_engine as fe
+except Exception as exc:  # noqa: BLE001
+    print("无法加载 frost_engine：%s" % exc, file=sys.stderr)
+    raise SystemExit(1)
+
+VERSION = fe.VERSION
+
+
+def print_entry(e, verbose=True):
+    icon = "❄️" if e.get("state") == "frozen" else "🔥"
+    b = e.get("backend", "?")
+    fb = fe.format_bytes(e.get("freed_bytes", 0))
+    print("%s %s  [%s]  PID %s  %s%s" % (
+        icon, e.get("title", ""), e.get("id", ""), e.get("pid", ""),
+        "已释放 %s" % fb if b == "cgroup" else "仅暂停（未释放 RAM）",
+        "" if b == "cgroup" else "  backend=signal"))
+    if verbose:
+        print("   后端=%s  pids=%s  窗口=%s  时间=%s" % (
+            b, ",".join(str(x) for x in (e.get("pids") or [])), e.get("window_id") or "无",
+            e.get("frozen_at") or e.get("thawed_at") or ""))
+        for n in e.get("notes") or []:
+            print("   · " + n)
+
+
+def cmd_status(args):
+    st = fe.status()
+    if args.json:
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+        return 0
+    print("Augus Frost 冰封窗口 · %s" % VERSION)
+    print("  首选后端：%s（cgroup=%s，swap=%s）" % (
+        st["backend_preferred"], st["cgroup_root"], "有" if st["has_swap"] else "无 / 未配置"))
+    print("  已冻结：%d 个，共释放 %s" % (st["frozen_count"], fe.format_bytes(st["freed_bytes_total"])))
+    for e in st["entries"]:
+        print_entry(e)
+    if not st["entries"]:
+        print("  （暂无冻结项）")
+    return 0
+
+
+def cmd_list(args):
+    entries = fe.list_entries(include_thawed=getattr(args, "all", False))
+    if args.json:
+        print(json.dumps(entries, ensure_ascii=False, indent=2))
+        return 0
+    for e in entries:
+        print_entry(e, verbose=False)
+    if not entries:
+        print("暂无冻结项")
+    return 0
+
+
+def cmd_freeze(args):
+    pid = args.pid
+    if not pid:
+        if not args.title:
+            print("错误：请提供 --pid 或 --title", file=sys.stderr)
+            return 2
+        pid = fe.find_pid_by_title(args.title)
+        if not pid:
+            print("错误：找不到标题/命令行匹配「%s」的进程" % args.title, file=sys.stderr)
+            return 1
+    try:
+        e = fe.freeze(pid, title=args.title, window_id=args.window_id, backend=args.backend)
+    except fe.FrostError as exc:
+        print("冻结失败：%s" % exc, file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(e, ensure_ascii=False, indent=2))
+    else:
+        print("❄️ 已冰封：%s" % e["title"])
+        print_entry(e)
+        if e.get("geometry"):
+            print("   提示：X11 下已尝试取消映射原窗口；运行 augus-frost-gui --ghost %s 可显示灰色占位。" % e["id"])
+    return 0
+
+
+def cmd_thaw(args):
+    try:
+        e = fe.thaw(args.ref)
+    except fe.FrostError as exc:
+        print("解冻失败：%s" % exc, file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(e, ensure_ascii=False, indent=2))
+    else:
+        print("🔥 已解冻：%s（%s）" % (e.get("title", ""), e.get("id", "")))
+        if e.get("thaw_errors"):
+            for err in e["thaw_errors"]:
+                print("   ! " + err)
+    return 0
+
+
+def cmd_gui(args):
+    for cand in (os.path.join(HERE, "augus-frost-gui"), shutil_which("augus-frost-gui")):
+        if cand and os.path.exists(cand):
+            os.execv(cand, [cand] + list(args.extra or []))
+    print("找不到 augus-frost-gui", file=sys.stderr)
+    return 1
+
+
+def shutil_which(name):
+    try:
+        import shutil
+        return shutil.which(name)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="augus-frost", description="Augus Frost 冰封窗口：冻结进程树并尽量换出内存到磁盘")
+    sub = ap.add_subparsers(dest="cmd")
+    p = sub.add_parser("status", help="查看后端与冻结概览")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("list", help="列出冻结项")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--all", action="store_true", help="包含已解冻历史（--all）")
+    p = sub.add_parser("freeze", help="冻结进程树/窗口（仅暂停或 cgroup+swap 换出）")
+    p.add_argument("--pid", type=int)
+    p.add_argument("--title", help="按窗口标题/命令行模糊匹配")
+    p.add_argument("--window-id", help="X11 窗口 ID（可选）")
+    p.add_argument("--backend", choices=("auto", "cgroup", "signal"), default=None)
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("thaw", help="解冻并恢复进程/窗口")
+    p.add_argument("ref", help="冻结项 ID / PID / 标题关键字")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("gui", help="打开 Augus Frost 管理器（或 --ghost <id>）")
+    p.add_argument("extra", nargs=argparse.REMAINDER)
+    ap.add_argument("--version", action="version", version="Augus Frost %s" % VERSION)
+    args = ap.parse_args()
+    if args.cmd == "status":
+        return cmd_status(args)
+    if args.cmd == "list":
+        return cmd_list(args)
+    if args.cmd == "freeze":
+        return cmd_freeze(args)
+    if args.cmd == "thaw":
+        return cmd_thaw(args)
+    if args.cmd == "gui":
+        return cmd_gui(args)
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

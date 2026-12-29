@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=AUGUS 快速使用
+Name=⌨️ AUGUS 快速使用
 Comment=Windows / macOS 快捷键兼容中心
 Exec=/usr/local/bin/augus-quickuse-gui
 Icon=augusos-quickuse

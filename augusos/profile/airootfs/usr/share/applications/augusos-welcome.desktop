@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Augus OS 欢迎中心
-Name[en]=Augus OS Welcome
-Comment=Augus OS 27 January 介绍与快捷操作
+Name=👋 Augus OS 欢迎中心
+Name[en]=👋 Augus OS Welcome
+Comment=Augus OS 27 January 介绍、快捷操作与内置应用
 Comment[en]=Meet Augus OS 27 January
 Exec=/usr/local/bin/augusos-welcome
 Icon=augusos

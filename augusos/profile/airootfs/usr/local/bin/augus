@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Augus OS 27 January —— augus 命令中心
 # 统一入口：系统概览 / 体检修复 / 主题引擎 / 更新 / 清理
-# 用法: augus [status|doctor|fix|theme|update|clean|apps|version|help]
+# 用法: augus [status|doctor|fix|theme|update|clean|apps|mode|framegen|region|setup|ai|frost|shift|lingo|settings|version|help]
 
 VERSION="V1.0.0"
 SESSION_DIR="${XDG_RUNTIME_DIR:-/tmp}"
@@ -410,6 +410,22 @@ cmd_ai() {
     "$BIN_DIR/augus-ai" "$@"
 }
 
+cmd_frost() {
+    "$BIN_DIR/augus-frost" "$@"
+}
+
+cmd_shift() {
+    "$BIN_DIR/augus-shift" "$@"
+}
+
+cmd_lingo() {
+    "$BIN_DIR/augus-lingo" "$@"
+}
+
+cmd_settings() {
+    "$BIN_DIR/augus-settings" "$@"
+}
+
 cmd_version() { echo "Augus OS $VERSION · augus 命令中心"; }
 
 cmd_help() {
@@ -440,9 +456,17 @@ cmd_help() {
                        首次启动设置向导：语言→国家与地区→AI 智能助手→默认模式→用户许可→完成
   ${C_CYAN}augus ai${C_RESET} [status|enable|disable|test]
                        AI 智能助手（OpenCode）配置：启用时写入 OpenAI 兼容 API，停用恢复原配置
+  ${C_CYAN}augus frost${C_RESET} [status|list|freeze --pid PID|--title 名称|thaw <ID/PID/标题>|gui]
+                       ❄️ Augus Frost 冰封窗口：冻结进程树并尽量换出内存，灰色占位点击解冻
+  ${C_CYAN}augus shift${C_RESET} [status|analyze <负载>|run <负载> [--backend auto|cpu|gpu]|bench|gui]
+                       ⚡ Augus Shift 异构任务调度：分析画像并在 CPU/GPU 间选择真实后端
+  ${C_CYAN}augus lingo${C_RESET} "中文指令" | confirm [计划ID] | cancel | undo | status | gui
+                       🗣️ Augus 语令：先预览动作卡，确认后执行；主题/模式/帧生成/区域/冰封可撤销
+  ${C_CYAN}augus settings${C_RESET}           ⚙️ 打开 Augus 统一设置中心
   ${C_CYAN}augus version${C_RESET}         版本信息
 
   图形控制中心：${C_VIOLET}augus-hub${C_RESET}    欢迎中心：${C_VIOLET}augusos-welcome${C_RESET}
+  新应用：${C_VIOLET}augus-settings${C_RESET} · ${C_VIOLET}augus-frost-gui${C_RESET} · ${C_VIOLET}augus-shift-gui${C_RESET} · ${C_VIOLET}augus-lingo-gui${C_RESET}
 EOF
 }
 
@@ -465,6 +489,10 @@ case "${1:-help}" in
     region|regions|geo-sim) shift; cmd_region "$@" ;;
     setup|first-run|onboarding) shift; cmd_setup "$@" ;;
     ai|assistant) shift; cmd_ai "$@" ;;
+    frost|ice|freeze) shift; cmd_frost "$@" ;;
+    shift|dispatch) shift; cmd_shift "$@" ;;
+    lingo|语令) shift; cmd_lingo "$@" ;;
+    settings|设置) shift; cmd_settings "$@" ;;
     version|--version|-v) cmd_version ;;
     help|--help|-h|"") cmd_help ;;
     *) echo "未知命令: $1"; cmd_help; exit 1 ;;

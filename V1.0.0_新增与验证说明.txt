@@ -185,3 +185,90 @@ AugusOS_开发目标_四模式与灵动岛.txt 与本说明；按此前惯例不
 · 公开仓库仅含文本源码、README、目标书、教程、V1.0.0 说明与 LICENSE；明确排除
   206MB opencode 二进制、壁纸、大图标、含 API Key 的 etc/skel/.config/opencode/opencode.json。
 · about.json / 教程 / 完成页统一显示该地址。
+
+八、V1.0.0 新主轴（Frost / Shift / 语令 / 设置 / Emoji 标志）
+--------------------------------------------------------------------------------
+（本节为 2026-12-29 第二轮新增内容，版本号仍永久固定 V1.0.0。）
+
+1. ❄️ Augus Frost 冰封窗口
+   · 文件：usr/local/lib/augusos/frost_engine.py（加固：cgroup setup 失败时清理半成品目录
+     并回退 signal；status 增加 freed_bytes_total_human）、usr/local/bin/augus-frost、
+     usr/local/bin/augus-frost-gui。
+   · 后端：cgroup v2（cgroup.freeze=1 + memory.reclaim 换出到 swap，记录 memory.current /
+     memory.swap.current 前后差值）与 signal（SIGSTOP/SIGCONT）；没有可写 cgroup/swap 时
+     自动回退 signal 并明确标注“仅暂停，未释放 RAM”，不把暂停宣传为释放内存。
+   · 保护：拒绝 PID≤1、自身/祖先进程、其他用户进程、systemd/Xorg/WM/桌面等关键进程。
+   · 界面：FrostWindow（状态/PID/标题输入、冻结项卡片、逐个解冻、刷新）；GhostWindow 在
+     X11 下按窗口几何显示灰色占位卡，点击「🔥 解冻并恢复窗口」解冻并关闭；无 X11 时跳过。
+   · CLI：status/list/freeze/thaw/gui，支持 --pid/--title/--window-id/--backend/--json/--all。
+   · 边界：共享库、GPU 显存、共享内存不随匿名页释放；无 swap 无法释放 RAM；冻结期间网络、
+     音频、定时器、文件锁可能超时/断开；不做 CRIU 式任意图形程序硬序列化。
+
+2. ⚡ Augus Shift 异构任务调度
+   · 文件：usr/local/lib/augusos/shift_engine.py、usr/local/bin/augus-shift、
+     usr/local/bin/augus-shift-gui。
+   · 逻辑：gpu_info() 仅检测 PyTorch+CUDA；decide() 依据任务画像（并行度/分支规则度/算术
+     强度/传输代价/规模）与 GPU 可用性选择 CPU/GPU；真实负载 hash（SHA-256，CPU）、
+     matmul（N×N 矩阵，numpy 优先，GPU 仅当 torch.cuda；N≥96 才考虑 GPU）、textindex
+     （文本索引，CPU）；GPU 执行异常自动回退 CPU 并记录原因；保留最近 30 条历史。
+   · CLI：status/analyze/run/bench/list/gui（--size/--backend auto|cpu|gpu/--json）。
+   · 边界：不做“GPU 模拟 CPU”的通用指令翻译；当前云主机无 CUDA/PyTorch，仅实测 CPU 路径
+     与决策器；GPU 后端需在带 CUDA 的机器上实测。
+
+3. 🗣️ Augus 语令
+   · 文件：usr/local/lib/augusos/lingo_engine.py、usr/local/bin/augus-lingo、
+     usr/local/bin/augus-lingo-gui。
+   · 流程：本地规则解析中文指令（不联网/不调用 API）→ 生成预览动作卡（pending 计划）→
+     confirm 后执行 → 执行前快照入撤销栈；支持 cancel、undo、undo-list、history、status、
+     run、gui。多动作按“，/然后/接着/并且/；/再”拆分为顺序步骤，失败即停止；重复执行被拒。
+   · 动作：主题（浅/深/夜间/自动）、五模式、帧生成 on/off/toggle、区域模拟（地区+城市，
+     中国大陆目标拒绝）、Frost 冻结/解冻、Shift 负载/基准、打开系统应用；无变化动作不加入
+     撤销栈；可撤销=主题/模式/帧生成/区域/Frost 解冻，不可撤销=应用启动/Shift/解冻。
+   · CLI：preview/run/confirm/cancel/undo/undo-list/history/status/gui；GUI LingoWindow
+     输入框、预览/执行/撤销按钮、动作卡与结果区。
+
+4. ⚙️ Augus 设置中心
+   · 文件：usr/local/bin/augus-settings（SettingsWindow，WMClass AugusOS-Settings）。
+   · 9 分区：🎨 外观、🚀 性能（五模式/状态/Shift 基准与面板/Frost 管理）、🎞️ 帧生成与
+     🏝️ 灵动岛、🤖 AI（只读状态，不回显 Key）、🌍 区域模拟、🗣️ 语令与效率工具、
+     🧩 应用库与首次设置、ℹ️ 关于与开源、🛠️ 维护与诊断（augus doctor 摘要）。
+   · 模式切换：图形会话且未设 AUGUS_SETTINGS_NO_PKEXEC 时优先 pkexec augus-mode set，
+     否则回退 augus mode；失败原因写状态栏。
+
+5. Emoji 标志与入口统一
+   · 15 个 desktop entry（含新增 augusos-frost/shift/lingo/settings.desktop）全部带 emoji；
+     20 个 Dock dockitem（00–19，新增 16-lingo/17-frost/18-shift/19-settings）；
+     Hub、Welcome（12 卡片）、Setup（步骤标题与内置清单）、Spotlight、Island（快捷按钮与
+     右键菜单）、QuickUse（22 个动作全部 emoji，新增 lingo/frost/shift 动作与
+     Super+Shift+Y）、augus CLI 帮助同步更新。
+   · 快捷键方案数：Windows 17 / macOS 14 / Augus 7；快速动作 22 个。
+
+6. 本轮验证记录（云电脑宿主，无真实 Gtk typelib）
+   · 语法：profile/airootfs 下全部 Python 文件 python3 -m compileall / py_compile 通过；
+     全部 bash 脚本 bash -n 通过。
+   · Frost：signal 后端真实冻结 sleep 子进程（/proc 状态 S→T）、解冻（T→S）、防冻结自身/
+     祖先通过；fake cgroup 目录下冻结写入 cgroup.freeze=1、解冻清理通过；GTK stub 下
+     FrostWindow 冻结/卡片解冻与 GhostWindow 解冻通过。
+   · Shift：无 GPU 时 gpu_info.available=False、matmul 回退 CPU；决策器在模拟 GPU 可用时
+     N=32 选 CPU、N=160 选 GPU；真实执行三负载基准通过（本次约 hash 8.8ms、textindex 0.8ms、
+     matmul 0.04ms，具体数值随机器波动）；GTK stub 下分析/运行/基准/历史卡片通过。
+   · 语令：/tmp/test_lingo_round.py（隔离 HOME + fake 系统命令）全部通过：预览不执行、
+     确认执行、重复确认拒绝、主题/多动作（帧生成+主题+区域）撤销、模式、Frost、Shift 参数
+     与基准、应用启动、部分失败保留撤销、cancel、未知命令、大陆地区拒绝、CLI 子进程。
+     GTK stub 下 LingoWindow 预览/执行/撤销/未知拒绝通过。
+   · 设置：GTK stub 下 9 分区、主题切换、帧生成刷新、模式切换、Shift 基准、doctor 摘要、
+     AI 不回显 Key 通过。
+   · 旧应用回归：GTK stub 下 Hub、Welcome、Setup、Spotlight、QuickUse、Region、Shortcuts、
+     Island 全部成功实例化；Setup 流程（welcome→language→region→ai→mode→license→finish）
+     与许可拦截通过；keymap_engine 三方案（17/14/7）与 22 个动作通过。
+   · 入口检查：15 个 desktop 文件的 Exec 目标在 airootfs 中均存在且可执行（构建时会装入
+     /usr/local/bin），Name 均带 emoji；20 个 dockitem 均带 emoji 且 Exec 指向真实脚本。
+   · 未验证：真实 Xfce/X11 渲染与人工点验、真实 root 可写 cgroup v2 + swap 换出、真实窗口
+     灰卡、pkexec 授权框、CUDA/PyTorch GPU 路径、最终 ISO 实机。
+
+7. 打包与仓库（本轮更新）
+   · 重打 /home/user/Doubao/chats/38462035401179138/Augus_OS_27_January_V1.0.0_新功能源码.tar.gz，
+     加入 frost_engine.py、shift_engine.py、lingo_engine.py、augus-frost(-gui)、
+     augus-shift(-gui)、augus-lingo(-gui)、augus-settings 与 4 个新 desktop/dockitem 及更新文档。
+   · 同步公开仓库 https://github.com/2cn79nfpnb-png/augusos 并推送本轮改动；仍排除 206MB+ 的
+     opencode 二进制、壁纸、大图标与含 API Key 的 etc/skel/.config/opencode/opencode.json。

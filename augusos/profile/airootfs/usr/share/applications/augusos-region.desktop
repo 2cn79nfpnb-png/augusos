@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Augus 区域模拟
-Name[en]=Augus Region Simulation
+Name=🌍 Augus 区域模拟
+Name[en]=🌍 Augus Region Simulation
 Comment=软件级地区环境模拟：时区、语言、定位 API 与模拟 IP 画像（不改变公网出口 IP）
 Comment[en]=Software-level region simulation: timezone, locale, geolocation API and simulated IP profile (does not change public egress IP)
 Exec=/usr/local/bin/augus-region-gui

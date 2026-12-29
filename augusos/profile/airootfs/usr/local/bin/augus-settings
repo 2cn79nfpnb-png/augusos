@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus 设置 · 统一设置中心（GTK3，V1.0.0 原型）。
+
+集中管理：外观主题、性能（Shift/Frost）、AI 智能助手状态、区域模拟、帧生成/灵动岛、语令自动化、首次设置向导、关于与开源。
+不直接保存或回显 API Key；AI 配置由 augus-ai / augus-setup 管理。
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LIB = os.path.normpath(os.path.join(HERE, "..", "lib", "augusos"))
+for p in (LIB, "/usr/local/lib/augusos"):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk  # noqa: E402
+except Exception as exc:  # noqa: BLE001
+    print("augus-settings 需要 GTK3：%s" % exc, file=sys.stderr)
+    raise SystemExit(1)
+
+APP_TITLE = "Augus 设置"
+VERSION = "V1.0.0"
+OPEN_SOURCE_URL = "https://github.com/2cn79nfpnb-png/augusos"
+TUTORIAL_CANDIDATES = [
+    "/usr/share/doc/augusos/AugusOS_安装后设置教程.txt",
+    os.path.normpath(os.path.join(HERE, "..", "share", "doc", "augusos", "AugusOS_安装后设置教程.txt")),
+    os.path.normpath(os.path.join(HERE, "..", "..", "..", "AugusOS_安装后设置教程.txt")),
+]
+EMOJI_APPS = ("❄️ Frost 冰封窗口  ·  ⚡ Shift 异构调度  ·  🗣️ Augus 语令  ·  🌍 区域模拟  ·  🎞️ 帧生成  ·  🏝️ 灵动岛\n"
+              "🧩 快捷指令  ·  ⌨️ AUGUS 快速使用  ·  🤖 AI 智能助手  ·  🧭 设置向导  ·  🚀 应用库  ·  🎨 主题引擎")
+CSS = b"""
+window.settings { background-color: rgba(13, 15, 27, 0.97); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
+.title { font-size: 28px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.68); }
+.section { background-color: rgba(255,255,255,0.065); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 14px 16px; }
+.section-title { font-size: 17px; font-weight: 800; color: #FFFFFF; }
+.body { font-size: 13px; color: rgba(232,238,250,0.86); }
+.hint { font-size: 12px; color: rgba(232,238,250,0.58); }
+.msg { font-size: 13px; color: #9FD8FF; }
+.err { font-size: 13px; color: #FF8A80; }
+"""
+
+
+def _bin(name):
+    p = shutil.which(name)
+    if p:
+        return p
+    cand = os.path.join("/usr/local/bin", name)
+    if os.path.exists(cand):
+        return cand
+    cand = os.path.join(HERE, name)
+    return cand if os.path.exists(cand) else name
+
+
+def _run(argv, timeout=60):
+    try:
+        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+    except FileNotFoundError:
+        return 127, "", "找不到命令：%s" % argv[0]
+    except subprocess.TimeoutExpired:
+        return 124, "", "命令执行超时"
+    except Exception as exc:  # noqa: BLE001
+        return 1, "", str(exc)
+
+
+def _json_tail(text):
+    import re
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(0))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _read_json_file(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _tutorial_path():
+    for p in TUTORIAL_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    return ""
+
+
+def _theme_mode():
+    try:
+        return open(os.path.join(os.path.expanduser("~"), ".config", "augusos", "theme-mode")).read().strip() or "auto"
+    except OSError:
+        return "auto"
+
+
+def _short(s, n=140):
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[:n - 1] + "…"
+
+
+class SettingsWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title=APP_TITLE)
+        self.set_wmclass("augus-settings", "AugusOS-Settings")
+        self.get_style_context().add_class("settings")
+        self.set_default_size(880, 780)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(outer, "set_margin_" + side)(20)
+        self.add(outer)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t = Gtk.Label(label="⚙️ Augus 设置", xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label="Augus OS 27 January · %s · 每个功能都有简单的表情标志" % VERSION, xalign=0)
+        s.get_style_context().add_class("subtitle")
+        col.pack_start(t, False, False, 0); col.pack_start(s, False, False, 0)
+        head.pack_start(col, True, True, 0)
+        self.btn_refresh = Gtk.Button(); self.btn_refresh.set_label("🔄 刷新状态")
+        self.btn_refresh.connect("clicked", lambda *_: self.refresh())
+        head.pack_end(self.btn_refresh, False, False, 0)
+        outer.pack_start(head, False, False, 0)
+
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        sw.add(self.content)
+        outer.pack_start(sw, True, True, 0)
+
+        self.status = Gtk.Label(label="就绪。所有改动立即生效并写入对应组件；可撤销操作可在「Augus 语令」中撤回。", xalign=0, wrap=True)
+        self.status.get_style_context().add_class("msg")
+        outer.pack_end(self.status, False, False, 0)
+
+        # 1 外观
+        self.theme_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.theme_label.get_style_context().add_class("body")
+        self._section("🎨 外观 · Liquid Glass 主题", self.theme_label,
+                      [("☀️ 浅色", lambda *_: self.on_theme("light")),
+                       ("🌙 深色", lambda *_: self.on_theme("dark")),
+                       ("🌗 自动（随昼夜切换）", lambda *_: self.on_theme("auto")),
+                       ("🌃 夜间", lambda *_: self.on_theme("night"))],
+                      hint="主题由 augus-theme-engine 管理，支持晨曦/晴昼/暮光/深夜四阶段；壁纸与 GTK 配色会同步变化。")
+
+        # 2 性能
+        self.mode_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.mode_label.get_style_context().add_class("body")
+        self.shift_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.shift_label.get_style_context().add_class("body")
+        self.frost_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.frost_label.get_style_context().add_class("body")
+        perf_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        perf_box.pack_start(self.mode_label, False, False, 0)
+        perf_box.pack_start(self.shift_label, False, False, 0)
+        perf_box.pack_start(self.frost_label, False, False, 0)
+        self._section("🚀 性能 · 五模式 · Augus Shift 与 Frost", perf_box,
+                      [("💼 Work", lambda *_: self.on_mode("work")),
+                       ("🎮 Game", lambda *_: self.on_mode("game")),
+                       ("🎬 Studio", lambda *_: self.on_mode("studio")),
+                       ("🔓 Root", lambda *_: self.on_mode("root")),
+                       ("🖥️ Server", lambda *_: self.on_mode("server")),
+                       ("🧪 Shift 基准", lambda *_: self.on_shift_bench()),
+                       ("⚡ Shift 面板", lambda *_: self.launch("augus-shift-gui")),
+                       ("❄️ Frost 管理器", lambda *_: self.launch("augus-frost-gui"))],
+                      hint="五模式：Work 省电、Game/Studio 仅接电源、Root 解除安全护栏、Server 纯命令行。Shift：分析负载后仅在 CPU/GPU 双后端负载间调度，GPU 不可用时如实回退 CPU。Frost：有 cgroup+swap 时冻结并换出内存；否则仅暂停（不释放 RAM）。")
+
+        # 3 帧生成/灵动岛
+        self.fg_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.fg_label.get_style_context().add_class("body")
+        self._section("🎞️ 帧生成 · 灵动岛", self.fg_label,
+                      [("🎞️ 开启帧生成", lambda *_: self.on_framegen("on")),
+                       ("🎞️ 关闭帧生成", lambda *_: self.on_framegen("off")),
+                       ("🏝️ 打开灵动岛", lambda *_: self.launch("augus-island"))],
+                      hint="系统级帧生成开关也可在灵动岛中操作；帧生成通过松开垂直同步与全屏直通降低等待，不伪造 GPU 帧率。")
+
+        # 4 AI
+        self.ai_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.ai_label.get_style_context().add_class("body")
+        self._section("🤖 AI 智能助手", self.ai_label,
+                      [("🧭 运行设置向导配置 AI", lambda *_: self.launch("augus-setup")),
+                       ("🔎 检查 AI 配置（终端）", lambda *_: self.launch("xfce4-terminal"))],
+                      hint="AI 配置由 augus-ai 与首次设置向导管理：可填 OpenAI 兼容 API 或选择不使用；本页不会读取或回显 API Key。")
+
+        # 5 区域模拟
+        self.region_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.region_label.get_style_context().add_class("body")
+        self._section("🌍 区域模拟", self.region_label,
+                      [("🧭 打开区域模拟", lambda *_: self.launch("augus-region-gui"))],
+                      hint="软件级地区环境模拟（时区/语言/货币/坐标/本机定位服务/模拟 IP 画像）。模拟 IP 为 RFC 5737 文档地址，不会改变真实公网出口 IP，也不能替代 VPN；仅当基础地区非中国大陆时可启用。")
+
+        # 6 语令与自动化
+        self.lingo_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lingo_label.get_style_context().add_class("body")
+        self._section("🗣️ 语令与效率工具", self.lingo_label,
+                      [("🗣️ 打开 Augus 语令", lambda *_: self.launch("augus-lingo-gui")),
+                       ("↩️ 撤销上一步（语令）", lambda *_: self.on_lingo_undo()),
+                       ("🧩 快捷指令", lambda *_: self.launch("augus-shortcuts-gui")),
+                       ("⌨️ AUGUS 快速使用", lambda *_: self.launch("augus-quickuse-gui")),
+                       ("🔍 Spotlight 搜索", lambda *_: self.launch("augus-spotlight"))],
+                      hint="Augus 语令是系统级中文指令台：先预览动作卡，确认才执行，主题/模式/帧生成/区域/冰封可撤销。")
+
+        # 7 应用与设置向导
+        self.apps_label = Gtk.Label(label=EMOJI_APPS, xalign=0, wrap=True)
+        self.apps_label.get_style_context().add_class("body")
+        self._section("🧩 应用库与首次设置", self.apps_label,
+                      [("🚀 打开应用库", lambda *_: self.launch("augus-hub")),
+                       ("🧭 重新运行设置向导", lambda *_: self.launch("augus-setup")),
+                       ("🏝️ 打开灵动岛", lambda *_: self.launch("augus-island"))],
+                      hint="首次启动会运行 6 步设置向导（语言 → 国家与地区 → AI 助手 → 默认模式 → 用户许可 → 完成/开源地址/内置软件）。")
+
+        # 8 关于与开源
+        self.about_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.about_label.get_style_context().add_class("body")
+        self._section("ℹ️ 关于 · 开源与教程", self.about_label,
+                      [("🌐 打开开源仓库", lambda *_: self.open_url(OPEN_SOURCE_URL)),
+                       ("📘 打开安装后设置教程", lambda *_: self.open_tutorial())],
+                      hint="Augus OS 27 January 采用 GPL-2.0 许可证；公开仓库不包含 API Key、opencode 二进制或私有配置。")
+
+        # 9 维护与诊断
+        self.diag_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.diag_label.get_style_context().add_class("body")
+        self._section("🛠️ 维护与诊断", self.diag_label,
+                      [("🩺 系统体检（augus doctor）", lambda *_: self.on_doctor())],
+                      hint="augus doctor 检查主题、模式、区域、帧生成、冰封、Shift、AI 与关键命令；输出摘要会显示在下方。")
+
+        self.refresh()
+
+    def _section(self, title, body_widget, buttons, hint=""):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.get_style_context().add_class("section")
+        t = Gtk.Label(label=title, xalign=0)
+        t.get_style_context().add_class("section-title")
+        card.pack_start(t, False, False, 0)
+        card.pack_start(body_widget, False, False, 0)
+        for i in range(0, len(buttons), 4):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for label, cb in buttons[i:i + 4]:
+                b = Gtk.Button(); b.set_label(label); b.connect("clicked", cb)
+                row.pack_start(b, True, True, 0)
+            card.pack_start(row, False, False, 0)
+        if hint:
+            h = Gtk.Label(label=hint, xalign=0, wrap=True)
+            h.get_style_context().add_class("hint")
+            card.pack_start(h, False, False, 0)
+        self.content.pack_start(card, False, False, 0)
+        return card
+
+    def _set_msg(self, text, error=False):
+        self.status.set_text(("❌ " if error else "") + text)
+
+    def launch(self, name):
+        path = _bin(name)
+        if not (os.path.exists(path) or shutil.which(name)):
+            self._set_msg("找不到应用：%s" % name, error=True); return False
+        try:
+            subprocess.Popen([path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            self._set_msg("已启动：%s" % name)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self._set_msg("启动失败：%s" % exc, error=True); return False
+
+    def open_url(self, url):
+        opener = shutil.which("xdg-open")
+        if not opener:
+            self._set_msg("未找到 xdg-open；开源地址：%s" % url, error=True); return False
+        try:
+            subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            self._set_msg("已在浏览器打开：%s" % url); return True
+        except Exception as exc:  # noqa: BLE001
+            self._set_msg("打开失败：%s（%s）" % (exc, url), error=True); return False
+
+    def open_tutorial(self):
+        p = _tutorial_path()
+        if not p:
+            self._set_msg("未找到教程文件；可运行 augus-setup --print-tutorial 查看。", error=True); return False
+        opener = shutil.which("xdg-open")
+        if not opener:
+            self._set_msg("未找到 xdg-open；教程路径：%s" % p, error=True); return False
+        try:
+            subprocess.Popen([opener, p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            self._set_msg("已打开教程：%s" % p); return True
+        except Exception as exc:  # noqa: BLE001
+            self._set_msg("打开失败：%s" % exc, error=True); return False
+
+    def on_mode(self, mode):
+        names = {"work": "💼 工作模式", "game": "🎮 游戏模式", "studio": "🎬 工作站模式",
+                 "root": "🔓 开发者模式", "server": "🖥️ 服务器模式"}
+        if os.geteuid() == 0:
+            argv = [_bin("augus-mode"), "set", mode]
+        elif shutil.which("pkexec") and os.environ.get("DISPLAY") and not os.environ.get("AUGUS_SETTINGS_NO_PKEXEC"):
+            argv = [shutil.which("pkexec"), _bin("augus-mode"), "set", mode]
+        else:
+            argv = [_bin("augus"), "mode", mode]
+        rc, out, err = _run(argv, timeout=180)
+        if rc == 0:
+            self._set_msg("⚙️ 已切换到 %s%s" % (names.get(mode, mode), "" if mode not in ("game", "studio") else "（仅接电源时可用）"))
+        else:
+            self._set_msg("模式切换失败（可能需要管理员授权）：%s" % _short(err or out, 160), error=True)
+        self.refresh()
+
+    def on_theme(self, mode):
+        rc, out, err = _run([_bin("augus"), "theme", mode], timeout=20)
+        if rc == 0:
+            self._set_msg("🎨 主题已切换：%s（%s）" % (mode, _short(out, 80)))
+        else:
+            self._set_msg("主题切换失败：%s" % (err or out), error=True)
+        self.refresh()
+
+    def on_framegen(self, act):
+        rc, out, err = _run([_bin("augus"), "framegen", act], timeout=40)
+        if rc == 0:
+            self._set_msg("🎞️ 系统级帧生成：%s" % ("已开启" if act == "on" else "已关闭"))
+        else:
+            self._set_msg("帧生成操作失败：%s" % (err or out), error=True)
+        self.refresh()
+
+    def on_lingo_undo(self):
+        rc, out, err = _run([_bin("augus-lingo"), "undo"], timeout=60)
+        self._set_msg("↩️ " + _short(out or err or "撤销已完成", 200), error=(rc != 0))
+        self.refresh()
+
+    def on_shift_bench(self):
+        rc, out, err = _run([_bin("augus-shift"), "bench", "--json"], timeout=90)
+        if rc != 0:
+            self._set_msg("Shift 基准失败：%s" % (err or out), error=True); self.refresh(); return
+        j = _json_tail(out)
+        if j and isinstance(j.get("jobs"), list):
+            txt = "；".join("%s %.2fms(%s)" % (x.get("workload"), x.get("elapsed_ms", 0), x.get("backend_used")) for x in j["jobs"])
+            self._set_msg("🧪 Shift 基准完成：" + txt)
+        else:
+            self._set_msg("🧪 Shift 基准完成：" + _short(out, 160))
+        self.refresh()
+
+    def on_doctor(self):
+        rc, out, err = _run([_bin("augus"), "doctor"], timeout=60)
+        self.diag_label.set_text("🩺 体检摘要：" + _short(out or err or "无输出", 360))
+        self._set_msg("系统体检完成（%s）" % ("通过" if rc == 0 else "有告警，详见下方"))
+
+    def refresh(self):
+        theme = _theme_mode()
+        self.theme_label.set_text("🎨 当前主题模式：%s（light/dark/auto/night）" % theme)
+
+        # 五模式状态
+        mode_txt = "⚙️ 当前系统模式：读取失败"
+        rc, out, err = _run([_bin("augus"), "mode", "status", "--json"], timeout=10)
+        j = _json_tail(out)
+        if rc == 0 and isinstance(j, dict):
+            mode_txt = "⚙️ 当前系统模式：%s（%s）｜ 默认启动模式：%s ｜ 电源：%s" % (
+                j.get("label", j.get("current", "?")), j.get("current", "?"), j.get("default", "?"),
+                "已接电源" if j.get("ac_online") else "电池供电（Game/Studio 不可用）")
+        self.mode_label.set_text(mode_txt)
+
+        # Shift 状态
+        shift_txt = "⚡ Shift：不可用"
+        try:
+            rc, out, err = _run([_bin("augus-shift"), "status", "--json"], timeout=15)
+            j = _json_tail(out)
+            if rc == 0 and isinstance(j, dict):
+                cpu = j.get("cpu") or {}; gpu = j.get("gpu") or {}; tot = j.get("totals") or {}
+                shift_txt = "⚡ Shift：CPU %s（%s 核）｜ GPU %s ｜ 已调度 %s 个任务（CPU %s / GPU %s）" % (
+                    cpu.get("model", "?"), cpu.get("cores", "?"),
+                    ("✅ " + gpu.get("detail", "")) if gpu.get("available") else "未检测到 CUDA/PyTorch",
+                    tot.get("jobs", 0), tot.get("cpu_jobs", 0), tot.get("gpu_jobs", 0))
+            else:
+                shift_txt = "⚡ Shift：状态读取失败（%s）" % _short(err or out, 80)
+        except Exception as exc:  # noqa: BLE001
+            shift_txt = "⚡ Shift：状态读取失败（%s）" % exc
+        self.shift_label.set_text(shift_txt)
+
+        # Frost 状态
+        frost_txt = "❄️ Frost：不可用"
+        try:
+            rc, out, err = _run([_bin("augus-frost"), "status", "--json"], timeout=15)
+            j = _json_tail(out)
+            if rc == 0 and isinstance(j, dict):
+                frost_txt = "❄️ Frost：首选后端 %s ｜ swap %s ｜ 已冻结 %d 项 ｜ 共释放 %s" % (
+                    "cgroup+swap" if j.get("backend_preferred") == "cgroup" else "SIGSTOP（仅暂停）",
+                    "已配置" if j.get("has_swap") else "未配置", int(j.get("frozen_count", 0)), j.get("freed_bytes_total_human") or ("%s B" % j.get("freed_bytes_total", 0)))
+            else:
+                frost_txt = "❄️ Frost：状态读取失败（%s）" % _short(err or out, 80)
+        except Exception as exc:  # noqa: BLE001
+            frost_txt = "❄️ Frost：状态读取失败（%s）" % exc
+        self.frost_label.set_text(frost_txt)
+
+        # framegen
+        fg_on = False
+        rc, out, err = _run([_bin("augus"), "framegen", "status", "--json"], timeout=10)
+        j = _json_tail(out)
+        if rc == 0 and isinstance(j, dict):
+            fg_on = bool(j.get("enabled"))
+        self.fg_label.set_text("🎞️ 系统级帧生成：%s" % ("已开启" if fg_on else "已关闭"))
+
+        # AI
+        ai = _read_json_file(os.environ.get("AUGUS_AI_STATE") or os.path.expanduser("~/.config/augusos/ai.json"))
+        if ai.get("enabled"):
+            self.ai_label.set_text("🤖 AI 智能助手：已启用 ｜ 模型 %s ｜ 接口 %s ｜ API Key 已保存（不回显）" % (
+                ai.get("model", "?"), ai.get("base_url", "?")))
+        else:
+            self.ai_label.set_text("🤖 AI 智能助手：未启用（可选）。首次设置向导或 augus-ai enable 可配置 OpenAI 兼容 API。")
+
+        # 区域
+        region_txt = "🌍 区域模拟：未启用"
+        rc, out, err = _run([_bin("augus-region"), "status", "--json"], timeout=10)
+        j = _json_tail(out)
+        if rc == 0 and isinstance(j, dict):
+            if j.get("enabled") and isinstance(j.get("profile"), dict):
+                p = j["profile"]
+                region_txt = "🌍 区域模拟：运行中 → %s · %s ｜ 模拟 IP %s（RFC 5737 文档地址，非真实公网 IP）" % (
+                    p.get("region_name", "?"), p.get("city_name", "?"), p.get("simulated_ip", "?"))
+            else:
+                region_txt = "🌍 区域模拟：未启用 ｜ 基础地区 %s ｜ %s" % (
+                    j.get("origin_name", "?"), "可模拟" if j.get("can_simulate") else "当前基础地区为中国大陆，不可启用模拟")
+        else:
+            region_txt = "🌍 区域模拟：状态读取失败（%s）" % _short(err or out, 80)
+        self.region_label.set_text(region_txt)
+
+        # Lingo
+        lingo_txt = "🗣️ 语令：状态读取失败"
+        rc, out, err = _run([_bin("augus-lingo"), "status", "--json"], timeout=10)
+        j = _json_tail(out)
+        if rc == 0 and isinstance(j, dict):
+            lingo_txt = "🗣️ 语令：待确认计划 %s 份 ｜ 可撤销记录 %s 条" % (j.get("pending_count", 0), j.get("undoable_count", 0))
+        self.lingo_label.set_text(lingo_txt)
+
+        # 关于
+        about = _read_json_file("/etc/augusos/about.json")
+        ver = about.get("version") or VERSION
+        lic = about.get("license") or "GPL-2.0"
+        url = about.get("open_source_url") or OPEN_SOURCE_URL
+        tut = _tutorial_path() or "（未找到教程文件）"
+        self.about_label.set_text(
+            "🪪 Augus OS 27 January · %s ｜ 许可证：%s\n🌐 开源地址：%s\n📘 安装后设置教程：%s" % (ver, lic, url, tut))
+
+
+def main():
+    win = SettingsWindow()
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

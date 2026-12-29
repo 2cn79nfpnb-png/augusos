@@ -207,9 +207,10 @@ def get_open_source_url():
 BUILTIN_GROUPS = [
     ("系统与桌面", "Linux 6.8 HWE 内核 · Ubuntu 22.04 LTS 用户态 · Xfce 4.16 · picom 毛玻璃 · "
                   "Plank Dock · LightDM · fcitx5 拼音输入法 · Liquid Glass 时间感知主题"),
-    ("Augus 自研应用", "augus 命令中心 · Augus Hub 控制中心 · 欢迎中心 · 灵动岛（含帧生成开关）· "
-                       "Augus 快捷指令 · AUGUS 快速使用 · Augus 区域模拟 · 主题引擎 · "
-                       "五模式引擎（Work/Game/Studio/Root/Server）· 多 Wi-Fi 聚合 · 系统级帧生成"),
+    ("Augus 自研应用", "❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令（中文指令预览/执行/撤销）· "
+                       "⚙️ Augus 设置中心 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛（含帧生成开关）· "
+                       "🧩 Augus 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 Augus 区域模拟 · 🎨 主题引擎 · "
+                       "💼🎮🎬🔓🖥️ 五模式引擎（Work/Game/Studio/Root/Server）· 🌐 多 Wi-Fi 聚合 · 🎞️ 系统级帧生成 · 🧭 设置向导"),
     ("浏览器与网络", "Firefox（Mozilla 官方中文版，非 Snap）· FileZilla · Remmina（RDP/VNC）· "
                      "Transmission · Deluge · yt-dlp"),
     ("办公与文本", "LibreOffice Writer / Calc / Impress / Draw / Math / Base · GNOME Text Editor · "
@@ -244,12 +245,12 @@ def bin_path(name):
 
 
 class SetupWindow(Gtk.Window):
-    STEP_NAMES = ["① 语言", "② 国家与地区", "③ AI 智能助手", "④ 默认模式", "⑤ 用户许可", "⑥ 完成"]
+    STEP_NAMES = ["① 🌐 语言", "② 🌍 国家与地区", "③ 🤖 AI 智能助手", "④ ⚙️ 默认模式", "⑤ 📜 用户许可", "⑥ 🎉 完成"]
     PAGE_KEYS = ["welcome", "language", "region", "ai", "mode", "license", "finish"]
     FIRST_STEP = {"language": 1, "region": 2, "ai": 3, "mode": 4, "license": 5, "finish": 6}
 
     def __init__(self, first_run=False):
-        super().__init__(title="Augus OS 初始设置 · V1.0.0")
+        super().__init__(title="🧭 Augus OS 初始设置 · V1.0.0")
         self.set_wmclass("augus-setup", "AugusOS-Setup")
         self.get_style_context().add_class("augus-setup")
         self.set_default_size(1040, 740)
@@ -275,9 +276,9 @@ class SetupWindow(Gtk.Window):
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         side.set_size_request(210, -1)
         side.get_style_context().add_class("sidebar")
-        title = Gtk.Label(label="Augus OS", xalign=0)
+        title = Gtk.Label(label="🚀 Augus OS", xalign=0)
         title.get_style_context().add_class("side-title")
-        sub = Gtk.Label(label="初始设置 · %s" % VERSION, xalign=0)
+        sub = Gtk.Label(label="🧭 初始设置 · %s" % VERSION, xalign=0)
         sub.get_style_context().add_class("side-sub")
         side.pack_start(title, False, False, 0)
         side.pack_start(sub, False, False, 10)
@@ -287,7 +288,7 @@ class SetupWindow(Gtk.Window):
             lab.get_style_context().add_class("step")
             self.step_labels.append(lab)
             side.pack_start(lab, False, False, 0)
-        tip = Gtk.Label(label="可随时关闭窗口；\n未完成时下次登录会再次弹出。", xalign=0, wrap=True)
+        tip = Gtk.Label(label="💡 可随时关闭窗口；\n未完成时下次登录会再次弹出。", xalign=0, wrap=True)
         tip.get_style_context().add_class("hint")
         side.pack_end(tip, False, False, 0)
         root.pack_start(side, False, False, 0)
@@ -363,9 +364,9 @@ class SetupWindow(Gtk.Window):
         logo.set_pixel_size(88)
         hero.pack_start(logo, False, False, 0)
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        t = Gtk.Label(label="欢迎使用 Augus OS 27 January", xalign=0)
+        t = Gtk.Label(label="👋 欢迎使用 Augus OS 27 January", xalign=0)
         t.get_style_context().add_class("title")
-        s = Gtk.Label(label="%s · 安装完成后的 6 步基础设置" % VERSION, xalign=0)
+        s = Gtk.Label(label="%s · 🧭 安装完成后的 6 步基础设置" % VERSION, xalign=0)
         s.get_style_context().add_class("subtitle")
         titles.pack_start(t, False, False, 0)
         titles.pack_start(s, False, False, 0)
@@ -376,12 +377,12 @@ class SetupWindow(Gtk.Window):
         panel.get_style_context().add_class("panel")
         intro = Gtk.Label(
             label="接下来会依次完成：\n"
-                  "  1. 选择语言（简体中文 / English）\n"
-                  "  2. 选择国家与地区（写入区域画像的基础地区）\n"
-                  "  3. 启用 AI 智能助手（可选；启用时填写 OpenAI 兼容 API，或选择不使用）\n"
-                  "  4. 选择默认启动模式（Work / Game / Studio / Root / Server）\n"
-                  "  5. 阅读并同意用户许可协议\n"
-                  "  6. 查看开源地址与系统内置软件清单",
+                  "  1. 🌐 选择语言（简体中文 / English）\n"
+                  "  2. 🌍 选择国家与地区（写入区域画像的基础地区）\n"
+                  "  3. 🤖 启用 AI 智能助手（可选；启用时填写 OpenAI 兼容 API，或选择不使用）\n"
+                  "  4. ⚙️ 选择默认启动模式（Work / Game / Studio / Root / Server）\n"
+                  "  5. 📜 阅读并同意用户许可协议\n"
+                  "  6. 🎉 查看开源地址与系统内置软件清单",
             xalign=0, wrap=True)
         intro.get_style_context().add_class("subtitle")
         panel.pack_start(intro, False, False, 0)
@@ -393,7 +394,7 @@ class SetupWindow(Gtk.Window):
 
     def _build_language(self):
         box = self._new_page("language")
-        self._heading(box, "选择语言", "选择系统首选语言；语言偏好会写入 locale 配置，注销并重新登录后对新会话生效。")
+        self._heading(box, "① 🌐 选择语言", "选择系统首选语言；语言偏好会写入 locale 配置，注销并重新登录后对新会话生效。")
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         panel.get_style_context().add_class("panel")
         lab = Gtk.Label(label="系统语言", xalign=0)
@@ -411,7 +412,7 @@ class SetupWindow(Gtk.Window):
 
     def _build_region(self):
         box = self._new_page("region")
-        self._heading(box, "选择国家与地区", "这是 Augus 区域画像的基础地区（origin）。之后可在「Augus 区域模拟」里切换目标地区与城市。")
+        self._heading(box, "② 🌍 选择国家与地区", "这是 Augus 区域画像的基础地区（origin）。之后可在「Augus 区域模拟」里切换目标地区与城市。")
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         panel.get_style_context().add_class("panel")
         lab = Gtk.Label(label="所在国家 / 地区", xalign=0)
@@ -457,7 +458,7 @@ class SetupWindow(Gtk.Window):
 
     def _build_ai(self):
         box = self._new_page("ai")
-        self._heading(box, "启用 AI 智能助手", "AI 智能助手基于 OpenCode。启用需要填写 OpenAI 兼容 API；不需要时可选择暂不使用。")
+        self._heading(box, "③ 🤖 启用 AI 智能助手", "AI 智能助手基于 OpenCode。启用需要填写 OpenAI 兼容 API；不需要时可选择暂不使用。")
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         panel.get_style_context().add_class("panel")
         swrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -497,7 +498,7 @@ class SetupWindow(Gtk.Window):
 
     def _build_mode(self):
         box = self._new_page("mode")
-        self._heading(box, "选择默认模式", "选择每次开机默认进入的模式。首次设置建议选择「工作模式」，之后可在灵动岛或命令中心随时切换。")
+        self._heading(box, "④ ⚙️ 选择默认模式", "选择每次开机默认进入的模式。首次设置建议选择「工作模式」，之后可在灵动岛或命令中心随时切换。")
         panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         panel.get_style_context().add_class("panel")
         lab = Gtk.Label(label="默认启动模式", xalign=0)
@@ -521,7 +522,7 @@ class SetupWindow(Gtk.Window):
 
     def _build_license(self):
         box = self._new_page("license")
-        self._heading(box, "用户许可协议", "请阅读以下协议；必须勾选“我已阅读并同意”才能继续完成设置。")
+        self._heading(box, "⑤ 📜 用户许可协议", "请阅读以下协议；必须勾选“我已阅读并同意”才能继续完成设置。")
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.set_min_content_height(360)
@@ -536,17 +537,17 @@ class SetupWindow(Gtk.Window):
         self.license_switch = Gtk.Switch()
         self.license_switch.set_active(False)
         self.license_switch.connect("notify::active", self.on_license_switch)
-        agree_lab = Gtk.Label(label="我已阅读并同意《Augus OS 27 January 用户许可协议》", xalign=0)
+        agree_lab = Gtk.Label(label="📜 我已阅读并同意《Augus OS 27 January 用户许可协议》", xalign=0)
         agree_row.pack_start(self.license_switch, False, False, 0)
         agree_row.pack_start(agree_lab, True, True, 0)
         box.pack_start(agree_row, False, False, 0)
-        self.license_status = Gtk.Label(label="尚未同意", xalign=0)
+        self.license_status = Gtk.Label(label="⏳ 尚未同意", xalign=0)
         self.license_status.get_style_context().add_class("warn")
         box.pack_start(self.license_status, False, False, 0)
 
     def _build_finish(self):
         box = self._new_page("finish")
-        self._heading(box, "设置完成", "以下是你的设置摘要、开源地址与系统内置软件清单。点击“完成”即可进入桌面。")
+        self._heading(box, "⑥ 🎉 设置完成", "以下是你的设置摘要、开源地址与系统内置软件清单。点击“完成”即可进入桌面。")
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.finish_view = Gtk.TextView()
@@ -571,19 +572,19 @@ class SetupWindow(Gtk.Window):
         self.btn_back.set_sensitive(True)
         if key == "welcome":
             self.btn_back.set_label("关闭")
-            self.btn_next.set_label("开始设置")
+            self.btn_next.set_label("开始设置 🚀")
             self.footer_hint.set_text("约 2 分钟 · 可随时关闭，下次登录继续")
         elif key == "finish":
-            self.btn_back.set_label("上一步")
-            self.btn_next.set_label("完成")
+            self.btn_back.set_label("⬅️ 上一步")
+            self.btn_next.set_label("完成 🎉")
             self.footer_hint.set_text("设置已保存到 ~/.config/augusos/")
         elif key == "license":
-            self.btn_next.set_label("同意并继续")
+            self.btn_next.set_label("同意并继续 ✅")
             self.footer_hint.set_text("第 5 / 6 步")
         else:
-            self.btn_back.set_label("上一步")
-            self.btn_next.set_label("下一步")
-            self.footer_hint.set_text("第 %d / 6 步" % step)
+            self.btn_back.set_label("⬅️ 上一步")
+            self.btn_next.set_label("下一步 ➡️")
+            self.footer_hint.set_text("🧭 第 %d / 6 步" % step)
 
     def on_back(self, _btn=None):
         if self._current == "welcome":
@@ -843,7 +844,7 @@ class SetupWindow(Gtk.Window):
         # 以实际保存的 state 为准展示摘要
         st = self.state
         lines = []
-        lines.append("【设置摘要】")
+        lines.append("🧾【设置摘要】")
         lines.append("  语言：%s" % st.get("language", ""))
         lines.append("  国家与地区：%s" % st.get("region", ""))
         lines.append("  AI 智能助手：%s" % ("已启用（OpenAI 兼容 API）" if st.get("ai_enabled") else "暂不使用"))
@@ -851,15 +852,15 @@ class SetupWindow(Gtk.Window):
         lines.append("  用户许可：已同意（%s）" % st.get("license_accepted_at", ""))
         lines.append("  设置文件：%s" % setup_file())
         lines.append("")
-        lines.append("【应用结果】")
+        lines.append("🛠️【应用结果】")
         for item in (self._apply_report or []):
             lines.append("  · " + item)
         lines.append("")
-        lines.append("【开源地址】")
+        lines.append("🌐【开源地址】")
         for ln in get_open_source_url().splitlines():
             lines.append("  " + ln)
         lines.append("")
-        lines.append("【内置软件清单】")
+        lines.append("📦【内置软件清单】")
         for name, apps in BUILTIN_GROUPS:
             lines.append("  ▸ %s：%s" % (name, apps))
         lines.append("")

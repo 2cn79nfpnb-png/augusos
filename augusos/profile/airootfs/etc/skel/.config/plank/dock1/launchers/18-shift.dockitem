@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=⚡ Augus Shift 异构调度
+Comment=CPU/GPU 任务画像与真实后端调度
+Exec=/usr/local/bin/augus-shift-gui
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

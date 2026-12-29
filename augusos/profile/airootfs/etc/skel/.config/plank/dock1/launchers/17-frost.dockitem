@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=❄️ Augus Frost 冰封窗口
+Comment=冻结到磁盘 / 灰色占位 / 点击解冻
+Exec=/usr/local/bin/augus-frost-gui
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

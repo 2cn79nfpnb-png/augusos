@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🖥️ 终端
+Comment=Augus OS Dock
+Exec=xfce4-terminal
+Icon=org.xfce.terminal
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

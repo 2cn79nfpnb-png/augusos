@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=⚙️ Augus 设置
+Name[zh_CN]=⚙️ Augus 设置
+Name[en]=⚙️ Augus Settings
+Comment=统一设置中心：外观、五模式与性能、帧生成、AI、区域模拟、语令、应用库、开源与教程
+Exec=/usr/local/bin/augus-settings
+Icon=augusos
+Terminal=false
+Categories=Settings;System;
+StartupNotify=true
+StartupWMClass=AugusOS-Settings

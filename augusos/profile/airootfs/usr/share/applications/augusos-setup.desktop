@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Augus 初始设置
-Name[en]=Augus Setup
-Comment=首次启动设置向导：语言、国家与地区、AI 智能助手、默认模式、用户许可
+Name=🧭 Augus 初始设置
+Name[en]=🧭 Augus Setup
+Comment=首次启动 6 步设置向导：语言、国家与地区、AI 智能助手、默认模式、用户许可、开源地址与内置软件
 Comment[en]=First-run setup wizard: language, region, AI assistant, default mode, license
 Exec=/usr/local/bin/augus-setup
 Icon=augusos

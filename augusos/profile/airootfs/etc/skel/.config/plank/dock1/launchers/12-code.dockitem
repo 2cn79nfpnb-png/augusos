@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🤖 OpenCode AI 编程助手
+Comment=Augus OS 内置 AI 编程助手
+Exec=/usr/local/bin/augus-code
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

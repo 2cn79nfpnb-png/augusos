@@ -75,10 +75,10 @@ def read_first(path, key, default=""):
 
 class WelcomeWindow(Gtk.Window):
     def __init__(self):
-        super().__init__(title="Augus OS 欢迎中心")
+        super().__init__(title="👋 Augus OS 欢迎中心")
         self.set_wmclass("augusos-welcome", "AugusOS-Welcome")
         self.get_style_context().add_class("augus")
-        self.set_default_size(1040, 760)
+        self.set_default_size(1100, 870)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.set_icon_name("augusos")
         self.connect("destroy", Gtk.main_quit)
@@ -101,9 +101,9 @@ class WelcomeWindow(Gtk.Window):
         hero.pack_start(logo, False, False, 0)
 
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        title = Gtk.Label(label="Augus OS", xalign=0)
+        title = Gtk.Label(label="👋 Augus OS 27 January", xalign=0)
         title.get_style_context().add_class("hero-title")
-        sub = Gtk.Label(label=f"{VERSION} · 玻璃质感，液态灵动的 Linux 桌面", xalign=0)
+        sub = Gtk.Label(label=f"{VERSION} · ❄️ 冰封窗口 · ⚡ 异构调度 · 🗣️ 中文语令 · 液态玻璃桌面", xalign=0)
         sub.get_style_context().add_class("hero-sub")
         badge = Gtk.Label(label="基于 Ubuntu 22.04 LTS · Xfce + Liquid Glass")
         badge.get_style_context().add_class("badge")
@@ -121,24 +121,30 @@ class WelcomeWindow(Gtk.Window):
         # ---------- 快捷操作卡片 ----------
         grid = Gtk.Grid(column_spacing=16, row_spacing=16, column_homogeneous=True, row_homogeneous=True)
         cards = [
-            ("system-software-install", "安装到硬盘", "Calamares 安装程序，保留现有系统",
+            ("system-software-install", "📥 安装到硬盘", "Calamares 安装程序，保留现有系统",
              ["pkexec", "calamares"]),
-            ("augusos", "控制中心", "Augus Hub：健康体检、主题、防火墙",
+            ("augusos", "🚀 应用库与控制中心", "应用库、体检评分、五模式、帧生成、多链路",
              ["/usr/local/bin/augus-hub"]),
-            ("preferences-desktop-theme", "切换外观", "晨曦 / 晴昼 / 暮光 / 深夜 液态玻璃",
+            ("preferences-desktop-theme", "🎨 切换外观", "晨曦 / 晴昼 / 暮光 / 深夜 液态玻璃",
              ["/usr/local/bin/augusos-theme-toggle"]),
-            ("system-software-update", "系统更新", "检查并安装最新安全更新",
-             ["xfce4-terminal", "--hold", "-e", "bash -c 'sudo apt update && sudo apt full-upgrade -y'"]),
-            ("preferences-system", "系统设置", "显示、声音、网络、外观与输入法",
-             ["xfce4-settings-manager"]),
-            ("utilities-terminal", "终端", "Xfce 终端（玻璃皮肤）· 试试 augus doctor",
-             ["xfce4-terminal"]),
-            ("augusos-region", "区域模拟", "软件级时区 / 语言 / 定位 API 模拟（不改变公网 IP）",
+            ("augusos", "⚙️ Augus 设置", "统一设置：外观、性能、五模式、AI、区域、语令、开源",
+             ["/usr/local/bin/augus-settings"]),
+            ("augusos", "❄️ Augus Frost", "冰封窗口到磁盘，灰色占位点击解冻；无 swap 仅暂停",
+             ["/usr/local/bin/augus-frost-gui"]),
+            ("augusos", "⚡ Augus Shift", "分析任务画像并在 CPU/GPU 间调度，记录实测耗时",
+             ["/usr/local/bin/augus-shift-gui"]),
+            ("augusos", "🗣️ Augus 语令", "中文指令先预览再执行，可撤销；试试“打开深色模式”",
+             ["/usr/local/bin/augus-lingo-gui"]),
+            ("augusos-region", "🌍 区域模拟", "软件级时区 / 语言 / 定位 API 模拟（不改变公网 IP）",
              ["/usr/local/bin/augus-region-gui"]),
-            ("augusos-shortcuts", "快捷指令", "19 种动作块、变量、嵌套与全局快捷键",
+            ("augusos-shortcuts", "🧩 快捷指令", "19 种动作块、变量、嵌套与全局快捷键",
              ["/usr/local/bin/augus-shortcuts-gui"]),
-            ("augusos-quickuse", "快速使用", "Windows / macOS 键位方案与 19 个快速动作",
+            ("augusos-quickuse", "⌨️ 快速使用", "Windows / macOS 键位方案与 19 个快速动作",
              ["/usr/local/bin/augus-quickuse-gui"]),
+            ("system-software-update", "🔄 系统更新", "检查并安装最新安全更新",
+             ["xfce4-terminal", "--hold", "-e", "bash -c 'sudo apt update && sudo apt full-upgrade -y'"]),
+            ("augusos", "🤖 OpenCode AI 编程助手", "已预配置大模型的内置 AI 编程助手",
+             ["/usr/local/bin/augus-code"]),
         ]
         for idx, (icon, name, desc, cmd) in enumerate(cards):
             btn = Gtk.Button()
@@ -168,7 +174,7 @@ class WelcomeWindow(Gtk.Window):
         root.pack_start(spec, False, False, 0)
 
         footer = Gtk.Label(
-            label="默认账号 augus · 密码 augus（可 sudo 免密）          Augus OS Project · 2026",
+            label="👤 默认账号 augus · 密码 augus（可 sudo 免密）          🪪 Augus OS 27 January · V1.0.0 · GPL-2.0",
             xalign=0,
         )
         footer.get_style_context().add_class("footer")

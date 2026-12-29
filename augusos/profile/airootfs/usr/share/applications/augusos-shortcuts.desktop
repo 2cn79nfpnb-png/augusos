@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Augus 快捷指令
-Name[en]=Augus Shortcuts
+Name=🧩 Augus 快捷指令
+Name[en]=🧩 Augus Shortcuts
 Comment=类 macOS 快捷指令的自动化工作流应用
 Comment[en]=Automation workflows with action blocks, like macOS Shortcuts
 Exec=/usr/local/bin/augus-shortcuts-gui

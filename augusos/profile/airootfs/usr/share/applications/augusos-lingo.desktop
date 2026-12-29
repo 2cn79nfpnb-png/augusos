@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=🗣️ Augus 语令
+Name[zh_CN]=🗣️ Augus 语令
+Name[en]=🗣️ Augus Lingo
+Comment=中文自然语言系统指令：先预览动作卡，确认后执行；主题、模式、帧生成、区域模拟、冰封可撤销
+Exec=/usr/local/bin/augus-lingo-gui
+Icon=augusos
+Terminal=false
+Categories=Utility;System;Settings;
+StartupNotify=true
+StartupWMClass=AugusOS-Lingo

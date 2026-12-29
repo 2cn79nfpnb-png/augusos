@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=👋 欢迎中心
+Comment=Augus OS Dock
+Exec=/usr/local/bin/augusos-welcome
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

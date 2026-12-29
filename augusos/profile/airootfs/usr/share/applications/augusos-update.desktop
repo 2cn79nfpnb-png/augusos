@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=系统更新
-Name[en]=System Update
+Name=🔄 系统更新
+Name[en]=🔄 System Update
 Comment=检查并安装系统安全更新
 Exec=xfce4-terminal --title="Augus OS 系统更新" --hold -e "bash -c 'sudo apt update && sudo apt full-upgrade -y'"
 Icon=system-software-update

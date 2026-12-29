@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=⚡ Augus Shift 异构调度
+Name[zh_CN]=⚡ Augus Shift 异构调度
+Name[en]=⚡ Augus Shift
+Comment=分析任务画像并在 CPU/GPU 之间选择真实后端；仅对双后端负载调度，GPU 不可用时如实回退 CPU，记录实测耗时
+Exec=/usr/local/bin/augus-shift-gui
+Icon=augusos
+Terminal=false
+Categories=Utility;System;
+StartupNotify=true
+StartupWMClass=AugusOS-Shift

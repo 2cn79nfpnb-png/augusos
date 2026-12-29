@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus 语令 CLI · 中文系统指令：先预览，再确认执行，可撤销（V1.0.0 原型）。
+
+常用：
+  augus-lingo "打开深色模式，然后开启帧生成"     # 生成预览计划（不执行）
+  augus-lingo confirm [plan_id]                  # 确认执行最近/指定计划
+  augus-lingo cancel [plan_id]                   # 取消计划
+  augus-lingo run "切换深色主题"                  # 预览并直接执行
+  augus-lingo undo [plan_id]                     # 撤销上一步（可撤销动作）
+  augus-lingo undo-list                          # 查看撤销栈
+  augus-lingo history                            # 最近记录
+  augus-lingo status                             # 当前状态
+  augus-lingo gui                                # 图形应用
+  augus-lingo --help
+"""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for p in (os.path.normpath(os.path.join(HERE, "..", "lib", "augusos")), "/usr/local/lib/augusos"):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+import lingo_engine as le  # noqa: E402
+
+VERSION = le.VERSION
+
+
+def usage():
+    print(__doc__.strip())
+
+
+def cmd_preview(text, as_json, do_exec=False):
+    r = le.preview(text)
+    if not r.get("ok"):
+        if as_json:
+            print(json.dumps(r, ensure_ascii=False, indent=2))
+        else:
+            print("❌ " + r.get("error", "解析失败"))
+            if r.get("help") and "示例" not in r.get("error", "") and "帮助" in r.get("error", ""):
+                print(r["help"])
+        return 2
+    plan = r["plan"]
+    if as_json and not do_exec:
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        return 0
+    if not do_exec:
+        print(plan["preview_text"])
+        return 0
+    print(plan["preview_text"])
+    print("—" * 40)
+    res = le.execute(plan["plan_id"])
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(le.format_execution(res))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_confirm(plan_id, as_json):
+    res = le.execute(plan_id)
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(le.format_execution(res))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_cancel(plan_id, as_json):
+    res = le.cancel(plan_id)
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(("✅ 已取消计划 " + res["plan_id"]) if res.get("ok") else ("❌ " + res.get("error", "取消失败")))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_undo(plan_id, as_json):
+    res = le.undo(plan_id)
+    if as_json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(le.format_undo(res))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_undo_list(as_json):
+    recs = le.list_undo()
+    if as_json:
+        print(json.dumps(recs, ensure_ascii=False, indent=2)); return 0
+    if not recs:
+        print("↩️ 撤销栈为空")
+    for r in reversed(recs):
+        mark = {"available": "🟢 可撤销", "partial": "🟠 部分撤销失败", "undone": "⚪ 已撤销"}.get(r.get("status"), r.get("status"))
+        print("%s  %s  %s  %s" % (mark, r.get("ts", ""), r.get("id", ""), r.get("label", "")))
+    return 0
+
+
+def cmd_history(as_json):
+    hist = le._read_json(le._history_path(), []) or []  # noqa: SLF001
+    if as_json:
+        print(json.dumps(hist, ensure_ascii=False, indent=2)); return 0
+    if not hist:
+        print("暂无历史记录")
+    for h in hist:
+        print("%s  %-7s  %-8s  %s  %s" % (h.get("ts", ""), h.get("type", ""), h.get("status", ""), h.get("plan_id", ""), h.get("raw", "")))
+    return 0
+
+
+def cmd_status(as_json):
+    st = le.status()
+    if as_json:
+        print(json.dumps(st, ensure_ascii=False, indent=2)); return 0
+    print("🗣️ Augus 语令 · %s" % VERSION)
+    print("  待确认计划：%d 份 ｜ 可撤销记录：%d 条 ｜ 状态目录：%s" % (
+        st["pending_count"], st["undoable_count"], st["state_dir"]))
+    if st["last_undoable"]:
+        print("  最近可撤销：%s  %s" % (st["last_undoable"].get("id"), st["last_undoable"].get("label")))
+    for p in st["pending"]:
+        print("  ⏳ %s  %s" % (p["plan_id"], p["raw"]))
+    print()
+    print(st["help"])
+    return 0
+
+
+def cmd_gui():
+    for cand in (os.path.join(HERE, "augus-lingo-gui"), "/usr/local/bin/augus-lingo-gui"):
+        if os.path.exists(cand):
+            os.execv(cand, [cand])
+    print("找不到 augus-lingo-gui", file=sys.stderr)
+    return 1
+
+
+def main():
+    args = sys.argv[1:]
+    as_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    direct = any(a in ("--yes", "-y", "--execute") for a in args)
+    if direct:
+        args = [a for a in args if a not in ("--yes", "-y", "--execute")]
+    if not args:
+        usage(); print(); return cmd_status(as_json)
+    if args[0] in ("-h", "--help", "help"):
+        usage(); return 0
+    if args[0] in ("--version", "-V"):
+        print("Augus 语令 %s" % VERSION); return 0
+    cmd = args[0]
+    if cmd == "preview":
+        return cmd_preview(" ".join(args[1:]), as_json)
+    if cmd == "run" or cmd == "execute":
+        rest = [a for a in args[1:] if a not in ("--yes", "-y", "--execute")]
+        return cmd_preview(" ".join(rest), as_json, do_exec=True)
+    if cmd == "confirm":
+        return cmd_confirm(args[1] if len(args) > 1 else None, as_json)
+    if cmd == "cancel":
+        return cmd_cancel(args[1] if len(args) > 1 else None, as_json)
+    if cmd == "undo":
+        return cmd_undo(args[1] if len(args) > 1 else None, as_json)
+    if cmd == "undo-list":
+        return cmd_undo_list(as_json)
+    if cmd == "history":
+        return cmd_history(as_json)
+    if cmd == "status":
+        return cmd_status(as_json)
+    if cmd == "gui":
+        return cmd_gui()
+    # 其余全部视为语令文本
+    return cmd_preview(" ".join(args), as_json, do_exec=direct)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🚀 Augus OS 控制中心
+Comment=Augus Hub
+Exec=/usr/local/bin/augus-hub
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

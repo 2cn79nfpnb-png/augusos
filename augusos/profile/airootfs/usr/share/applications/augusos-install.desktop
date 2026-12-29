@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=安装 Augus OS 27 January
-Name[en]=Install Augus OS 27 January
+Name=📥 安装 Augus OS 27 January
+Name[en]=📥 Install Augus OS 27 January
 Comment=使用 Calamares 将 Augus OS 安装到硬盘
 Exec=pkexec calamares
 Icon=augusos-installer

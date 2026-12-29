@@ -1,7 +1,7 @@
 [Desktop Entry]
-Name=Augus OS 控制中心
-Name[en]=Augus OS Control Center
-Comment=健康体检、液态玻璃主题、防火墙与系统维护
+Name=🚀 Augus OS 应用库与控制中心
+Name[en]=🚀 Augus OS Control Center
+Comment=应用库、健康体检、五模式、帧生成、多链路、系统维护
 Comment[en]=Health check, Liquid Glass themes, firewall and maintenance
 Exec=/usr/local/bin/augus-hub
 Icon=augusos

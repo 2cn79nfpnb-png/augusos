@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🖼️ GIMP 图像编辑
+Comment=Augus OS Dock
+Exec=gimp %U
+Icon=gimp
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

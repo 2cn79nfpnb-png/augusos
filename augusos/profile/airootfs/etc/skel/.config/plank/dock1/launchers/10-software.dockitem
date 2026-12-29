@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🛍️ 软件商店
+Comment=Augus OS Dock
+Exec=gnome-software
+Icon=org.gnome.Software
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

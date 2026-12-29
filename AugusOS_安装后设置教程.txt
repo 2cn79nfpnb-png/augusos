@@ -204,11 +204,13 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
      Linux 6.8 HWE 内核 · Ubuntu 22.04 LTS 用户态 · Xfce 4.16 · picom 毛玻璃 ·
      Plank Dock · LightDM · fcitx5 + 拼音输入法 · Liquid Glass 时间感知主题
   2) Augus 自研应用
-     augus 命令中心 · Augus Hub 控制中心 · 欢迎中心 · 灵动岛（含帧生成开关）·
-     Augus 快捷指令（19 种动作块/变量/嵌套/全局快捷键）· AUGUS 快速使用（Windows/macOS/
-     Augus 三套快捷键方案 + 19 个快速动作）· Augus 区域模拟 · 主题引擎 ·
-     五模式引擎（Work/Game/Studio/Root/Server）· 多 Wi-Fi 聚合 · 系统级帧生成 ·
-     OpenCode 集成
+     ❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令（中文指令
+     预览/执行/撤销）· ⚙️ Augus 设置中心 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 ·
+     🏝️ 灵动岛（含帧生成开关）· 🧩 Augus 快捷指令（19 种动作块/变量/嵌套/全局快捷键）·
+     ⌨️ AUGUS 快速使用（Windows/macOS/Augus 三套快捷键方案 + 22 个快速动作）·
+     🌍 Augus 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 ·
+     💼🎮🎬🔓🖥️ 五模式引擎（Work/Game/Studio/Root/Server）· 🌐 多 Wi-Fi 聚合 ·
+     🎞️ 系统级帧生成 · 🤖 OpenCode 集成
   3) 浏览器与网络
      Firefox（Mozilla 官方 zh-CN 版，安装在 /opt/firefox，非 snap）· FileZilla ·
      Remmina（RDP/VNC）· Transmission · Deluge · yt-dlp
@@ -232,18 +234,111 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
   9) AI 编程助手
      OpenCode 1.19.6（augus-code / oc）：预置 NVIDIA Nemotron 3.5 Lightning 30B A3B，
      也可在设置向导或 augus-ai 中换成自己的 OpenAI 兼容 API
-【Plank Dock 默认 16 项】
-  控制中心 · 欢迎中心 · Thunar · Firefox · 终端 · 文本编辑器 · 计算器 · VLC · GIMP ·
-  LibreOffice Writer · 软件商店 · 安装 Augus OS · OpenCode AI 编程助手 ·
-  Augus 快捷指令 · AUGUS 快速使用 · Augus 区域模拟
+【Plank Dock 默认 20 项】
+  🚀 应用库与控制中心 · 👋 欢迎中心 · 📁 Thunar · 🌐 Firefox · 🖥️ 终端 · 📝 文本编辑器 ·
+  🧮 计算器 · 🎬 VLC · 🖼️ GIMP · 📄 LibreOffice Writer · 🛍️ 软件商店 · 📥 安装 Augus OS ·
+  🤖 OpenCode AI 编程助手 · 🧩 快捷指令 · ⌨️ 快速使用 · 🌍 区域模拟 ·
+  🗣️ Augus 语令 · ❄️ Augus Frost · ⚡ Augus Shift · ⚙️ Augus 设置
 【完成操作】
   · 点击「完成」：写入 first-run-done 与 setup-complete 标记，关闭向导并自动打开
     「Augus OS 欢迎中心」；以后登录不再自动弹出向导。
 
-八、进入桌面后的基础设置（建议顺序）
+八、V1.0.0 新应用使用教程（Frost / Shift / 语令 / 设置 / Emoji 标志）
 --------------------------------------------------------------------------------
-1. 欢迎中心（Augus OS 欢迎中心）：安装到硬盘、控制中心、切换外观、系统更新、系统设置、
-   终端、区域模拟、快捷指令、快速使用等卡片入口。
+【1. ❄️ Augus Frost 冰封窗口】
+  入口：Dock「❄️ Augus Frost」、应用库、命令中心 `augus frost gui`，或运行
+        `augus-frost-gui`；命令行 `augus frost status|list|freeze --pid PID|--title 名称|thaw <ID/PID/标题>`。
+  做什么：把目标窗口/进程及其整棵子进程树冻结，尽可能把匿名内存换出到磁盘 swap，
+        释放 RAM；原窗口在 X11 下取消映射，并弹出灰色占位卡，点击「🔥 解冻并恢复窗口」
+        恢复进程与窗口。
+  实际后端（界面与状态文件会如实写明）：
+    · cgroup：cgroup v2 的 cgroup.freeze=1 + memory.reclaim，需要可写 cgroup v2 与 swap；
+      状态记录 memory.current / memory.swap.current 前后差值，freed_bytes 为真实统计。
+    · signal：没有可写 cgroup 或 swap 时自动回退 SIGSTOP/SIGCONT，只暂停、不释放 RAM；
+      界面显示「仅暂停（未释放 RAM）」，绝不把暂停说成释放内存。
+  示例：
+        augus frost freeze --pid 1234
+        augus frost freeze --title 微信
+        augus frost list
+        augus frost thaw 1234
+        augus frost status --json
+  注意：共享库/GPU 显存/共享内存不会随匿名页释放；无 swap 无法释放 RAM；冻结期间该程序
+        的网络、音频、定时器、文件锁可能断开或超时，请先保存文档；不冻结 PID≤1、当前
+        进程/祖先进程、其他用户进程（非 root）和 systemd/Xorg/窗口管理器/桌面等关键进程。
+        在纯命令行或没有 X11 的环境下不会出现灰色占位，直接在管理器卡片点击解冻即可。
+
+【2. ⚡ Augus Shift 异构任务调度】
+  入口：Dock「⚡ Augus Shift」、应用库、`augus shift gui` / `augus-shift-gui`；命令行
+        `augus shift status|analyze <负载>|run <负载>|bench|list`。
+  做什么：对任务做画像（并行度、分支规则度、算术强度、传输代价），再决定在 CPU 还是 GPU
+        运行，并真实执行、记录耗时与决策理由。内置 3 个真实负载：
+        · hash：SHA-256 批处理（目前仅 CPU 实现；规则但无 GPU 内核，留在 CPU）
+        · matmul：N×N 矩阵乘法（规则并行；检测到 PyTorch + CUDA 时才可走 GPU；矩阵小于
+          96 阶或没有 GPU 时回退 CPU）
+        · textindex：文本分词/索引（分支与随机访问多，CPU 更合适）
+  示例：
+        augus shift analyze matmul
+        augus shift run hash --size 512
+        augus shift run matmul --size 160 --backend auto
+        augus shift bench
+        augus shift gui
+  诚实边界：本原型不做“GPU 模拟 CPU”的通用指令翻译（SIMT 线程模型、分支发散、PCIe 搬运
+        与解释器开销会使其极慢且不通用）；GPU 后端仅当本机有 torch.cuda 时启用，没有 GPU
+        时在记录中写明“回退 CPU”，不伪造 GPU 耗时。当前云主机无 CUDA，只实测了 CPU 路径
+        与决策器。
+
+【3. 🗣️ Augus 语令】
+  入口：Dock「🗣️ Augus 语令」、应用库、`augus lingo gui` / `augus-lingo-gui`，快捷键
+        Super+Shift+Y（AUGUS 快速使用 / Xfce 快捷键），或命令行 `augus lingo ...`。
+  核心流程：输入中文 → 生成预览动作卡（尚不执行）→ 确认后执行 → 可撤销动作进入撤销栈。
+  支持的说法（示例）：
+        augus lingo "切换深色主题"                 # 预览，得到计划 ID
+        augus lingo confirm <计划ID>                # 确认执行
+        augus lingo cancel <计划ID>                 # 取消
+        augus lingo run "打开深色模式，然后开启帧生成"  # 预览并直接执行
+        augus lingo undo                           # 撤销上一步可撤销操作
+        augus lingo undo-list                      # 查看撤销栈
+        augus lingo status                         # 待确认计划与可撤销记录
+  内置动作：
+        🎨 主题：切换深色主题 / 打开浅色模式 / 主题设为自动 / 夜间
+        ⚙️ 模式：切换到工作模式 / 开启游戏模式 / 进入开发者模式 / 切到服务器模式 / 退出游戏模式
+        🎞️ 帧生成：打开帧生成 / 关闭系统级帧生成 / 切换帧生成
+        🌍 区域模拟：把地区切换到美国 / 模拟日本东京（仅基础地区非中国大陆时可用；不改变真实公网 IP）
+        ❄️ 冰封：冻结 1234 / 把微信窗口冻结 / 解冻微信
+        ⚡ 调度：运行哈希任务 / 运行矩阵乘法 / 用 GPU 跑 256 矩阵乘法 / 跑一下 Shift 基准测试
+        🚀 应用：打开设置 / 打开应用库 / 打开终端 / 打开区域模拟 / 打开冰封窗口
+        多动作：用逗号、然后、接着、并且、再连接，例如「把帧生成打开，然后把主题改成深色」
+  可撤销：主题、模式、帧生成、区域模拟、冰封（撤销=解冻）；不可撤销（会明确提示）：打开应用、
+        Shift 负载、解冻。动作执行失败即停止后续动作，前面已生效动作的撤销记录会保留。
+  边界：这是内置动作的本地规则解析器，不联网、不需要 API，也不是任意自然语言理解；未识别
+        会明确拒绝。模式切换可能需要管理员授权；区域模拟不能替代 VPN。
+
+【4. ⚙️ Augus 设置中心】
+  入口：Dock「⚙️ Augus 设置」、应用库/欢迎中心卡片、`augus settings` 或 `augus-settings`。
+  九个分区：
+        🎨 外观：浅色 / 深色 / 自动（随昼夜）/ 夜间主题
+        🚀 性能：五模式按钮（💼 Work / 🎮 Game / 🎬 Studio / 🔓 Root / 🖥️ Server）、当前模式、
+           电源状态、Shift 状态与基准、Frost 状态与管理器入口
+        🎞️ 帧生成与 🏝️ 灵动岛：开启/关闭帧生成、打开灵动岛
+        🤖 AI 智能助手：只显示是否启用、模型与接口；不读取/不回显 API Key，配置走设置向导/ augus-ai
+        🌍 区域模拟：基础地区、模拟状态、模拟 IP 画像与入口（不改变真实公网 IP）
+        🗣️ 语令与效率工具：语令、撤销上一步、快捷指令、快速使用、Spotlight
+        🧩 应用库与首次设置：应用库、重新运行设置向导、表情标志一览
+        ℹ️ 关于与开源：版本 V1.0.0、GPL-2.0、GitHub 仓库、安装后教程
+        🛠️ 维护与诊断：augus doctor 体检摘要
+  说明：图形会话下切换五模式优先通过 pkexec 弹出管理员授权；没有 polkit/无图形显示时
+        回退到 `augus mode <模式>`，失败会在底部状态栏显示原因。
+
+【5. Emoji 简化标志】
+  桌面入口、Plank Dock、Hub、欢迎中心、设置向导、Spotlight、灵动岛、快速使用统一使用
+  简单表情作为功能标志：🚀 应用库/控制中心 · ⚙️ 设置 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 ·
+  🌍 区域模拟 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ 快速使用 · 🎨 外观 · 🤖 AI ·
+  🧭 设置向导 · 🩺 体检 · 🛡️ 防火墙 · 🔄 更新 · 👋 欢迎中心 · 📥 安装 · 📁 文件 · 🖥️ 终端。
+
+九、进入桌面后的基础设置（建议顺序）
+--------------------------------------------------------------------------------
+1. 欢迎中心（👋 Augus OS 欢迎中心）：安装到硬盘、应用库与控制中心、切换外观、Augus 设置、
+   Frost、Shift、语令、区域模拟、快捷指令、快速使用、系统更新、OpenCode 等 12 张卡片入口。
 2. 安装到硬盘：点击“安装到硬盘”启动 Calamares（中文向导），可选 alongside / erase /
    manual 分区；安装前确认备份数据。
 3. 网络：右上角网络图标连接 Wi-Fi/有线；需要多 Wi-Fi 聚合时运行 augus net status 或
@@ -270,8 +365,15 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         augus quickuse status     # 当前快捷键方案（windows/macos/augus）
         augus quickuse use macos
         augus quickuse gui
+11. 新应用体验：
+        augus-settings            # ⚙️ 统一设置中心
+        augus-lingo-gui           # 🗣️ 语令：输入“打开深色模式，然后开启帧生成” → 预览 → 执行 → 撤销
+        augus-frost-gui           # ❄️ 冰封窗口（输入 PID 或从语令冻结）
+        augus-shift-gui           # ⚡ 异构调度：运行真实基准
+12. 日常排障顺序：先看 `augus status` / `augus doctor`，再在 ⚙️ Augus 设置 → 系统体检
+    查看摘要；Frost/Shift/语令状态也可在设置页一屏确认。
 
-九、设置文件与重置
+十、设置文件与重置
 --------------------------------------------------------------------------------
 | 文件                                              | 用途                                   |
 | ~/.config/augusos/setup.json                      | 向导结果（语言/地区/AI/默认模式/许可） |
@@ -283,9 +385,18 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 | ~/.config/augusos/region/state.json               | 区域基础地区 origin 与模拟状态         |
 | /etc/augusos/mode.conf                            | 开机默认模式（需要管理员写入）         |
 | ~/.config/augusos/first-run-done、setup-complete  | 首次向导完成标记                       |
+| ~/.config/augusos/frost/<冻结项ID>.json            | Frost 冻结状态（600；后端/统计/窗口/解冻记录） |
+| ~/.config/augusos/shift/state.json                 | Shift 任务历史与耗时统计（最近 30 条） |
+| ~/.config/augusos/lingo/plans/*.json               | 语令预览计划（pending/executed/failed/cancelled/undone） |
+| ~/.config/augusos/lingo/undo.json                  | 语令撤销栈（最近 50 条，600）          |
+| ~/.config/augusos/lingo/history.json               | 语令最近 40 条操作历史                 |
 重跑向导：augus-setup；清理完成标记：augus setup --reset（不会删除上述实际配置）。
+清理新应用状态（可选，先退出相关应用）：
+        rm -rf ~/.config/augusos/frost ~/.config/augusos/shift ~/.config/augusos/lingo
+注意：删除 frost 状态文件不会自动解冻仍在暂停的进程；请先运行 augus frost thaw <ID> 或
+      augus frost list 查看并解冻。
 
-十、常见问题
+十一、常见问题
 --------------------------------------------------------------------------------
 Q1：向导没有自动弹出来？
   A：检查 ~/.config/augusos/first-run-done 是否存在（存在则视为已完成）；手动运行
@@ -303,8 +414,23 @@ Q5：语言选了 English 但界面还是中文？
   A：注销并重新登录；设置向导本身固定中文。若系统未安装对应语言包，请在“语言支持”中安装。
 Q6：区域模拟能访问海外网站吗？
   A：不能。它只改变本机可读的地区画像与定位 API，不改变公网出口 IP，不代理流量。
+Q7：Frost 冻结后为什么显示“仅暂停（未释放 RAM）”？
+  A：当前系统没有可写的 cgroup v2 或没有配置 swap，已自动回退到 SIGSTOP，诚实标注未释放
+     RAM。要真正换出内存，需要安装后配置 swap 并以 root 允许 cgroup 写操作。
+Q8：Shift 为什么不把我的游戏/任意程序自动搬到 GPU 或 CPU？
+  A：任意程序的 CPU 机器码无法被 GPU 通用加速；本原型只调度自带 CPU/GPU 双后端的已知
+     负载（当前 matmul 有 GPU 路径，hash/textindex 仅 CPU）。没有 torch.cuda 时如实回退。
+Q9：语令能执行任意中文命令吗？
+  A：不能。它只识别内置动作（主题、模式、帧生成、区域模拟、Frost、Shift、打开应用），
+     其余会明确提示无法解析；每次执行前都先给预览动作卡，可撤销动作可 `augus lingo undo`。
+Q10：点设置里的模式按钮没反应或失败？
+  A：切模式需要管理员权限；图形会话会弹 pkexec 授权框，取消授权或在无 polkit 的终端环境
+      会失败并在设置页底部显示原因。可在终端运行 `sudo augus mode work` 恢复工作模式。
+Q11：Frost 冻结了终端/聊天软件后出问题？
+  A：先运行 `augus frost list` 查看冻结项 ID，再 `augus frost thaw <ID>`；X11 下也可点击
+      灰色占位卡的「🔥 解冻并恢复窗口」。冻结期间网络/音频/定时器可能超时，重要文档请先保存。
 
-十一、诚实边界与验证状态
+十二、诚实边界与验证状态
 --------------------------------------------------------------------------------
 · 本教程描述的是 V1.0.0 源码中实际实现的设置向导（usr/local/bin/augus-setup）、
   AI 配置助手（usr/local/bin/augus-ai）、会话自启（augusos-session-init）、
@@ -315,8 +441,15 @@ Q6：区域模拟能访问海外网站吗？
 · 尚未在真实 Xfce/X11 会话与最终 ISO 中做人工点验；旧 ISO 构建仍卡在 papirus 图标包，
   out/ 暂无新 ISO。不能把 stub 测试等同于真机验收。
 · 开源地址：https://github.com/2cn79nfpnb-png/augusos （2026-12-29 创建并推送 V1.0.0 源码；LICENSE 为 GPL-2.0）。
+· V1.0.0 新主轴补充验证：Frost 在云主机以 signal 后端实际冻结/解冻 sleep 子进程并验证
+  /proc 状态；用假 cgroup 目录验证 cgroup.freeze 写入与解冻清理；真实 root 可写 cgroup v2 +
+  swap 换出未实测。Shift 在无 GPU 环境实测 CPU 路径、决策器与 3 个真实负载基准，GPU 路径
+  未实测。语令在隔离环境用假命令端到端验证预览/确认/取消/执行/撤销/多动作/部分失败保留
+  撤销/重复执行拒绝与 CLI 测试。四个新 GTK 界面（Frost/Shift/语令/设置）在无头 GTK stub
+  下完成初始化与核心回调测试；真实 Xfce/X11 渲染、真实窗口灰卡、pkexec 授权框与最终 ISO
+  仍未人工点验，不能把 stub 测试等同于真机验收。
 
-十二、附录：《Augus OS 27 January 用户许可协议（V1.0.0）》全文
+十三、附录：《Augus OS 27 January 用户许可协议（V1.0.0）》全文
 --------------------------------------------------------------------------------
 Augus OS 27 January · 用户许可协议（V1.0.0）
 ====================================================================
