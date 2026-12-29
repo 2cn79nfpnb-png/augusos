@@ -60,7 +60,7 @@ augus clean             # 清 APT 缓存、缩略图缓存、journal
 augus apps              # 列出内置应用
 augus mode game         # 五模式（work|game|studio|root|server；power powersave|performance）
 augus framegen on       # 系统级帧生成（on|off|toggle|status）
-augus region status     # 区域模拟（本机画像；可选真实出口需外部节点）
+augus region status     # 区域模拟（本机画像；可选真实出口需外部节点，支持城市校验/档案/体检/断线守护/Kill-Switch）
 augus frost status      # ❄️ 冰封窗口（freeze/thaw/list/gui）
 augus shift bench       # ⚡ 异构任务调度（analyze/run/bench/gui）
 augus lingo "打开深色模式，然后开启帧生成"   # 🗣️ 中文语令：预览 → confirm → undo
@@ -134,25 +134,32 @@ augus version           # 版本与构建信息
     augus-region egress set socks5 127.0.0.1:1080 --country US --username u --password-file ~/.proxy.pass --up
     augus-region egress set http 127.0.0.1:8080 --country US --up
     augus-region egress set ssh user@us-host --country US --ssh-port 22 --up
-    augus-region egress set wireguard /etc/wireguard/us.conf --country US --up   # sudo
-    augus-region egress set openvpn /etc/openvpn/us.ovpn --country US --up       # sudo
-    augus-region egress status | verify | down | clear
+    augus-region egress set wireguard /etc/wireguard/us.conf --country US --city 洛杉矶 --killswitch --auto-reconnect --up   # sudo
+    augus-region egress set openvpn /etc/openvpn/us.ovpn --country US --city 洛杉矶 --killswitch --up                     # sudo
+    augus-region egress status | verify | doctor | down | clear
+    augus-region egress profile save home-us | list | use home-us [--up] | delete home-us
+    augus-region egress watchdog on [--interval 20] | off | status
     ```
     `egress` 目标国别未传 `--country` 时默认取当前模拟档案地区，否则默认 `US`；配置保存到 `~/.config/augusos/region/egress.json`（chmod 600），运行态 `egress-runtime.json`（600）、日志 `egress.log`，状态输出只显示 `credentials_saved` 布尔值、不回显密码。`egress clear` 在运行中会拒绝，须先 `down`。
+  - **目标城市级校验（第二轮）**：`--city` 支持中文名/英文名/城市 id/`auto`；启动与每次 `verify` 都会从出口 IP 接口取 `city` 并与目标城市比对，接口未返回城市或城市不匹配均按失败关闭拒绝（不再只校验国家）。模拟档案与真实出口目标国别/城市不一致时，`use`/`run`/`browser` 前门禁直接拒绝。
+  - **多节点档案（第二轮）**：`egress profile save/list/use/delete` 把当前节点（含凭据快照、国家、城市、Kill-Switch、自动重连设置）保存到 `~/.config/augusos/region/egress-profiles/<name>.json`（目录 700、文件 600）；列表只显示脱敏字段并标记当前生效档案（`active`），`use --up` 载入并立即启动校验。
+  - **nftables Kill-Switch（第二轮，仅 WireGuard/OpenVPN）**：`--killswitch` 在拉起系统级隧道后、在线校验前安装独立表 `inet augus_egress`，`output` 链 `policy drop`，仅放行 `lo`、已建立/相关连接、DHCP、隧道接口与节点 endpoint IP/端口/协议；校验失败、`egress down` 或停止模拟时自动移除；若移除失败则保留运行态并标记 `tunnel_stopped` 供手动 `down` 重试，不会假装已停止。SOCKS5/HTTP/SSH 属按应用代理，配置 Kill-Switch 会被明确拒绝。
+  - **断线守护与自动停机（第二轮）**：`egress watchdog on` 启动后台 `augus-region-egressd`（默认 20 秒检查，默认 120 秒在线复验），发现运行进程/隧道/端口失联自动 `start_egress` 重连并重新校验；周期复验失败调用 `recheck_egress(stop_on_fail=True)` 自动停止真实出口（移除 Kill-Switch、保留守护配置等待下轮重连），`run`/`browser` 立即 fail-closed。`egress verify` 也改为失败即自动停机。`egress set --auto-reconnect --up` 或在节点配置窗口勾选「断线自动重连」可同步开启守护。
+  - **节点体检（第二轮）**：`egress doctor [--offline] [--json]` 在线校验出口 IP/国家/城市/机构/延迟，并按防护等级给出 A（系统级隧道 + Kill-Switch 已激活）/ B+（系统级隧道无 Kill-Switch）/ B（按应用代理）/ D（未通过校验）与警告、改进建议；只读，不停隧道。
   - **启动前在线校验与自动回滚**：`egress up` 启动前清理旧运行态，拉起代理/隧道后经该出口请求公网 IP/归属国校验接口（默认 `ipinfo.io` / `ifconfig.co` / `ipapi.co` / `ipwho.is`，可用 `AUGUS_REGION_EGRESS_CHECK_URL` 覆盖），要求返回**公网 IP** 且国家代码/英文国名匹配目标国；任一失败立即停止进程/隧道（以及 `wg-quick down`）并清除运行态，不会留下“看似生效”的状态；若连清理也失败，保留标记为未通过校验的运行态并提示手动 `egress down`。模拟切换（`use`）时若已配置并启用真实出口，会自动先启动并校验，目标国别不一致则失败关闭且不写模拟状态。
   - **失败关闭（不静默回退直连）**：`augus-region run -- <命令>` 与 `augus-region browser` 在已配置并启用真实出口时，会先检查出口进程健康、最近校验通过且国别与当前模拟地区一致，否则拒绝启动（`run` 退出码 2），不会偷偷走直连；运行中 `egress verify` 不通过会写入运行态，后续 `run`/`browser` 同样拒绝。启用期间 `env.sh`（600）导出 `ALL_PROXY/HTTP_PROXY/HTTPS_PROXY/NO_PROXY`（含小写）与 `AUGUS_REGION_EGRESS*` 标记（SOCKS5 用 `socks5h://` 远程 DNS）；模拟 Firefox 自动写入对应代理设置、`network.proxy.failover_direct=false`、关闭 WebRTC、DNS 预取/预测，停止时重置 `network.proxy.type=0`；`augus-region env` / `run` 同步注入；`status` / `verify` 展示真实出口状态与最近校验结果。非 root 用户使用 WireGuard/OpenVPN 会明确报错，不会篡改系统网络（测试钩子 `AUGUS_REGION_TEST_ALLOW_NONROOT=1` 仅用于隔离测试）。
-  - **GUI**：右侧新增“真实出口模式”区，显示配置/运行/校验状态、出口 IP 与国别，提供「▶ 启动真实出口」「■ 停止」「校验出口」按钮；节点参数通过 CLI `egress set` 或编辑 `egress.json` 配置。运行中未通过校验会标注“未通过校验”。
-- **CLI 总览**：`augus-region status | regions | cities <地区> | origin [地区|auto] | use <地区> [城市] [--system] [--no-server] | off [--stop-server] | whereami | env [--json] | geo | verify [--online] [--json] | run -- <命令> | serve [--port] | browser [--url] | egress <status|set|up|down|verify|clear> | gui`；命令中心入口 `augus region ...`。未启用真实出口时，`run` 只给单个子进程注入 `TZ` / locale / `AUGUS_*` 环境变量；`verify --online` 在无真实出口配置时对比真实公网出口 IP 并提示“与模拟文档地址不同是预期结果”，配置真实出口后改为经真实出口重新校验目标国别。
+  - **GUI**：右侧“真实出口模式”区显示配置/运行/校验状态、目标国家/城市、出口 IP/城市/机构、Kill-Switch 与断线守护状态，提供「▶ 启动真实出口」「■ 停止」「校验出口」「⚙ 配置节点」「🩺 节点体检」「🛡 断线守护」按钮与「节点档案」下拉载入；「⚙ 配置节点」打开 `NodeConfigWindow`（五类节点、端点、国家、城市、代理用户名/密码、SSH 端口/私钥/本地端口、Kill-Switch、自动重连、保存为档案），保存后可仅保存或保存并启动校验。校验失败自动停止并写入日志。
+- **CLI 总览**：`augus-region status | regions | cities <地区> | origin [地区|auto] | use <地区> [城市] [--system] [--no-server] | off [--stop-server] | whereami | env [--json] | geo | verify [--online] [--json] | run -- <命令> | serve [--port] | browser [--url] | egress <status|set|up|down|verify|doctor|profile|watchdog|clear> | gui`；命令中心入口 `augus region ...`。未启用真实出口时，`run` 只给单个子进程注入 `TZ` / locale / `AUGUS_*` 环境变量；`verify --online` 在无真实出口配置时对比真实公网出口 IP 并提示“与模拟文档地址不同是预期结果”，配置真实出口后改为经真实出口重新校验目标国别/城市。
 - **系统时区安全回滚**：`--system` 以 root 尝试 `timedatectl set-timezone`（失败时回退 `/etc/localtime` 软链），在 `state.json` 记录 `original_timezone`；切换目标若继续 `--system` 不覆盖原始时区，不带 `--system` 切换或 `off`/停止模拟时自动恢复原时区；非 root 或失败时明确标注未修改系统时区。`off` 会同时停止真实出口并撤销代理环境文件与 Firefox 代理设置。
 - **图形应用**：顶部基础地区选择（改回中国大陆会自动禁用并停止模拟），目标地区/城市联动并支持恢复时同步当前生效档案，实时画像预览（时区、语言、坐标、货币、模拟 IP），开始/停止（运行中切换城市会同步更新本机定位服务返回的经纬度）、启动模拟 Firefox、运行本机验证、真实出口启停/校验、运行日志与接口说明。
 - **集成**：Augus Hub 新增「Augus 区域模拟 / 快捷指令 / 快速使用 / Spotlight」快速入口；Spotlight 系统动作可搜索并打开区域模拟、快捷指令、快速使用；欢迎中心新增对应卡片；`augus` 命令中心 `region` 子命令接入 `run` / `verify`。
 - **诚实边界（必须保留）**：
   1. **没有外部节点就不可能改变公网出口 IP**：默认本机模拟只改变时区/语言/坐标/定位 API，`simulated_ip` 是 RFC 5737 文档地址（不可路由）；远端按真实 TCP 源地址判断时仍看到你的真实运营商 IP。真实出口模式必须由你提供合法可用的代理/SSH/WireGuard/OpenVPN 节点；本系统不内置任何免费节点/Tor/第三方代理服务。
   2. **SOCKS5 / HTTP / SSH 是按应用代理，不是全局 VPN**：只对 `augus-region run` 启动的程序、模拟 Firefox（以及主动读取代理环境变量的程序）生效；没走 `run`、未配代理的终端/其他浏览器/系统服务仍会直连。需要全系统流量走节点时使用 WireGuard/OpenVPN（需 root）。
-  3. **没有实现系统级 nftables 防火墙 Kill-Switch**：目前的“失败关闭”是启动前在线校验 + 校验失败不回退直连 + `run`/`browser` 启动前门禁 + Firefox `failover_direct=false`；如果系统级 WireGuard/OpenVPN 隧道在运行中断开，内核路由可能回退物理网卡导致原 IP 泄漏，需要节点/防火墙侧另行配置 kill-switch 与 DNS 策略。代理模式只能防应用内直连回退，不能防系统其他程序直连。
+  3. **Kill-Switch 仅覆盖 WireGuard/OpenVPN 系统级隧道，且真实 nftables 未实测**：`--killswitch` 使用 nftables 表 `inet augus_egress`（默认拒绝非隧道出站，仅放行 lo、已建立连接、DHCP、隧道接口与节点端点）；但本轮只在隔离测试中用 fake `nft` 验证规则生成/安装/移除/失败回滚，**未在真机 root + 真实 nftables + 真实美国节点上验证路由、DNS 与 IPv6 泄漏**。SOCKS5/HTTP/SSH 是按应用代理，仍无系统级防火墙隔离，其他程序可直连原 IP；系统级隧道仍应配合节点侧 DNS 与 IPv6 策略。
   4. 浏览器指纹、Cookie、登录账号地区、支付方式、时区/语言与节点信誉仍可能被网站用于地区判定；真实出口不保证绕过流媒体/账号风控，也不保证访问任何受限内容；请遵守当地法律法规与网站服务条款，风险与账号责任由使用者承担。
-  5. **未接入真实美国节点实测**：本轮全部 10 项测试基于本机 mock HTTP/HTTPS Geo 服务、mock SOCKS5/HTTP 代理、fake `ssh`/`wg-quick`/`openvpn` 命令，验证了完整链路与失败关闭；真实公网节点、真实 `ipinfo/ifconfig` 接口、真实 root WireGuard/OpenVPN 路由与 DNS、真实 Xfce/X11 渲染与最终 ISO 均未实测。Firefox 代理认证不自动注入凭据（遇认证代理会弹框）；`egress.json` 中凭据为本地 600 文件明文保存，请保护账户权限。
-- **验证**：旧本机模拟实测通过：中国大陆基础地区拒绝模拟（退出码 2）、中国香港基础地区模拟美国洛杉矶/日本东京成功、**运行中直接切换日本→美国后 `/v1/geolocate` 返回新城市坐标**、`env.sh`/`geo.json`/`user.js` 正确生成、`verify` 全项通过、`verify --online` 正确显示真实出口 IP 与模拟地址不同、`run --no-server -- python3 -c ...` 正确注入 `TZ`/`AUGUS_REGION_CITY`/`AUGUS_SIMULATED_IP`、`off` 后 HTTPS/geo 端点返回 404、Firefox user.js 关闭地理定位、`--stop-server` 后端口关闭；时区应用/切换/停止/失败路径用 mock 验证通过；GTK3 界面在无头 stub 下验证门禁切换、城市联动、预览更新、运行中改城市同步服务端点、新窗口恢复生效档案、验证按钮与停止清理全部通过。**真实出口 10 项隔离测试通过**（`tests/region/test_egress.py`）：无出口配置的旧行为、SOCKS5 认证全链路+env/Firefox/verify/stop 回滚、错误国家失败关闭、HTTP 代理认证、fake SSH 隧道、WireGuard root 门禁+fake 上下线+system-tunnel scope、fake OpenVPN daemon、CLI 全流程与失败关闭 `run`、本地 TLS HTTPS Geo 经 SOCKS5 与 HTTP CONNECT 校验、GTK stub 界面初始化。真实 Xfce/X11 渲染、真实节点与 Firefox 实机访问仍待 ISO 实机验证。
+  5. **未接入真实美国节点实测**：两轮共 20 项测试（10 项基础 + 10 项进阶）均基于本机 mock HTTP/HTTPS Geo 服务、mock SOCKS5/HTTP 代理、fake `ssh`/`wg-quick`/`openvpn`/`nft` 命令，验证了完整链路、城市校验、档案、Kill-Switch 规则、自动停机、体检、断线守护与 GUI/Lingo；真实公网节点、真实 `ipinfo/ifconfig` 接口、真实 root WireGuard/OpenVPN 路由与真实 nftables/DNS/IPv6 泄漏、真实 Xfce/X11 渲染与最终 ISO 均未实测。Firefox 代理认证不自动注入凭据（遇认证代理会弹框）；`egress.json` 与节点档案中凭据为本地 600 文件明文保存，请保护账户权限。
+- **验证**：旧本机模拟实测通过：中国大陆基础地区拒绝模拟（退出码 2）、中国香港基础地区模拟美国洛杉矶/日本东京成功、**运行中直接切换日本→美国后 `/v1/geolocate` 返回新城市坐标**、`env.sh`/`geo.json`/`user.js` 正确生成、`verify` 全项通过、`verify --online` 正确显示真实出口 IP 与模拟地址不同、`run --no-server -- python3 -c ...` 正确注入 `TZ`/`AUGUS_REGION_CITY`/`AUGUS_SIMULATED_IP`、`off` 后 HTTPS/geo 端点返回 404、Firefox user.js 关闭地理定位、`--stop-server` 后端口关闭；时区应用/切换/停止/失败路径用 mock 验证通过；GTK3 界面在无头 stub 下验证门禁切换、城市联动、预览更新、运行中改城市同步服务端点、新窗口恢复生效档案、验证按钮与停止清理全部通过。**真实出口 10 项基础隔离测试通过**（`tests/region/test_egress.py`）：无出口配置的旧行为、SOCKS5 认证全链路+env/Firefox/verify/stop 回滚、错误国家失败关闭、HTTP 代理认证、fake SSH 隧道、WireGuard root 门禁+fake 上下线+system-tunnel scope、fake OpenVPN daemon、CLI 全流程与失败关闭 `run`、本地 TLS HTTPS Geo 经 SOCKS5 与 HTTP CONNECT 校验、GTK stub 界面初始化。**第二轮 10 项进阶测试通过**（`tests/region/test_egress_advanced.py`，可用 `tests/region/run_all.sh` 汇总运行）：WireGuard Kill-Switch 规则安装/停用移除/删除失败可重试、Kill-Switch 应用失败回滚、城市校验不匹配/缺城市/匹配与档案城市门禁、节点档案私有权限/脱敏/切换/删除、运行中复验失败自动停机、节点体检分级与告警、断线守护周期复验/断线重连/复验失败停机/守护脚本启停、CLI `--city/--up/--auto-reconnect/doctor/profile/watchdog` 全流程、GUI 新控件与节点配置窗口保存、Lingo 真实出口语令解析。Breathe 36 项基线回归仍全部通过。真实 Xfce/X11 渲染、真实节点与 Firefox 实机访问仍待 ISO 实机验证。
 
 ### 1.5.6 V1.0.0 全应用质量修复
 
@@ -211,6 +218,17 @@ augus version           # 版本与构建信息
   - 主题切换在无显示会话下只写模式文件/尽力调用主题引擎；真实 Xfce 外观变化需图形会话。
   - 原型未实现 AI 改自身代码的副本测试/原子替换管线、未实现快照自动清理与多用户隔离；这些在文档中明确列为后续工作。
 - **验证（诚实）**：隔离环境用假 `sysctl/systemctl/apt-get/dpkg/augus-mode/augus-theme-engine` 与临时 HOME/配置目录完成 17 项引擎/CLI 测试（默认配置不覆盖用户编辑、普通模式生成提案且 apply 被拦截、Root 门禁 apply 成功写 sysctl+即时应用+快照、手动回滚、主题切换/回滚、用户规则命中、验证失败自动回滚、file.write 白名单/路径逃逸拒绝、command.run 破坏性确认与 undo、配置锁定与 Root 门禁不可关闭、reject/list/show/history/report/edit、耗电/内存/网络/开机启发式、AI 未启用回退、无匹配 needs_info、service/package/mode.power 执行与回滚）；无头 GTK stub 下 Breathe GUI 6 项冒烟通过；Settings 10 分区 / Hub / Welcome 13 卡片 / Spotlight / Lingo / desktop 16 / dock 21 集成测试 8 项通过；本地 mock OpenAI 兼容服务器验证 AI 规划器真实 HTTP 调用、Bearer 鉴权、模型请求、profile 注入、verify 归一化、Root 执行、500/非 JSON 回退与显式 AI 报错 5 项通过。**真实 root 会话、真实 `sysctl`/`systemctl`/`apt-get` 变更、真实 Xvfb/Xfce 渲染、最终 ISO 尚未实测**；云主机非 root、cgroup 只读，不能替代真机验证。
+
+### 1.5.10 V1.0.0 真实出口产品化（第二轮：Kill-Switch / 城市校验 / 节点档案 / 断线守护 / 节点体检）
+
+- **目标**：把第一轮“能配真实节点”升级为可日常使用的“真实出口中心”：支持多节点档案、目标城市级校验、nftables Kill-Switch、断线守护与失败自动停机、节点体检分级、GUI 节点配置窗口，以及 Augus 语令/设置/向导集成；版本号仍固定 `V1.0.0`。
+- **新增/变更文件**：`region_engine.py`（大幅扩展）、`augus-region`（新子命令与参数）、新增 `augus-region-egressd`（断线守护进程）、`augus-region-gui`（节点配置窗口 + 新按钮/档案/守护/体检）、`lingo_engine.py`（真实出口语令）、`augus-settings` / `augus-lingo-gui` / `augus-setup` / `augus`（文案与帮助）；新增 `tests/region/test_egress_advanced.py` 与 `tests/region/run_all.sh`。
+- **命令速查**：
+  - `augus-region egress set <kind> <endpoint> --country <CC> [--city <城市>] [--killswitch] [--auto-reconnect] [--up]`
+  - `augus-region egress profile save <名称> | list | use <名称> [--up] | delete <名称>`
+  - `augus-region egress doctor [--offline] [--json]`、`watchdog on [--interval 20] | off | status`
+  - 语令示例：「启动真实出口」「断开真实出口」「真实出口状态」「校验真实出口」「节点体检」「开启断线守护」「关闭断线守护」。
+- **验证（诚实）**：`tests/region/run_all.sh` 共 20 项（10 基础 + 10 进阶）全部 PASS；Breathe 36 项回归全部 PASS；所有改动文件 `py_compile` / `bash -n` 通过。**未实测**：真实美国节点、真实 root WireGuard/OpenVPN 路由、真实 nftables 规则生效、DNS/IPv6 泄漏、真实 Xfce 节点配置窗口渲染、最终 ISO 重打。Kill-Switch 在测试中使用 fake `nft`，不能替代真机防火墙验证；使用前请先在真机确认 `nft list table inet augus_egress` 与出口 IP。
 
 ### 1.6 安全基线（默认加固）
 
@@ -355,7 +373,7 @@ sudo dd if=out/augusos-V1.0.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=f
 - ✅ 已落地：6.8 HWE 内核、Liquid Glass 暗/亮主题、四时段壁纸与主题引擎、欢迎中心、Augus Hub、`augus` CLI、Plank Dock、picom 毛玻璃、fcitx5 中文输入法、Calamares 中文安装器、367 包应用集。
 - ✅ V1.0.0 版本号冻结：系统版本统一为 **V1.0.0**（`augus` / `augus-island` / `augus-mode` / `augus-shortcuts` / `augus-quickuse` / `augusos-welcome` / `os-release` / `lsb-release` / Calamares 品牌 / ISO 文件名 `augusos-V1.0.0-amd64.iso` / 文档），后续只做功能完善，不再升级版本号。
 - ✅ V1.0.0 核心功能（源码已入 airootfs，待重打 ISO 实机验证）：五模式引擎 `augus-mode` + `augus-mode-guard`（Work / Game / Studio / Root / Server，Root 可切省电/性能档）、灵动岛 `augus-island`（含帧生成开关与 Root 性能档）、多 Wi-Fi 聚合 `augus-netd`/`augus-net`、系统级帧生成 `augus-framegen` + 守护进程；**Augus 快捷指令**（`augus-shortcuts` + GUI）与 **AUGUS 快速使用**（`augus-quickuse` + GUI + helper，Windows / macOS 系统级快捷键兼容）；**Augus 区域模拟**（`augus-region` + GUI + 本机模拟定位服务 + 可选真实出口模式）；开发目标书已更新到 V1.0.0（`../AugusOS_开发目标_四模式与灵动岛.txt`）。
-- ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 7 项，Augus 原生新增语令快捷键）与 22 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；真实出口模式（SOCKS5/HTTP/SSH/WireGuard/OpenVPN）10 项本地 mock 隔离测试通过（尚未接入真实美国节点实测）；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
+- ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 7 项，Augus 原生新增语令快捷键）与 22 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；真实出口模式（SOCKS5/HTTP/SSH/WireGuard/OpenVPN）10 项基础 + 10 项进阶（城市校验/Kill-Switch/档案/体检/断线守护/自动停机/GUI/Lingo）本地 mock 隔离测试通过（尚未接入真实美国节点与真实 nftables 实测）；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
 - ✅ V1.0.0 首次设置向导：`augus-setup`（6 步向导 + 许可 + 完成页）、`augus-ai`（OpenAI 兼容 API 启用/停用恢复/状态/测试，密钥 600 且不回显）、`augus setup` / `augus ai` 子命令、`augusos-setup.desktop`、session-init 首启接入、`/etc/augusos/about.json` 与完整教程 `../AugusOS_安装后设置教程.txt`；GTK stub 逻辑测试与 augus-ai 隔离测试通过，真实 Xfce 会话与 ISO 待验证；开源仓库已发布：**<https://github.com/2cn79nfpnb-png/augusos>**（GPL-2.0）。
 - ✅ V1.0.0 新主轴源码已并入 airootfs 但**尚未重打 ISO**：`frost_engine.py`/`augus-frost`/`augus-frost-gui`、`shift_engine.py`/`augus-shift`/`augus-shift-gui`、`lingo_engine.py`/`augus-lingo`/`augus-lingo-gui`、`augus-settings`、4 个新桌面入口与 4 个 Dock 项、全应用 Emoji 标志。隔离测试通过；真实 root cgroup+swap、真实 Xfce 窗口灰卡、CUDA GPU 与 ISO 实机未验证（详见 1.5.8）。
 - ✅ V1.0.0 Augus Breathe 呼吸引擎源码已并入 airootfs（`breathe_engine.py` / `augus-breathe` / `augus-breathe-gui`、`etc/augusos/breathe/` 默认可编辑配置、第 16 个桌面入口与第 21 个 Dock 项、Settings 第 10 分区、Welcome 第 13 张卡片、Hub/Spotlight/Setup/Lingo 集成），**尚未重打 ISO**。隔离引擎/CLI 17 项、GUI stub 6 项、集成 8 项、mock AI 5 项均通过；真实 root/系统服务/图形会话与最终 ISO 待真机验证（详见 1.5.9）。

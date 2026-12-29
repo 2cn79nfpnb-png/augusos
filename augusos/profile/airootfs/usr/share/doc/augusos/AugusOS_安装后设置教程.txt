@@ -81,11 +81,18 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 【必须知道的边界】
   · 默认的区域模拟只改变本机软件环境与定位 API，不改变公网出口 IP；远端网站/流媒体
     仍会看到你的真实网络来源，也不跳过任何网站的访问限制或登录要求。
-  · 真实出口模式（可选）只有配置并成功启动外部节点后，才会让经 `augus-region run`
-    启动的程序或模拟 Firefox 通过该节点出网（SOCKS5/HTTP/SSH 是按应用代理，不是全局
-    VPN；WireGuard/OpenVPN 为系统级隧道且需要 root）。节点掉线/校验失败不会自动回退
-    直连，但当前没有系统级防火墙 kill-switch，系统级隧道断开时可能泄漏原 IP；请自行
-    使用合法节点并遵守当地法律法规与网站服务条款。
+  · 真实出口模式（可选）只有配置并成功启动外部节点后，才会改变出口 IP：
+    SOCKS5/HTTP/SSH 是按应用代理（只影响 `augus-region run` 与模拟 Firefox，不是
+    全局 VPN）；WireGuard/OpenVPN 为系统级隧道且需要 root。启动前会在线校验出口公网
+    IP、归属国与目标城市（接口未返回城市或城市不匹配均拒绝）。
+  · 第二轮新增：多节点档案、节点体检（`egress doctor`）、断线守护（掉线自动重连、
+    周期复验失败自动停机）与 nftables Kill-Switch（`--killswitch`，仅 WireGuard/
+    OpenVPN 系统级隧道可用；SOCKS5/HTTP/SSH 配置会被拒绝）。Kill-Switch 会默认拒绝
+    非隧道出站，仅放行 lo、已建立连接、DHCP、隧道接口与节点端点；代理模式仍无系统级
+    防火墙隔离。
+  · 诚实边界：Kill-Switch 目前只在隔离测试中用 fake nft 验证，真实 nftables、DNS 与
+    IPv6 泄漏未在真机实测；请先在真机确认 `nft list table inet augus_egress` 与出口 IP。
+    请自行使用合法节点并遵守当地法律法规与网站服务条款。
 
 四、第 3 步：启用 AI 智能助手（填写 API，或选择不使用）
 --------------------------------------------------------------------------------
@@ -463,26 +470,49 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
    RFC 5737 模拟 IP 画像），不改变公网出口 IP。
    想让网站真实看到目标国家出口 IP，需要你自备一个合法可用的外部节点，先配置再启动：
         # SOCKS5（支持 --username / --password / --password-file）
-        augus-region egress set socks5 127.0.0.1:1080 --country US --up
+        augus-region egress set socks5 127.0.0.1:1080 --country US --city 洛杉矶 --up
         # HTTP 代理（HTTPS 自动走 CONNECT 隧道）
         augus-region egress set http 127.0.0.1:8080 --country US --up
         # SSH 动态 SOCKS 隧道（免在远端装代理服务）
         augus-region egress set ssh user@us-host --country US --ssh-port 22 --up
-        # WireGuard / OpenVPN（系统级隧道，需要 root/sudo）
-        sudo augus-region egress set wireguard /etc/wireguard/us.conf --country US --up
-        sudo augus-region egress set openvpn /etc/openvpn/us.ovpn --country US --up
-        augus-region egress status      # 查看配置/运行/校验状态与出口 IP
-        augus-region egress verify      # 经真实出口重新校验公网 IP 与国别
-        augus-region egress down        # 停止真实出口（或直接 augus-region off）
+        # WireGuard / OpenVPN（系统级隧道，需要 root/sudo；可加 Kill-Switch 与自动重连）
+        sudo augus-region egress set wireguard /etc/wireguard/us.conf --country US --city 洛杉矶 --killswitch --auto-reconnect --up
+        sudo augus-region egress set openvpn /etc/openvpn/us.ovpn --country US --city 洛杉矶 --killswitch --up
+        augus-region egress status      # 查看配置/运行/校验状态、城市、Kill-Switch、断线守护
+        augus-region egress verify      # 经真实出口复验公网 IP/国别/城市；失败会自动停止真实出口
+        augus-region egress doctor      # 节点体检：出口归属/机构/延迟/防泄漏分级（A/B+/B/D）
+        augus-region egress profile save home-us   # 保存当前节点为命名档案（600 私有）
+        augus-region egress profile list | use home-us [--up] | delete home-us
+        augus-region egress watchdog on [--interval 20] | off | status
+        augus-region egress down        # 停止真实出口、移除 Kill-Switch 并关闭断线守护（或直接 augus-region off）
         augus-region egress clear       # 清除配置（需先 down）
-   启动时系统会经该出口访问公网 IP/国别校验接口，只有返回公网 IP 且国家与目标一致才
-   标记生效；否则自动停止进程/隧道并回滚，不会假装成功。启用后，`augus-region run -- 命令`
-   与 `augus-region browser` 会强制走真实出口；若出口未运行或校验不通过会拒绝启动，
-   不会偷偷直连。SOCKS5/HTTP/SSH 是按应用代理（只影响 `run` 启动的程序与模拟 Firefox，
-   其他程序仍直连），WireGuard/OpenVPN 才是系统级隧道；当前没有系统级防火墙 kill-switch，
-   系统级隧道断开时可能泄漏原 IP；浏览器登录状态/支付方式/指纹仍可能暴露真实地区。
-   GUI 右侧“真实出口模式”区提供「▶ 启动真实出口」「■ 停止」「校验出口」三个按钮，
-   节点参数用上面的 CLI 命令配置。不要使用来源不明或违法的节点。
+
+   启动时系统会经该出口访问公网 IP/国别/城市校验接口，只有返回公网 IP 且目标国家与城市
+   均匹配（若设置了城市）才标记生效；否则自动停止进程/隧道并回滚，不会假装成功。启用后，
+   `augus-region run -- 命令` 与 `augus-region browser` 会强制走真实出口；若出口未运行、
+   校验不通过，或目标国别/城市与当前模拟档案不一致，会拒绝启动，不会偷偷直连。
+
+   第二轮增强：
+   · 城市级校验：`--city` 可写中文名/英文名/城市 id/`auto`；接口不返回城市按失败关闭。
+   · 多节点档案：`egress profile ...` 保存/载入节点（目录 700、文件 600），列表不回显密码。
+   · Kill-Switch：`--killswitch` 仅支持 WireGuard/OpenVPN；安装 nftables 表
+     `inet augus_egress`，output 链默认 drop，仅放行 lo、已建立/相关连接、DHCP、隧道
+     接口与节点 endpoint。SOCKS5/HTTP/SSH 配置 Kill-Switch 会被明确拒绝；代理模式仍无
+     系统级防火墙隔离（其他程序可直连原 IP）。
+   · 断线守护：`watchdog on` 后后台每 20 秒检查并自动重连，默认每 120 秒在线复验；复验
+     失败会自动停止真实出口并保留守护配置等待重连，期间 run/browser 失败关闭拒绝直连。
+   · 节点体检：`egress doctor [--offline] [--json]` 输出等级 A（系统级隧道+Kill-Switch）/
+     B+（系统级隧道无 Kill-Switch）/ B（按应用代理）/ D（未通过校验）与改进建议。
+   · 诚实边界：Kill-Switch 仅在隔离测试中用 fake `nft` 验证，真实 nftables、DNS 与 IPv6
+     泄漏未在真机实测；真实美国节点也未接入实测。浏览器登录状态/支付方式/指纹仍可能暴露
+     真实地区。不要使用来源不明或违法的节点。
+
+   GUI 右侧“真实出口模式”区提供「▶ 启动真实出口」「■ 停止」「校验出口」「⚙ 配置节点」
+   「🩺 节点体检」「🛡 断线守护」按钮和「节点档案」下拉载入；点击「⚙ 配置节点」可在窗口中
+   填写五类节点、端点、国家、城市、用户名/密码、SSH 端口/私钥/本地端口、Kill-Switch、
+   自动重连与保存档案，并选择「仅保存」或「保存并启动校验」。校验失败会自动停止并写入日志。
+   语令（Augus Lingo）也支持：「启动真实出口」「断开真实出口」「真实出口状态」「校验真实出口」
+   「节点体检」「开启断线守护」「关闭断线守护」。
 10. 快捷指令与快速使用：
         augus shortcuts list      # 列出快捷指令
         augus shortcuts gui
@@ -549,11 +579,23 @@ Q5：语言选了 English 但界面还是中文？
   A：注销并重新登录；设置向导本身固定中文。若系统未安装对应语言包，请在“语言支持”中安装。
 Q6：区域模拟能访问海外网站、让网站以为我在美国吗？
   A：默认不能——只改本机地区画像与定位 API，不改变公网出口 IP。要真实改变出口 IP，
-     必须自行提供外部节点并执行 `augus-region egress set ... --up`；启动前会在线校验
-     出口公网 IP 与国别，失败自动回滚关闭。SOCKS5/HTTP/SSH 仅对 `augus-region run`
-     启动的程序和模拟 Firefox 生效（不是全局 VPN）；WireGuard/OpenVPN 是系统级隧道
-     （需 root）。系统不内置免费节点，也没有系统级防火墙 kill-switch；网站仍可能按
-     账号地区、支付方式、Cookie、浏览器指纹等做风控，不保证绕过受限内容。
+     必须自行提供外部节点并执行 `augus-region egress set ... --up`（或在区域模拟界面
+     点「⚙ 配置节点」填写）；启动前会在线校验出口公网 IP、国别与目标城市，失败自动
+     回滚关闭。SOCKS5/HTTP/SSH 仅对 `augus-region run` 启动的程序和模拟 Firefox 生效
+     （不是全局 VPN）；WireGuard/OpenVPN 是系统级隧道（需 root），可选 nftables
+     Kill-Switch（默认拒绝非隧道出站）与断线守护（掉线重连、复验失败自动停机）。
+     系统不内置免费节点；Kill-Switch 目前只在隔离测试中用 fake nft 验证，未在真机
+     实测 nftables/DNS/IPv6 泄漏；网站仍可能按账号地区、支付方式、Cookie、浏览器
+     指纹等做风控，不保证绕过受限内容。
+Q6-1：节点体检等级 A / B+ / B / D 是什么意思？
+  A：A = 系统级隧道 + Kill-Switch 已激活；B+ = 系统级隧道但未启用 Kill-Switch；
+     B = 按应用代理（SOCKS5/HTTP/SSH，非全局）；D = 未通过校验/不可用；「—」= 未配置。
+     用 `augus-region egress doctor` 或界面「🩺 节点体检」运行；它只做检查不停隧道。
+Q6-2：断线守护会不会把我的网络搞乱？
+  A：守护只管理已配置的真实出口。发现隧道进程/端口失联会自动重连并重新在线校验；
+     周期复验失败会自动停止真实出口（移除 Kill-Switch）、保留配置等待下轮重连；期间
+     `run`/`browser` 拒绝直连。用 `augus-region egress watchdog off` 或「🛡 断线守护」
+     可随时关闭，`egress down` 也会同时关闭守护。
 Q7：Frost 冻结后为什么显示“仅暂停（未释放 RAM）”？
   A：当前系统没有可写的 cgroup v2 或没有配置 swap，已自动回退到 SIGSTOP，诚实标注未释放
      RAM。要真正换出内存，需要安装后配置 swap 并以 root 允许 cgroup 写操作。
@@ -561,8 +603,9 @@ Q8：Shift 为什么不把我的游戏/任意程序自动搬到 GPU 或 CPU？
   A：任意程序的 CPU 机器码无法被 GPU 通用加速；本原型只调度自带 CPU/GPU 双后端的已知
      负载（当前 matmul 有 GPU 路径，hash/textindex 仅 CPU）。没有 torch.cuda 时如实回退。
 Q9：语令能执行任意中文命令吗？
-  A：不能。它只识别内置动作（主题、模式、帧生成、区域模拟、Frost、Shift、打开应用），
-     其余会明确提示无法解析；每次执行前都先给预览动作卡，可撤销动作可 `augus lingo undo`。
+  A：不能。它只识别内置动作（主题、模式、帧生成、区域模拟、真实出口启停/状态/校验/体检/
+     断线守护、Frost、Shift、Breathe、打开应用），其余会明确提示无法解析；每次执行前都先
+     给预览动作卡，可撤销动作可 `augus lingo undo`（真实出口操作不可撤销）。
 Q10：点设置里的模式按钮没反应或失败？
   A：切模式需要管理员权限；图形会话会弹 pkexec 授权框，取消授权或在无 polkit 的终端环境
       会失败并在设置页底部显示原因。可在终端运行 `sudo augus mode work` 恢复工作模式。
@@ -646,9 +689,11 @@ Augus OS 27 January · 用户许可协议（V1.0.0）
    WireGuard/OpenVPN）；启用后相应流量会经该节点转发，节点地址、账号、密码或配置
    保存在本地权限 600 的 `~/.config/augusos/region/egress.json` 等文件中，请妥善
    保护本机账户与这些文件。
-3. 本系统不内置任何免费代理、Tor 或第三方节点，不提供系统级防火墙 kill-switch；
-   SOCKS5/HTTP/SSH 为按应用代理，不是全局 VPN；WireGuard/OpenVPN 为系统级隧道，
-   断开时可能回退直连泄漏原 IP。用户应自行评估节点可信度、网络安全与账号风险。
+3. 本系统不内置任何免费代理、Tor 或第三方节点。SOCKS5/HTTP/SSH 为按应用代理，
+   不是全局 VPN，没有系统级防火墙隔离；WireGuard/OpenVPN 为系统级隧道，可选启用
+   nftables Kill-Switch（默认拒绝非隧道出站；仅在隔离测试中以 fake nft 验证，真实
+   nftables、DNS 与 IPv6 泄漏未真机实测）以及断线守护（复验失败自动停机）。用户应
+   自行评估节点可信度、网络安全与账号风险。
 4. 使用区域模拟、真实出口及联网服务时，用户应遵守所在地区法律法规、运营商规则与
    网站服务条款；因使用违规节点或违反服务条款产生的责任由使用者承担。
 

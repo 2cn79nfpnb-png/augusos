@@ -28,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -1059,12 +1060,14 @@ def real_egress_ip(timeout=4.0):
 
 EGRESS_KINDS = ("socks5", "http", "ssh", "wireguard", "openvpn")
 DEFAULT_SSH_LOCAL_PORT = 1080
+EGRESS_TABLE_NAME = "augus_egress"
 EGRESS_CHECK_ENDPOINTS = (
-    ("https://ipinfo.io/json", ("ip",), ("country",)),
-    ("https://ifconfig.co/json", ("ip",), ("country_iso", "country")),
-    ("https://ipapi.co/json/", ("ip",), ("country_code", "country")),
-    ("https://ipwho.is/", ("ip",), ("country_code", "country")),
+    ("https://ipinfo.io/json", ("ip",), ("country",), ("city",), ("org",)),
+    ("https://ifconfig.co/json", ("ip",), ("country_iso", "country"), ("city",), ("asn_org", "org")),
+    ("https://ipapi.co/json/", ("ip",), ("country_code", "country"), ("city",), ("org", "asn")),
+    ("https://ipwho.is/", ("ip",), ("country_code", "country"), ("city",), ("connection", "org")),
 )
+EGRESS_PROFILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 
 
 def egress_config_file():
@@ -1081,6 +1084,25 @@ def egress_pid_file():
 
 def egress_log_file():
     return os.path.join(config_dir(), "egress.log")
+
+
+def egress_profiles_dir():
+    d = os.path.join(config_dir(), "egress-profiles")
+    data_dir()
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(d, 0o700)
+    except OSError:
+        pass
+    return d
+
+
+def egress_watch_pid_file():
+    return os.path.join(config_dir(), "egress-watch.pid")
+
+
+def egress_watch_log_file():
+    return os.path.join(config_dir(), "egress-watch.log")
 
 
 def _allow_nonroot_egress_test():
@@ -1251,8 +1273,36 @@ def _resolve_expect_country(ref, profile=None):
     return code
 
 
+def _resolve_expect_city(ref, country, profile=None):
+    """把 --city 解析为 (显示名, 英文名)。支持 auto / 当前档案城市 id / name / name_en。"""
+    raw = str(ref or "").strip()
+    if not raw:
+        return "", ""
+    if len(raw) > 64 or any(ord(c) < 32 for c in raw):
+        raise RegionError("目标城市名称无效（最长 64 个字符，不能包含控制字符）")
+    low = raw.lower()
+    prof_match = (profile and str(profile.get("region_code") or "").upper() == str(country or "").upper()
+                  and low in ("auto", str(profile.get("city_id") or "").lower(),
+                              str(profile.get("city_name") or "").lower(),
+                              str(profile.get("city_name_en") or "").lower()))
+    if prof_match:
+        return (str(profile.get("city_name") or raw),
+                str(profile.get("city_name_en") or profile.get("city_id") or ""))
+    # 尝试在当前国家目录内按 id/name/name_en 查找，补充英文名
+    try:
+        region = find_region(country)
+        for c in region_cities(region):
+            if low in (str(c.get("id") or "").lower(), str(c.get("name") or "").lower(),
+                       str(c.get("name_en") or "").lower()):
+                return str(c.get("name") or raw), str(c.get("name_en") or "")
+    except Exception:  # noqa: BLE001
+        pass
+    return raw, ""
+
+
 def configure_egress(kind, endpoint=None, expect_country=None, username=None, password=None,
-                     password_file=None, ssh_port=22, identity=None, local_port=None):
+                     password_file=None, ssh_port=22, identity=None, local_port=None,
+                     expect_city=None, killswitch=None, auto_reconnect=None):
     """校验并保存真实出口配置（只保存，不启动；enabled=True 表示启用真实出口模式）。"""
     kind = str(kind or "").strip().lower()
     if kind not in EGRESS_KINDS:
@@ -1274,11 +1324,20 @@ def configure_egress(kind, endpoint=None, expect_country=None, username=None, pa
     if "\n" in username or "\r" in username or "\n" in password or "\r" in password:
         raise RegionError("代理用户名或密码不能包含换行")
 
+    city_name, city_name_en = _resolve_expect_city(expect_city, country, prof)
+    want_killswitch = bool(killswitch)
+    if want_killswitch and kind not in ("wireguard", "openvpn"):
+        raise RegionError("Kill-Switch 只支持 WireGuard / OpenVPN 系统级隧道；"
+                          "SOCKS5/HTTP/SSH 是按应用代理，无法用全局防火墙拦截其他程序直连")
     cfg = {
         "version": VERSION,
         "enabled": True,
         "kind": kind,
         "expect_country": country,
+        "expect_city": city_name,
+        "expect_city_en": city_name_en,
+        "killswitch": want_killswitch,
+        "auto_reconnect": bool(auto_reconnect),
         "updated_at": _now(),
     }
     if kind in ("socks5", "http"):
@@ -1304,11 +1363,10 @@ def configure_egress(kind, endpoint=None, expect_country=None, username=None, pa
             raise RegionError("%s 配置文件不存在: %s" % (kind, path))
         cfg["config_path"] = path
 
-    # 配置变化前先停止旧的真实出口，避免旧隧道状态残留
+    # 配置变化前先停止旧的真实出口，避免旧隧道/旧 Kill-Switch 规则残留
     old_rt = load_egress_runtime()
-    if old_rt.get("active"):
-        _stop_runtime_processes(old_rt)
-        _clear_egress_runtime()
+    if old_rt:
+        stop_egress(update_files=False, stop_watchdog=False)
     save_egress_config(cfg)
     _refresh_region_files_if_active()
     return cfg
@@ -1392,6 +1450,193 @@ def _wg_quick_down(config_path):
         raise RegionError("wg-quick down 失败: %s" % (msg or "退出码 %d" % p.returncode))
 
 
+def _resolve_endpoint_ips(host, port, proto="udp"):
+    """把 endpoint 主机解析为 IP 列表（纯数字 IP 不触发 DNS，便于隔离测试）。"""
+    h = str(host or "").strip()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1]
+    p = _valid_port(port, name="节点端口")
+    proto = "udp" if str(proto or "udp").lower().startswith("udp") else "tcp"
+    try:
+        ip_obj = ipaddress.ip_address(h)
+        return [(str(ip_obj), p, proto)]
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(h, p, socket.AF_UNSPEC, 0)
+    except OSError as exc:
+        raise RegionError("无法解析节点地址 %s: %s" % (h, exc))
+    out = []
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip_obj = ipaddress.ip_address(str(addr).split("%")[0])
+        except ValueError:
+            continue
+        item = (str(ip_obj), p, proto)
+        if item not in out:
+            out.append(item)
+    if not out:
+        raise RegionError("节点地址 %s 没有解析到可用 IP" % h)
+    return out
+
+
+def _wg_config_endpoint(config_path):
+    endpoint = ""
+    section = ""
+    try:
+        with open(config_path, "r", encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.split("#", 1)[0].strip()
+                if not line:
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    section = line[1:-1].strip().lower()
+                    continue
+                if section == "peer" and "=" in line:
+                    k, v = line.split("=", 1)
+                    if k.strip().lower() == "endpoint":
+                        endpoint = v.strip()
+    except OSError as exc:
+        raise RegionError("读取 WireGuard 配置失败: %s" % exc)
+    if not endpoint:
+        raise RegionError("WireGuard 配置缺少 [Peer] Endpoint，无法建立 Kill-Switch 允许规则")
+    host, port = _parse_host_port(endpoint, name="WireGuard Endpoint")
+    return _resolve_endpoint_ips(host, port, "udp")
+
+
+def _wg_interface_name(config_path):
+    stem = os.path.splitext(os.path.basename(str(config_path or "")))[0]
+    if not re.fullmatch(r"[A-Za-z0-9_=+.-]{1,15}", stem or ""):
+        raise RegionError("WireGuard 配置文件名不能作为接口名（需 1-15 位字母数字 _=+.-）: %s" % stem)
+    return stem
+
+
+def _openvpn_remotes_and_dev(config_path):
+    remotes = []
+    dev = ""
+    try:
+        with open(config_path, "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+    except OSError as exc:
+        raise RegionError("读取 OpenVPN 配置失败: %s" % exc)
+    for raw in lines:
+        line = raw.split("#", 1)[0].split(";", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        key = parts[0].lower()
+        if key == "dev" and len(parts) >= 2:
+            dev = parts[1]
+        elif key == "remote" and len(parts) >= 2:
+            host = parts[1]
+            port = 1194
+            proto = "udp"
+            rest = parts[2:]
+            if rest and rest[0].isdigit():
+                port = int(rest.pop(0))
+            if rest:
+                cand = rest[0].lower()
+                if cand.startswith(("udp", "tcp")):
+                    proto = cand
+            remotes.extend(_resolve_endpoint_ips(host, port, proto))
+    if not remotes:
+        raise RegionError("OpenVPN 配置缺少 remote 行，无法建立 Kill-Switch 允许规则")
+    return remotes, dev
+
+
+def _openvpn_tunnel_if(config_path, dev=""):
+    if not dev:
+        _rem, dev = _openvpn_remotes_and_dev(config_path)
+    if dev and re.fullmatch(r"(tun|tap)\d+", dev):
+        return dev
+    if dev and dev not in ("tun", "tap"):
+        return dev
+    # 配置写的是通用 "dev tun/tap"：尝试从日志里找真实设备名
+    try:
+        with open(egress_log_file(), "r", encoding="utf-8", errors="replace") as f:
+            tail = f.read()[-20000:]
+        found = re.findall(r"\b(tun\d+|tap\d+)\b", tail)
+        if found:
+            return found[-1]
+    except OSError:
+        pass
+    return (dev or "tun") + "0"
+
+
+def _killswitch_plan(cfg):
+    kind = cfg.get("kind")
+    if kind == "wireguard":
+        iface = _wg_interface_name(cfg.get("config_path"))
+        endpoints = _wg_config_endpoint(cfg.get("config_path"))
+    elif kind == "openvpn":
+        endpoints, dev = _openvpn_remotes_and_dev(cfg.get("config_path"))
+        iface = _openvpn_tunnel_if(cfg.get("config_path"), dev)
+    else:
+        raise RegionError("Kill-Switch 只支持 WireGuard / OpenVPN 系统级隧道")
+    return iface, endpoints
+
+
+def _killswitch_ruleset(iface, endpoints):
+    rules = [
+        'table inet %s {' % EGRESS_TABLE_NAME,
+        '    chain output {',
+        '        type filter hook output priority 0; policy drop;',
+        '        oifname "lo" accept',
+        '        ct state established,related accept',
+        '        udp sport 68 udp dport 67 accept',
+        '        oifname "%s" accept' % iface,
+    ]
+    for ip, port, proto in endpoints:
+        if ":" in ip:
+            rules.append('        ip6 daddr %s %s dport %d accept' % (ip, proto, port))
+        else:
+            rules.append('        ip daddr %s %s dport %d accept' % (ip, proto, port))
+    rules += ['    }', '}', '']
+    return "\n".join(rules)
+
+
+def _killswitch_apply(cfg, rt=None):
+    """为系统级隧道安装 nftables 默认拒绝出站规则（需 root）。"""
+    _require_root_egress("启用 Kill-Switch")
+    nft = shutil.which("nft")
+    if not nft:
+        raise RegionError("未找到 nft 命令；请安装 nftables 后再启用 Kill-Switch")
+    iface, endpoints = _killswitch_plan(cfg)
+    if not _allow_nonroot_egress_test() and not os.path.isdir("/sys/class/net/%s" % iface):
+        raise RegionError("未找到隧道接口 %s；Kill-Switch 已拒绝启用以免误断网络" % iface)
+    ruleset = _killswitch_ruleset(iface, endpoints)
+    # 清理可能残留的旧表（失败忽略，后面 -f 会给出真正错误）
+    subprocess.run([nft, "delete", "table", "inet", EGRESS_TABLE_NAME],
+                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+    p = subprocess.run([nft, "-f", "-"], input=ruleset, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, text=True, timeout=10)
+    if p.returncode != 0:
+        msg = (p.stderr or p.stdout or "").strip()[:300]
+        raise RegionError("启用 Kill-Switch 失败: %s" % (msg or "退出码 %d" % p.returncode))
+    return {
+        "active": True, "table": "inet %s" % EGRESS_TABLE_NAME, "interface": iface,
+        "endpoints": [{"ip": ip, "port": port, "proto": proto} for ip, port, proto in endpoints],
+        "applied_at": _now(),
+    }
+
+
+def _killswitch_remove():
+    """移除 Kill-Switch nftables 表；表不存在视为已清理。"""
+    _require_root_egress("移除 Kill-Switch 规则")
+    nft = shutil.which("nft")
+    if not nft:
+        raise RegionError("未找到 nft 命令，无法移除 Kill-Switch 规则（可手动 nft delete table inet %s）" % EGRESS_TABLE_NAME)
+    p = subprocess.run([nft, "delete", "table", "inet", EGRESS_TABLE_NAME],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10)
+    if p.returncode != 0:
+        msg = (p.stderr or p.stdout or "").strip()
+        low = msg.lower()
+        if "no such file" not in low and "does not exist" not in low:
+            raise RegionError("移除 Kill-Switch 规则失败: %s" % (msg[:300] or "退出码 %d" % p.returncode))
+    return True
+
+
 def _stop_runtime_processes(rt):
     kind = (rt or {}).get("kind")
     if kind == "ssh":
@@ -1430,7 +1675,7 @@ def _runtime_healthy(cfg, rt):
         port = rt.get("port") or (cfg or {}).get("port")
         return bool(host and port and _tcp_open(host, port, timeout=0.35))
     if kind == "wireguard":
-        return True
+        return not bool(rt.get("tunnel_stopped"))
     return False
 
 
@@ -1513,6 +1758,9 @@ def _require_egress_ready(profile=None):
         if str(cfg["expect_country"]).upper() != str(profile["region_code"]).upper():
             raise RegionError("真实出口目标国别 %s 与当前模拟地区 %s 不一致；请重新配置 --country %s" % (
                 cfg["expect_country"], profile["region_code"], profile["region_code"]))
+    if profile and not _profile_city_matches(cfg, profile):
+        raise RegionError("真实出口目标城市 %s 与当前模拟城市 %s 不一致；请重新配置目标城市" % (
+            cfg.get("expect_city") or cfg.get("expect_city_en"), profile.get("city_name")))
     rt = load_egress_runtime()
     if not _runtime_healthy(cfg, rt):
         raise RegionError("已配置真实出口（%s）但未运行或进程已退出；为防原 IP 泄漏拒绝直连。"
@@ -1753,20 +2001,67 @@ def _egress_fetch_json(kind, cfg, rt, url, timeout):
     return _direct_http_json(url, timeout=timeout)
 
 
-def _extract_check(data, ip_keys, country_keys):
+def _pick_first(data, keys):
+    for k in keys or ():
+        v = data.get(k)
+        if isinstance(v, dict):
+            for sub in ("org", "isp", "asn", "name"):
+                if v.get(sub):
+                    return str(v[sub]).strip()
+        elif v is not None and str(v).strip():
+            return str(v).strip()
+    return ""
+
+
+def _extract_check(data, ip_keys, country_keys, city_keys=(), org_keys=()):
     if not isinstance(data, dict):
-        return "", ""
-    ip = ""
-    for k in ip_keys:
-        if data.get(k):
-            ip = str(data[k]).strip()
-            break
-    country = ""
-    for k in country_keys:
-        if data.get(k):
-            country = str(data[k]).strip()
-            break
-    return ip, country
+        return {}
+    ip = _pick_first(data, ip_keys)
+    country = _pick_first(data, country_keys)
+    city = _pick_first(data, city_keys or ("city", "city_name", "locality"))
+    org = _pick_first(data, org_keys or ("org", "asn_org", "isp", "organization"))
+    if not org and isinstance(data.get("connection"), dict):
+        org = str(data["connection"].get("org") or data["connection"].get("isp") or "").strip()
+    asn = str(data.get("asn") or "").strip()
+    if not asn and isinstance(data.get("connection"), dict):
+        asn = str(data["connection"].get("asn") or "").strip()
+    region = str(data.get("region") or data.get("regionName") or data.get("region_name") or "").strip()
+    return {"ip": ip, "country": country, "city": city, "region": region, "org": org, "asn": asn}
+
+
+def _norm_geo_text(value):
+    s = unicodedata.normalize("NFKD", str(value or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = s.casefold()
+    return re.sub(r"[^0-9a-z\u4e00-\u9fff]+", "", s)
+
+
+def _city_ok(raw_city, cfg):
+    expected = [str((cfg or {}).get("expect_city") or ""), str((cfg or {}).get("expect_city_en") or "")]
+    expected = [x for x in expected if x.strip()]
+    if not expected:
+        return True
+    rc = _norm_geo_text(raw_city)
+    if not rc:
+        return False
+    for exp in expected:
+        en = _norm_geo_text(exp)
+        if not en:
+            continue
+        if en == rc or (len(en) >= 4 and (en in rc or rc in en)):
+            return True
+    return False
+
+
+def _profile_city_matches(cfg, profile):
+    if not profile:
+        return True
+    if not str((cfg or {}).get("expect_city") or "").strip() and not str((cfg or {}).get("expect_city_en") or "").strip():
+        return True
+    for k in ("city_name", "city_name_en", "city_id"):
+        if profile.get(k) and _city_ok(profile[k], cfg):
+            return True
+    return False
 
 
 def _country_ok(raw_country, expected_code):
@@ -1814,14 +2109,20 @@ def verify_egress(config=None, profile=None, runtime=None, timeout=None):
         timeout = 6.0
     override = os.environ.get("AUGUS_REGION_EGRESS_CHECK_URL")
     if override:
-        endpoints = ((override, ("ip", "query"), ("country_code", "country", "country_iso")),)
+        endpoints = ((override, ("ip", "query"), ("country_code", "country", "country_iso"),
+                      ("city", "city_name"), ("org", "asn_org", "connection")),)
     else:
         endpoints = EGRESS_CHECK_ENDPOINTS
     errors = []
-    for url, ip_keys, country_keys in endpoints:
+    for url, ip_keys, country_keys, city_keys, org_keys in endpoints:
         try:
+            t0 = time.time()
             data = _egress_fetch_json(kind, cfg, rt, url, timeout)
-            ip, country = _extract_check(data, ip_keys, country_keys)
+            latency_ms = int(round((time.time() - t0) * 1000))
+            info = _extract_check(data, ip_keys, country_keys, city_keys, org_keys)
+            ip = info.get("ip", "")
+            country = info.get("country", "")
+            city = info.get("city", "")
             if not ip:
                 errors.append("%s: 响应缺少 IP" % url)
                 continue
@@ -1832,18 +2133,59 @@ def verify_egress(config=None, profile=None, runtime=None, timeout=None):
                 errors.append("%s: 返回的 IP 格式无效 %s" % (url, ip))
                 continue
             matches = _country_ok(country, expected)
-            ok = bool(is_public and matches)
+            expects_city = bool(str(cfg.get("expect_city") or "").strip() or str(cfg.get("expect_city_en") or "").strip())
+            city_ok = True if not expects_city else _city_ok(city, cfg)
+            ok = bool(is_public and matches and city_ok)
+            if ok:
+                err = ""
+            elif not matches:
+                err = "出口 IP %s 归属 %s，与目标 %s 不一致" % (ip, str(country).upper() or "未知", expected)
+            elif not city_ok:
+                target_city = str(cfg.get("expect_city") or cfg.get("expect_city_en") or "").strip()
+                if not city:
+                    err = ("出口 IP %s 归属国家正确，但校验接口未返回城市，无法确认目标城市 %s"
+                           % (ip, target_city))
+                else:
+                    err = "出口 IP %s 城市为 %s，与目标城市 %s 不一致" % (ip, city, target_city)
+            else:
+                err = "出口 IP %s 不是公网地址" % ip
             res = dict(base)
-            res.update({"ok": ok, "ip": ip, "country": str(country).upper(), "source": url,
-                        "public_ip": is_public, "country_ok": matches,
-                        "error": "" if ok else ("出口 IP %s 归属 %s，与目标 %s 不一致" % (
-                            ip, str(country).upper() or "未知", expected) if not matches else
-                            "出口 IP %s 不是公网地址" % ip)})
+            res.update({
+                "ok": ok, "ip": ip, "country": str(country).upper(), "city": city,
+                "region": info.get("region", ""), "org": info.get("org", ""), "asn": info.get("asn", ""),
+                "latency_ms": latency_ms, "source": url, "public_ip": is_public,
+                "country_ok": matches, "city_ok": city_ok,
+                "expected_city": str(cfg.get("expect_city") or ""),
+                "expected_city_en": str(cfg.get("expect_city_en") or ""),
+                "error": err,
+            })
             return res
         except Exception as exc:  # noqa: BLE001
             errors.append("%s: %s" % (url, exc))
     base["error"] = "; ".join(errors)[-500:] or "出口校验失败"
     return base
+
+
+def recheck_egress(stop_on_fail=True):
+    """运行中复验：通过则刷新运行态校验结果；失败则按失败关闭自动停止隧道（仍保留守护进程配置）。"""
+    res = verify_egress()
+    rt = load_egress_runtime()
+    if rt.get("active"):
+        rt["verify"] = res
+        rt["last_verify_epoch"] = time.time()
+        try:
+            save_egress_runtime(rt)
+        except Exception:  # noqa: BLE001
+            pass
+        if not res.get("ok") and stop_on_fail:
+            try:
+                stop_egress(update_files=True, stop_watchdog=False)
+                res["stopped_on_fail"] = True
+                res["stop_reason"] = "运行中复验未通过，已自动停止真实出口，避免继续使用异常出口"
+            except Exception as exc:  # noqa: BLE001
+                res["stopped_on_fail"] = False
+                res["stop_error"] = str(exc)
+    return res
 
 
 def start_egress(config=None, profile=None, verify_now=True):
@@ -1863,12 +2205,14 @@ def start_egress(config=None, profile=None, verify_now=True):
         if str(cfg["expect_country"]).upper() != str(profile["region_code"]).upper():
             raise RegionError("真实出口目标国别 %s 与模拟地区 %s 不一致；请重新配置 --country %s" % (
                 cfg["expect_country"], profile["region_code"], profile["region_code"]))
+    if profile and not _profile_city_matches(cfg, profile):
+        raise RegionError("真实出口目标城市 %s 与模拟城市 %s 不一致；请重新配置目标城市" % (
+            cfg.get("expect_city") or cfg.get("expect_city_en"), profile.get("city_name")))
 
-    # 先清理旧运行态，避免新旧隧道叠加
+    # 先清理旧运行态（含旧 Kill-Switch 规则），避免新旧隧道叠加
     old_rt = load_egress_runtime()
-    if old_rt.get("active") or old_rt:
-        _stop_runtime_processes(old_rt)
-        _clear_egress_runtime()
+    if old_rt:
+        stop_egress(update_files=False, stop_watchdog=False)
 
     fp = _egress_fingerprint(cfg)
     rt = {"active": True, "kind": kind, "started_at": _now(), "fingerprint": fp}
@@ -1959,6 +2303,9 @@ def start_egress(config=None, profile=None, verify_now=True):
                 raise RegionError("openvpn 已执行但未生成有效 pid 文件")
             rt.update({"pid": pid})
 
+        if cfg.get("killswitch"):
+            rt["killswitch"] = _killswitch_apply(cfg, rt)
+
         if not verify_now:
             raise RegionError("真实出口模式必须通过在线校验后才能启用")
         res = verify_egress(cfg, profile=profile, runtime=rt,
@@ -1966,6 +2313,7 @@ def start_egress(config=None, profile=None, verify_now=True):
         if not res.get("ok"):
             raise RegionError("真实出口在线校验失败，已回滚关闭：%s" % (res.get("error") or "出口国家不匹配"))
         rt["verify"] = res
+        rt["last_verify_epoch"] = time.time()
         save_egress_runtime(rt)
         _refresh_region_files_if_active()
         return rt
@@ -1976,6 +2324,8 @@ def start_egress(config=None, profile=None, verify_now=True):
         cleanup_err = ""
         try:
             _stop_runtime_processes(rt)
+            if (rt.get("killswitch") or {}).get("active"):
+                _killswitch_remove()
         except Exception as ce:  # noqa: BLE001
             cleanup_err = str(ce)
         if cleanup_err:
@@ -1989,8 +2339,13 @@ def start_egress(config=None, profile=None, verify_now=True):
         raise
 
 
-def stop_egress(update_files=True):
-    """停止当前真实出口并清理运行态；WireGuard/OpenVPN 需要 root。"""
+def stop_egress(update_files=True, stop_watchdog=True):
+    """停止当前真实出口、移除 Kill-Switch 并清理运行态；WireGuard/OpenVPN 需要 root。"""
+    if stop_watchdog:
+        try:
+            stop_egress_watchdog()
+        except Exception:  # noqa: BLE001
+            pass
     rt = load_egress_runtime()
     if not rt:
         if update_files:
@@ -1998,6 +2353,17 @@ def stop_egress(update_files=True):
         return {"stopped": False, "reason": "真实出口未运行"}
     kind = rt.get("kind")
     _stop_runtime_processes(rt)
+    if (rt.get("killswitch") or {}).get("active"):
+        try:
+            _killswitch_remove()
+        except Exception:
+            # 隧道进程已停但防火墙表移除失败：保留运行态并标记，供手动 down 重试；表仍拦截直连
+            rt["tunnel_stopped"] = True
+            try:
+                save_egress_runtime(rt)
+            except Exception:  # noqa: BLE001
+                pass
+            raise
     _clear_egress_runtime()
     if update_files:
         _refresh_region_files_if_active()
@@ -2007,8 +2373,7 @@ def stop_egress(update_files=True):
 def clear_egress_config():
     rt = load_egress_runtime()
     if rt:
-        _stop_runtime_processes(rt)
-        _clear_egress_runtime()
+        stop_egress(update_files=False, stop_watchdog=True)
     for path in (egress_config_file(), egress_runtime_file(), egress_pid_file()):
         try:
             os.remove(path)
@@ -2035,12 +2400,275 @@ def _egress_endpoint_text(cfg):
     return str(cfg.get("config_path") or "")
 
 
+def _valid_profile_name(name):
+    n = str(name or "").strip()
+    if not EGRESS_PROFILE_NAME_RE.fullmatch(n):
+        raise RegionError("节点档案名无效：需以字母或数字开头，仅含字母/数字/._-，最长 32 位")
+    return n
+
+
+def _egress_profile_path(name):
+    return os.path.join(egress_profiles_dir(), _valid_profile_name(name) + ".json")
+
+
+def save_egress_profile(name):
+    """把当前生效的真实出口配置另存为命名档案（含凭据，文件 600，绝不回显密码）。"""
+    name = _valid_profile_name(name)
+    cfg = load_egress_config()
+    if not cfg or not cfg.get("kind"):
+        raise RegionError("当前没有可保存的真实出口配置")
+    data = {"name": name, "saved_at": _now(), "config": cfg}
+    _write_private_json(_egress_profile_path(name), data)
+    return {"name": name, "kind": cfg.get("kind"), "expect_country": cfg.get("expect_country", ""),
+            "expect_city": cfg.get("expect_city", ""), "endpoint": _egress_endpoint_text(cfg)}
+
+
+def list_egress_profiles():
+    d = egress_profiles_dir()
+    try:
+        active_cfg = load_egress_config()
+    except RegionError:
+        active_cfg = {}
+    active_fp = _egress_fingerprint(active_cfg) if active_cfg else ""
+    out = []
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        names = []
+    for fn in names:
+        if not fn.endswith(".json"):
+            continue
+        path = os.path.join(d, fn)
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            cfg = data.get("config") if isinstance(data, dict) else None
+            if not isinstance(cfg, dict) or cfg.get("kind") not in EGRESS_KINDS:
+                raise ValueError("档案格式无效")
+            out.append({
+                "name": str(data.get("name") or fn[:-5]),
+                "kind": cfg.get("kind", ""),
+                "expect_country": str(cfg.get("expect_country") or "").upper(),
+                "expect_city": str(cfg.get("expect_city") or ""),
+                "endpoint": _egress_endpoint_text(cfg),
+                "saved_at": data.get("saved_at") or "",
+                "credentials_saved": bool(cfg.get("username") or cfg.get("password")),
+                "killswitch": bool(cfg.get("killswitch")),
+                "auto_reconnect": bool(cfg.get("auto_reconnect")),
+                "active": bool(active_fp and _egress_fingerprint(cfg) == active_fp),
+            })
+        except Exception as exc:  # noqa: BLE001
+            out.append({"name": fn[:-5], "error": str(exc), "active": False})
+    return out
+
+
+def use_egress_profile(name, start=False):
+    """载入命名档案为当前真实出口配置，返回配置；可选立即启动校验。"""
+    name = _valid_profile_name(name)
+    path = _egress_profile_path(name)
+    if not os.path.isfile(path):
+        raise RegionError("节点档案不存在: %s" % name)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        cfg = data.get("config")
+        if not isinstance(cfg, dict) or cfg.get("kind") not in EGRESS_KINDS or not cfg.get("enabled", True):
+            raise ValueError("档案不是有效的真实出口配置")
+        cfg = copy.deepcopy(cfg)
+    except Exception as exc:  # noqa: BLE001
+        raise RegionError("读取节点档案失败: %s" % exc)
+    if load_egress_runtime():
+        stop_egress(update_files=False, stop_watchdog=False)
+    save_egress_config(cfg)
+    _refresh_region_files_if_active()
+    if start:
+        start_egress(config=cfg)
+    return cfg
+
+
+def delete_egress_profile(name):
+    name = _valid_profile_name(name)
+    path = _egress_profile_path(name)
+    if not os.path.exists(path):
+        raise RegionError("节点档案不存在: %s" % name)
+    try:
+        os.remove(path)
+    except OSError as exc:
+        raise RegionError("删除节点档案失败: %s" % exc)
+    return True
+
+
+# ---------------------------------------------------------------------------
+# 断线守护（自动重连 + 周期复验；显式开启）
+# ---------------------------------------------------------------------------
+def _read_pid_file(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def egress_watchdog_status():
+    pid = _read_pid_file(egress_watch_pid_file())
+    running = bool(pid and _pid_alive(pid))
+    try:
+        cfg = load_egress_config()
+    except RegionError:
+        cfg = {}
+    return {
+        "running": running, "pid": pid if running else None,
+        "auto_reconnect": bool(cfg.get("auto_reconnect")),
+        "pid_file": egress_watch_pid_file(), "log_file": egress_watch_log_file(),
+        "interval": int(cfg.get("watch_interval") or 20),
+        "verify_interval": int(cfg.get("watch_verify_interval") or 120),
+    }
+
+
+def stop_egress_watchdog(disable_config=True):
+    """停止断线守护进程；默认同时清除配置中的 auto_reconnect 标记。"""
+    pid = _read_pid_file(egress_watch_pid_file())
+    stopped = False
+    if pid and _pid_alive(pid):
+        _terminate_pid(pid, group=True, wait=1.0)
+        stopped = True
+    try:
+        if os.path.exists(egress_watch_pid_file()):
+            os.remove(egress_watch_pid_file())
+    except OSError:
+        pass
+    if disable_config:
+        try:
+            cfg = load_egress_config()
+            if cfg and cfg.get("auto_reconnect"):
+                cfg["auto_reconnect"] = False
+                save_egress_config(cfg)
+        except Exception:  # noqa: BLE001
+            pass
+    return stopped
+
+
+def egress_watch_tick(verify_interval=None):
+    """断线守护单次检查：健康则按间隔复验；不健康则自动重连；复验失败则失败关闭并等下次重连。"""
+    try:
+        cfg = load_egress_config()
+    except RegionError as exc:
+        return {"ok": False, "action": "config_error", "error": str(exc)}
+    if not cfg or not cfg.get("kind") or not cfg.get("enabled", True):
+        return {"ok": False, "action": "disabled"}
+    rt = load_egress_runtime()
+    if rt.get("active") and _runtime_healthy(cfg, rt):
+        interval = float(verify_interval if verify_interval is not None
+                         else cfg.get("watch_verify_interval") or 120)
+        last = float(rt.get("last_verify_epoch") or 0)
+        if interval > 0 and (time.time() - last) >= interval:
+            res = recheck_egress(stop_on_fail=True)
+            if res.get("ok"):
+                return {"ok": True, "action": "verified", "ip": res.get("ip"),
+                        "country": res.get("country")}
+            return {"ok": False, "action": "stopped_verify_fail",
+                    "error": res.get("error") or res.get("stop_reason") or "复验失败"}
+        return {"ok": True, "action": "ok"}
+    if rt:
+        try:
+            stop_egress(update_files=False, stop_watchdog=False)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "action": "cleanup_failed", "error": str(exc)}
+    try:
+        new_rt = start_egress(config=cfg)
+        lv = new_rt.get("verify") or {}
+        return {"ok": True, "action": "restarted", "ip": lv.get("ip"), "country": lv.get("country")}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "action": "restart_failed", "error": str(exc)[:400]}
+
+
+def watchdog_run(interval=20, once=False, verify_interval=None):
+    """断线守护主循环（由 augus-region-egressd 调用）。"""
+    own_pid = False
+    if not once:
+        _write_private_text(egress_watch_pid_file(), str(os.getpid()))
+        own_pid = True
+    fails = 0
+    try:
+        while True:
+            try:
+                cfg = load_egress_config()
+            except RegionError as exc:
+                res = {"ok": False, "action": "config_error", "error": str(exc)}
+                cfg = {}
+            else:
+                if not once and not cfg.get("auto_reconnect"):
+                    break
+                res = egress_watch_tick(verify_interval=verify_interval)
+            print(json.dumps({"at": _now(), **res}, ensure_ascii=False), flush=True)
+            if once:
+                return 0 if res.get("ok") else 1
+            if res.get("ok"):
+                fails = 0
+                delay = float(interval)
+            else:
+                fails += 1
+                delay = min(float(interval) * (2 ** min(fails, 3)), 300.0)
+            time.sleep(max(1.0, delay))
+    finally:
+        if own_pid:
+            try:
+                if _read_pid_file(egress_watch_pid_file()) == os.getpid():
+                    os.remove(egress_watch_pid_file())
+            except OSError:
+                pass
+    return 0
+
+
+def start_egress_watchdog(interval=20):
+    """显式启动断线守护后台进程，并在配置中记录 auto_reconnect=true。"""
+    try:
+        interval = int(interval)
+    except (TypeError, ValueError):
+        raise RegionError("守护间隔必须是整数秒")
+    if interval < 5 or interval > 3600:
+        raise RegionError("守护间隔需在 5-3600 秒之间")
+    cfg = load_egress_config()
+    if not cfg or not cfg.get("kind") or not cfg.get("enabled", True):
+        raise RegionError("尚未配置可用的真实出口，无法启动断线守护")
+    st = egress_watchdog_status()
+    if st.get("running"):
+        return st
+    daemon = os.environ.get("AUGUS_REGION_EGRESSD") or shutil.which("augus-region-egressd")
+    if not daemon or not os.path.isfile(daemon):
+        raise RegionError("找不到 augus-region-egressd 守护脚本")
+    cfg["auto_reconnect"] = True
+    cfg["watch_interval"] = int(interval)
+    save_egress_config(cfg)
+    data_dir()
+    log_fd = os.open(egress_watch_log_file(), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        proc = subprocess.Popen([daemon, "--interval", str(interval)], stdin=subprocess.DEVNULL,
+                                stdout=log_fd, stderr=log_fd, start_new_session=True,
+                                env=os.environ.copy())
+    finally:
+        os.close(log_fd)
+    time.sleep(0.2)
+    if proc.poll() is not None:
+        tail = ""
+        try:
+            tail = open(egress_watch_log_file(), "r", encoding="utf-8", errors="replace").read()[-300:]
+        except OSError:
+            pass
+        raise RegionError("断线守护启动后立即退出%s" % (": " + tail.strip() if tail.strip() else ""))
+    if not _pid_alive(_read_pid_file(egress_watch_pid_file())):
+        _write_private_text(egress_watch_pid_file(), str(proc.pid))
+    return egress_watchdog_status()
+
+
 def egress_status(catalog=None):
     """返回脱敏后的真实出口状态（绝不返回密码）。"""
     out = {
         "configured": False, "enabled": False, "active": False, "healthy": False,
-        "kind": "", "expect_country": "", "endpoint": "", "scope": "",
+        "kind": "", "expect_country": "", "expect_city": "", "endpoint": "", "scope": "",
         "credentials_saved": False, "last_verify": None, "verified": False, "stale": False,
+        "killswitch": False, "killswitch_active": False, "auto_reconnect": False,
+        "watchdog": egress_watchdog_status(),
         "config_file": egress_config_file(), "runtime_file": egress_runtime_file(),
         "note": "未配置真实出口；当前仅本机环境模拟，不改变公网出口 IP。",
     }
@@ -2056,8 +2684,12 @@ def egress_status(catalog=None):
     out.update({
         "configured": True, "enabled": bool(cfg.get("enabled", True)), "kind": kind,
         "expect_country": str(cfg.get("expect_country") or "").upper(),
+        "expect_city": str(cfg.get("expect_city") or ""),
+        "expect_city_en": str(cfg.get("expect_city_en") or ""),
         "endpoint": _egress_endpoint_text(cfg),
         "credentials_saved": bool(cfg.get("username") or cfg.get("password")),
+        "killswitch": bool(cfg.get("killswitch")),
+        "auto_reconnect": bool(cfg.get("auto_reconnect")),
         "scope": ("system-tunnel" if kind in ("wireguard", "openvpn") else "per-app-proxy"),
     })
     rt = load_egress_runtime()
@@ -2070,11 +2702,16 @@ def egress_status(catalog=None):
         out["last_verify"] = rt.get("verify")
         out["verified"] = bool((rt.get("verify") or {}).get("ok"))
         out["started_at"] = rt.get("started_at")
+        out["killswitch_active"] = bool((rt.get("killswitch") or {}).get("active"))
         if kind == "ssh":
             out["local_proxy"] = "socks5h://127.0.0.1:%s" % rt.get("local_port")
         if kind in ("wireguard", "openvpn"):
             out["note"] = ("真实出口隧道运行中（系统级）；所有公网流量应走隧道，"
                            "请用 augus-region egress verify 确认出口 IP 归属。")
+            if out["killswitch_active"]:
+                out["note"] += " Kill-Switch 已启用（nftables 默认拒绝非隧道出站）。"
+            elif cfg.get("killswitch"):
+                out["note"] += " Kill-Switch 配置尚未生效，请重启真实出口。"
         else:
             out["note"] = ("真实出口运行中（仅对 augus-region run / 模拟 Firefox 等使用代理设置的程序生效，"
                            "其他程序仍直连，不是全局 VPN）。")
@@ -2086,6 +2723,73 @@ def egress_status(catalog=None):
         else:
             out["note"] = "已配置真实出口但未启动；运行 augus-region egress up 并通过在线校验后才生效。"
     return out
+
+
+def diagnose_egress(probe=True):
+    """节点体检：在线校验出口，并给出防泄漏分级、警告与改进建议（只读，不停隧道）。"""
+    eg = egress_status()
+    warnings = []
+    tips = []
+    if not eg.get("configured"):
+        warnings.append("尚未配置真实出口：默认只模拟本机地区环境，不改变公网出口 IP。")
+        tips.append("在「区域模拟 → 配置节点」或用 augus-region egress set 配置合法外部节点（SOCKS5/HTTP/SSH/WireGuard/OpenVPN）。")
+        return {"ok": False, "configured": False, "grade": "—", "grade_label": "未配置",
+                "egress": eg, "verify": None, "warnings": warnings, "recommendations": tips,
+                "checked_at": _now()}
+    try:
+        cfg = load_egress_config()
+    except RegionError as exc:
+        return {"ok": False, "configured": True, "grade": "D", "grade_label": "配置损坏",
+                "egress": eg, "verify": None, "warnings": [str(exc)], "recommendations": [],
+                "checked_at": _now()}
+    kind = cfg.get("kind")
+    scope = eg.get("scope")
+    if probe:
+        vres = verify_egress(cfg)
+    else:
+        vres = eg.get("last_verify") or {}
+    ok = bool(vres.get("ok"))
+    if not eg.get("active"):
+        warnings.append("真实出口尚未启动或进程已退出；请先启动并通过校验。")
+    if not ok:
+        warnings.append("在线校验未通过：%s" % (vres.get("error") or "未知错误"))
+    city_check = bool(str(cfg.get("expect_city") or "").strip() or str(cfg.get("expect_city_en") or "").strip())
+    ks = bool(cfg.get("killswitch"))
+    ks_active = bool(eg.get("killswitch_active"))
+    if scope == "per-app-proxy":
+        warnings.append("按应用代理（非全局 VPN）：仅 augus-region run 与模拟 Firefox 等遵循代理设置的程序生效，其他应用仍可能直连原 IP。")
+        warnings.append("无系统级防火墙隔离：DNS、WebRTC、QUIC/UDP 443 可能绕过代理；Firefox 模拟配置已关闭 WebRTC/DNS 预取，但不覆盖系统其他应用。")
+        tips.append("需要全系统可控出口时改用 WireGuard / OpenVPN 系统级隧道并开启 Kill-Switch。")
+    else:
+        if ks and ks_active:
+            tips.append("系统级 Kill-Switch 已启用：nftables 仅放行隧道接口、节点端点与必要 DHCP，其他出站默认拒绝。")
+        elif ks:
+            warnings.append("Kill-Switch 已配置但当前未激活；重启隧道后才会安装防火墙规则。")
+        else:
+            warnings.append("未启用系统级 Kill-Switch：隧道运行中断开可能回退物理网卡导致原 IP 泄漏。")
+        warnings.append("当前未自动检测 DNS 泄漏与 IPv6 独立出口：请确认节点配置已下发 DNS，并在节点侧接管 IPv6。")
+        if not ks:
+            tips.append("在 egress set 时加 --killswitch（或在节点配置窗口勾选）并重新启动隧道。")
+    if not city_check:
+        warnings.append("未设置城市级校验：当前只验证国家，不保证出口节点位于所选城市。")
+        tips.append("如需城市级约束，在配置时填写目标城市（--city / GUI 城市栏）；校验接口未返回城市时会按失败关闭拒绝。")
+    if ok and vres.get("latency_ms") is not None and int(vres["latency_ms"]) > 1500:
+        warnings.append("在线校验延迟较高（%s ms），节点线路可能较慢。" % vres["latency_ms"])
+    warnings.append("网站仍可能按 IP 信誉、账号地区、支付方式、Cookie 与浏览器指纹判定；真实出口不等于解锁所有受限服务。")
+    if ok and scope == "system-tunnel" and ks_active:
+        grade, label = "A", "系统级隧道 + Kill-Switch"
+    elif ok and scope == "system-tunnel":
+        grade, label = "B+", "系统级隧道（无 Kill-Switch）"
+    elif ok:
+        grade, label = "B", "按应用代理（非全局 VPN）"
+    else:
+        grade, label = "D", "未通过校验/不可用"
+    return {
+        "ok": ok, "configured": True, "grade": grade, "grade_label": label,
+        "scope": scope, "kind": kind, "killswitch": ks, "killswitch_active": ks_active,
+        "city_check": city_check, "egress": eg, "verify": vres,
+        "warnings": warnings, "recommendations": tips, "checked_at": _now(),
+    }
 
 
 def verify(profile=None, online=False):
@@ -2185,19 +2889,19 @@ def verify(profile=None, online=False):
     if online:
         if eg.get("active"):
             try:
-                cfg_now = load_egress_config()
-                rt_now = load_egress_runtime()
-                fresh = verify_egress(cfg_now, profile=prof, runtime=rt_now, timeout=6.0)
-                if rt_now.get("active"):
-                    rt_now["verify"] = fresh
-                    save_egress_runtime(rt_now)
+                fresh = recheck_egress(stop_on_fail=True)
+                eg_after = egress_status()
+                result["egress"] = eg_after
+                extra_city = (" · 城市 %s" % fresh["city"]) if fresh.get("city") else ""
                 result["online"] = {
                     "ok": bool(fresh.get("ok")), "real_ip": fresh.get("ip"),
                     "source": fresh.get("source"), "country": fresh.get("country"),
+                    "city": fresh.get("city", ""),
                     "expected_country": fresh.get("expected_country"), "via": eg.get("kind"),
                     "egress": True, "same_as_simulated": bool(fresh.get("ip") and fresh.get("ip") == prof.get("simulated_ip")),
-                    "verdict": (("出口 IP %s 归属 %s，与目标 %s 一致（经 %s 真实出口）" % (
-                        fresh.get("ip"), fresh.get("country"), fresh.get("expected_country"), eg.get("kind")))
+                    "stopped_on_fail": bool(fresh.get("stopped_on_fail")),
+                    "verdict": (("出口 IP %s 归属 %s%s，与目标 %s 一致（经 %s 真实出口）" % (
+                        fresh.get("ip"), fresh.get("country"), extra_city, fresh.get("expected_country"), eg.get("kind")))
                         if fresh.get("ok") else "真实出口校验未通过：%s" % (fresh.get("error") or "未知错误")),
                     "error": fresh.get("error") or "",
                 }
@@ -2205,14 +2909,18 @@ def verify(profile=None, online=False):
                     if c["name"] == "real_egress":
                         c["ok"] = bool(fresh.get("ok"))
                         if fresh.get("ok"):
-                            c["detail"] = "最新在线校验通过：出口 %s · 归属 %s · IP %s" % (
-                                eg.get("kind"), fresh.get("country"), fresh.get("ip"))
+                            c["detail"] = "最新在线校验通过：出口 %s · 归属 %s%s · IP %s" % (
+                                eg.get("kind"), fresh.get("country"), extra_city, fresh.get("ip"))
                         else:
                             c["detail"] += "；最新在线校验失败：%s" % (fresh.get("error") or "未知错误")
+                            if fresh.get("stopped_on_fail"):
+                                c["detail"] += "；已自动停止真实出口"
                 result["ok"] = all(c["ok"] for c in checks if c["name"] != "system_timezone")
                 if fresh.get("ok"):
                     result["honesty"] = ("真实出口模式已启用：网站看到出口节点 IP；仍受节点信誉、账号地区、"
                                          "支付方式与浏览器指纹影响。")
+                else:
+                    result["honesty"] = "真实出口在线校验未通过；已按失败关闭处理，run/browser 会拒绝直连。"
             except Exception as exc:  # noqa: BLE001
                 result["online"] = {"ok": False, "error": str(exc), "egress": True}
         else:

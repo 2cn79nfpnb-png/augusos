@@ -454,9 +454,10 @@ cmd_help() {
   ${C_CYAN}augus shortcuts${C_RESET} [list|run <id>|gui|bind ...]  Augus 快捷指令（自动化工作流）
   ${C_CYAN}augus quickuse${C_RESET} [use windows|macos|augus|list|run <动作>|gui]
                        AUGUS 快速使用：兼容 Windows / macOS 系统级快捷键
-  ${C_CYAN}augus region${C_RESET} [status|regions|cities <地区>|origin [地区]|use <地区> [城市]|verify [--online]|run -- <命令>|off|gui|browser|egress <status|set|up|down|verify|clear>]
+  ${C_CYAN}augus region${C_RESET} [status|regions|cities <地区>|origin [地区]|use <地区> [城市]|verify [--online]|run -- <命令>|off|gui|browser|egress <status|set|up|down|verify|doctor|profile|watchdog|clear>]
                        区域模拟：时区/语言/定位 API 与模拟 IP 画像（44 个可选地区、121 城市）；
-                       默认不改变公网出口 IP，可选真实出口需配置外部节点（SOCKS5/HTTP/SSH/WireGuard/OpenVPN）
+                       默认不改变公网出口 IP；可选真实出口需配置外部节点（SOCKS5/HTTP/SSH/WireGuard/OpenVPN），
+                       支持目标城市校验、多节点档案、节点体检、nftables Kill-Switch（仅 WG/OVPN）与断线守护
   ${C_CYAN}augus setup${C_RESET} [--first-run|--print-tutorial|--show-state|--reset]
                        首次启动设置向导：语言→国家与地区→AI 智能助手→默认模式→用户许可→完成
   ${C_CYAN}augus ai${C_RESET} [status|enable|disable|test]

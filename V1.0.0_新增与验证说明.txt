@@ -79,9 +79,9 @@ OpenVPN），启动前在线校验出口公网 IP 与国别，失败自动回滚
      模拟 Firefox 等遵循代理设置的程序；其他程序仍直连。
    · WireGuard/OpenVPN 是系统级隧道，但这里只用 fake 命令测试，真实 root 路由、DNS、
      网卡与真实节点未实测。
-   · 未实现系统级 nftables 防火墙 kill-switch：启动前校验失败会回滚、run/browser 有
-     门禁、Firefox 不回退直连；但系统级隧道运行中断开时，内核路由可能回退物理网卡
-     导致原 IP 泄漏，需要节点/防火墙侧另行配置 kill-switch 与 DNS 策略。
+   · 第一轮尚未实现系统级 Kill-Switch（已在第二轮补上，见第十节）：SOCKS5/HTTP/SSH 按
+     应用代理仍无系统级防火墙隔离；WireGuard/OpenVPN 现可启用 nftables Kill-Switch，
+     但只在隔离测试中用 fake nft 验证，真实 nftables/DNS/IPv6 泄漏未实测（见第十节）。
    · Firefox 代理认证不自动注入（HTTP/SOCKS 需要认证时浏览器可能弹框）；egress.json
      中凭据为本地 600 文件明文保存；网站仍可能按账号地区、支付、Cookie、浏览器指纹与
      节点信誉风控；不保证绕过流媒体/账号限制或访问任何受限内容。
@@ -449,3 +449,66 @@ augusos/profile/airootfs 中）。
      Augus_OS_27_January_V1.0.0/），并校验 sha256 与清单。
    · 同步并推送公开仓库 https://github.com/2cn79nfpnb-png/augusos（main 分支），提交前做
      secret/大二进制扫描；版本文件与关于页仍 V1.0.0。
+
+十、第二轮：真实出口产品化（2026-12-29 增补；版本仍 V1.0.0）
+================================================================================
+目标：基于第一轮“不是全局、无 Kill-Switch、未做城市/档案/守护/体检”等缺点，把真实
+出口升级为可日常使用的「真实出口中心」，并形成 Augus OS 差异化能力。
+
+1. 新增能力
+   · 城市级校验：configure_egress 支持 expect_city/expect_city_en（--city 支持中文、英文、
+     城市 id、auto）；verify_egress 从出口 IP 接口提取 city/region/org/asn，设置目标城市
+     后必须匹配，接口不返回城市也按失败关闭；simulate 与 run/browser 检查目标国别与城市
+     是否与当前模拟档案一致。
+   · nftables Kill-Switch：--killswitch 仅支持 WireGuard/OpenVPN；生成并安装独立表
+     inet augus_egress，output 链 policy drop，仅放行 lo、established/related、DHCP(68→67)、
+     隧道接口与节点 endpoint IP/端口/协议；启动隧道后、在线校验前安装；校验失败或
+     stop_egress 自动移除；移除失败时保留运行态并标记 tunnel_stopped 供手动 down 重试。
+   · 多节点档案：egress profile save/list/use/delete；保存在
+     ~/.config/augusos/region/egress-profiles/<name>.json（目录 700、文件 600），含凭据快照，
+     列表只显示脱敏字段并标记 active；非法档案名拒绝；use --up 可立即启动校验。
+   · 断线守护：新增 augus-region-egressd；egress watchdog on/off/status；默认每 20 秒检查
+     运行态（socks/http 端口、ssh 端口+pid、openvpn pid、wireguard 接口状态），失联自动
+     start_egress 重连；默认每 120 秒在线复验，失败自动停止真实出口（移除 Kill-Switch、
+     保留守护配置等待下轮重连）；egress verify 也走 recheck_egress(stop_on_fail=True)。
+   · 节点体检：egress doctor 输出 grade（A=系统级隧道+Kill-Switch 已激活 / B+=系统级隧道无
+     Kill-Switch / B=按应用代理 / D=未通过校验 / —=未配置）、警告与建议；只读不停隧道。
+   · GUI：augus-region-gui 新增 NodeConfigWindow（五类节点、端点、国家、城市、代理用户名/
+     密码、SSH 端口/私钥/本地端口、Kill-Switch、自动重连、保存为档案、仅保存/保存并启动），
+     主窗口新增「⚙ 配置节点」「🩺 节点体检」「🛡 断线守护」按钮与「节点档案」下拉，
+     状态显示城市/机构/Kill-Switch/守护并处理复验失败自动停止提示。
+   · Lingo/系统集成：lingo_engine 新增 egress.up/down/status/verify/doctor/watchdog 语令与
+     预览提示；augus-settings 区域区增加真实出口摘要（运行/目标/城市/Kill-Switch/守护）；
+     augus-lingo-gui 提示、augus-setup 边界说明、augus help 同步更新。
+   · 验证修正：start_egress 成功后记录 last_verify_epoch，避免守护每轮立刻复验；verify
+     --online 统一走 recheck_egress 自动停机；GTK stub _Widget.__getattr__ 修复私有属性
+     默认值查询（get_sensitive 未设置时返回 True 而非 lambda）。
+
+2. 新增/修改文件
+   · profile/airootfs/usr/local/lib/augusos/region_engine.py
+   · profile/airootfs/usr/local/bin/augus-region、augus-region-gui、
+     augus-region-egressd（新）、augus-settings、augus-lingo-gui、augus-setup、augus
+   · profile/airootfs/usr/local/lib/augusos/lingo_engine.py
+   · tests/region/test_egress_advanced.py（新）、tests/region/run_all.sh（新）、
+     tests/gtk_stub/gi/repository.py
+   · README.md、augusos/README.md、AugusOS_安装后设置教程.txt 及 airootfs 文档副本、
+     AugusOS_开发目标_四模式与灵动岛.txt、本说明
+
+3. 验证记录（2026-12-29，云主机非 root，mock 网络 + fake nft/wg-quick/openvpn/ssh）
+   · tests/region/run_all.sh：基础 10 项 + 进阶 10 项 = 20 项全部 PASS。
+     进阶 10 项：WireGuard Kill-Switch 规则/状态/停用移除/删除失败可重试；Kill-Switch 应用
+     失败回滚与代理类型拒绝；城市校验不匹配/缺城市/匹配/档案城市门禁；节点档案 700/600、
+     脱敏、active、载入/删除/非法名；recheck 失败自动停机与失败关闭；体检未配置/按应用
+     代理分级与告警；守护 tick（周期复验/断线重连/复验失败停机/恢复重连）与守护脚本启停；
+     CLI set --city --up --auto-reconnect / doctor / profile / watchdog 全流程；
+     GUI 新控件与 NodeConfigWindow 保存；Lingo 真实出口语令解析。
+   · Bash: `tests/breathe/run_all.sh` 36 项回归全部 PASS。
+   · py_compile：修改过的 Python 文件全部通过；bash -n augus 通过。
+   · 未实测（必须诚实）：真实美国节点、真实公网 ipinfo/ifconfig 接口、真实 root WireGuard/
+     OpenVPN 路由、真实 nftables 规则生效与 DNS/IPv6 泄漏、真实 Xfce 渲染 NodeConfigWindow、
+     守护进程在真实系统网络中的长期稳定性、最终 ISO 重打。Kill-Switch 仅用 fake nft 验证
+     规则文本与调用序列；真机使用前先 `nft list table inet augus_egress` 与 `egress verify`。
+
+4. 重新打包与推送
+   · 重新生成 Augus_OS_27_January_V1.0.0_新功能源码.tar.gz（git archive HEAD 全仓库源码，
+     排除运行时凭据/二进制），推送公开仓库 main，提交后记录 commit 与 sha256。

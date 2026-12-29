@@ -216,7 +216,7 @@ class SettingsWindow(Gtk.Window):
         self.region_label.get_style_context().add_class("body")
         self._section("🌍 区域模拟", self.region_label,
                       [("🧭 打开区域模拟", lambda *_: self.launch("augus-region-gui"))],
-                      hint="本机地区环境模拟（时区/语言/货币/坐标/本机定位服务/模拟 IP 画像，RFC 5737 文档地址）。默认不改变公网出口 IP；可选真实出口模式需自行配置外部节点（SOCKS5/HTTP/SSH 按应用代理，非全局 VPN；WireGuard/OpenVPN 系统级需 root，无防火墙 kill-switch）；仅当基础地区非中国大陆时可启用。")
+                      hint="本机地区环境模拟（时区/语言/货币/坐标/本机定位服务/模拟 IP 画像，RFC 5737 文档地址）。默认不改变公网出口 IP；可选真实出口模式需自行配置外部节点（SOCKS5/HTTP/SSH 按应用代理，非全局 VPN；WireGuard/OpenVPN 系统级需 root，可选 nftables Kill-Switch 默认拒绝非隧道出站）。支持目标城市校验、多节点档案、节点体检与断线守护（掉线重连、周期复验失败自动停机）；仅当基础地区非中国大陆时可启用。")
 
         # 6 语令与自动化
         self.lingo_label = Gtk.Label(label="", xalign=0, wrap=True)
@@ -488,6 +488,23 @@ class SettingsWindow(Gtk.Window):
                     j.get("origin_name", "?"), "可模拟" if j.get("can_simulate") else "当前基础地区为中国大陆，不可启用模拟")
         else:
             region_txt = "🌍 区域模拟：状态读取失败（%s）" % _short(err or out, 80)
+        # 真实出口摘要（第二轮：Kill-Switch / 城市 / 断档 / 断线守护）
+        rc2, out2, _ = _run([_bin("augus-region"), "egress", "status", "--json"], timeout=10)
+        ej = _json_tail(out2) if rc2 == 0 else None
+        if isinstance(ej, dict) and ej.get("configured"):
+            target = "%s%s" % (ej.get("expect_country") or "-",
+                               (" / " + ej["expect_city"]) if ej.get("expect_city") else "")
+            if ej.get("active"):
+                lv = ej.get("last_verify") or {}
+                extra = " · 城市 %s" % lv["city"] if lv.get("city") else ""
+                region_txt += " ｜ 🌐 真实出口运行中：%s → %s%s（出口 IP %s）" % (
+                    ej.get("kind"), target, extra, lv.get("ip") or "-")
+                if ej.get("scope") == "system-tunnel":
+                    region_txt += " ｜ Kill-Switch：%s" % ("已启用" if ej.get("killswitch_active") else "未启用")
+            else:
+                region_txt += " ｜ 🌐 真实出口：已配置未运行（%s → %s）" % (ej.get("kind"), target)
+            if (ej.get("watchdog") or {}).get("running"):
+                region_txt += " ｜ 🛡 断线守护运行中"
         self.region_label.set_text(region_txt)
 
         # Lingo

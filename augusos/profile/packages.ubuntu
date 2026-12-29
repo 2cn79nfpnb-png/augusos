@@ -46,6 +46,7 @@ iw
 openssh-client
 wireguard-tools
 openvpn
+nftables
 openssh-server
 curl
 wget

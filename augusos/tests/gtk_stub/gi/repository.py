@@ -54,6 +54,7 @@ class _Widget:
     def set_sensitive(self, v): self._sensitive = bool(v)
     def get_sensitive(self): return getattr(self, '_sensitive', True)
     def __getattr__(self, name):
+        if name.startswith('_') and not name.startswith('__'): raise AttributeError(name)
         if name.startswith('__'): raise AttributeError(name)
         return lambda *a, **k: None
 

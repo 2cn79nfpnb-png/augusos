@@ -106,6 +106,255 @@ def _clear(container):
         container.remove(child)
 
 
+def _cfg_endpoint_text(cfg):
+    kind = cfg.get("kind")
+    if kind in ("socks5", "http"):
+        host = str(cfg.get("host") or "")
+        if ":" in host and not host.startswith("["):
+            host = "[%s]" % host
+        return "%s:%s" % (host, cfg.get("port") or "")
+    if kind == "ssh":
+        return "%s@%s" % (cfg.get("ssh_user") or "", cfg.get("ssh_host") or "")
+    return str(cfg.get("config_path") or "")
+
+
+class NodeConfigWindow(Gtk.Window):
+    """真实出口节点配置窗口：支持五类节点、城市级校验、Kill-Switch、断线守护与命名档案。"""
+
+    KINDS = [
+        ("socks5", "SOCKS5 代理"), ("http", "HTTP 代理"), ("ssh", "SSH 动态隧道"),
+        ("wireguard", "WireGuard 配置"), ("openvpn", "OpenVPN 配置"),
+    ]
+
+    def __init__(self, parent, on_saved=None):
+        super().__init__(title="配置真实出口节点 · Augus 区域模拟")
+        self.set_wmclass("augus-region", "AugusOS-Region")
+        self.set_default_size(600, 660)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        try:
+            self.set_transient_for(parent)
+        except Exception:  # noqa: BLE001
+            pass
+        self.connect("destroy", self._on_destroy)
+        self._parent = parent
+        self._on_saved = on_saved
+        try:
+            self._cfg = re_.load_egress_config()
+        except Exception:  # noqa: BLE001
+            self._cfg = {}
+        existing = self._cfg or {}
+        kind0 = existing.get("kind") if existing.get("kind") in [k for k, _ in self.KINDS] else "socks5"
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, "set_margin_" + side)(16)
+        self.add(root)
+        root.pack_start(_label("配置真实出口节点", "big-title"), False, False, 0)
+        root.pack_start(_label("节点由你提供（外部 SOCKS5/HTTP/SSH/WireGuard/OpenVPN）；不会内置免费代理。"
+                               "启动前会在线校验出口公网 IP 与目标国家/城市，失败自动回滚。", "dim", wrap=True, max_chars=76),
+                        False, False, 0)
+
+        grid = Gtk.Grid(column_spacing=10, row_spacing=7)
+        root.pack_start(grid, False, False, 0)
+
+        def add_row(row, title, widget, hint=None):
+            lbl = Gtk.Label(label=title)
+            try:
+                lbl.set_xalign(0)
+            except Exception:  # noqa: BLE001
+                pass
+            grid.attach(lbl, 0, row, 1, 1)
+            try:
+                widget.set_hexpand(True)
+            except Exception:  # noqa: BLE001
+                pass
+            grid.attach(widget, 1, row, 1, 1)
+            if hint:
+                try:
+                    widget.set_placeholder_text(hint)
+                except Exception:  # noqa: BLE001
+                    pass
+            return widget
+
+        self.kind_combo = Gtk.ComboBoxText()
+        for k, label in self.KINDS:
+            self.kind_combo.append(k, label)
+        try:
+            self.kind_combo.set_active_id(kind0)
+        except Exception:  # noqa: BLE001
+            pass
+        self.kind_combo.connect("changed", lambda *_: self._on_kind_changed())
+        add_row(0, "节点类型", self.kind_combo)
+
+        self.ent_endpoint = add_row(1, "节点地址", Gtk.Entry(),
+                                    "socks5/http: host:port · ssh: user@host · wireguard/openvpn: 配置文件绝对路径")
+        try:
+            self.ent_endpoint.set_text(_cfg_endpoint_text(existing))
+        except Exception:  # noqa: BLE001
+            pass
+
+        self.ent_country = add_row(2, "目标国家", Gtk.Entry(), "两位国家代码，如 US / JP；留空取当前模拟地区")
+        try:
+            self.ent_country.set_text(str(existing.get("expect_country") or ""))
+        except Exception:  # noqa: BLE001
+            pass
+
+        self.ent_city = add_row(3, "目标城市（可选）", Gtk.Entry(), "如 洛杉矶 / Los Angeles / auto；留空只校验国家")
+        try:
+            self.ent_city.set_text(str(existing.get("expect_city") or ""))
+        except Exception:  # noqa: BLE001
+            pass
+
+        self.ent_user = add_row(4, "代理用户名", Gtk.Entry(), "仅 SOCKS5 / HTTP 需要")
+        try:
+            self.ent_user.set_text(str(existing.get("username") or ""))
+        except Exception:  # noqa: BLE001
+            pass
+
+        self.ent_pass = add_row(5, "代理密码", Gtk.Entry(), "留空沿用已保存密码；不会回显或写入日志")
+        try:
+            self.ent_pass.set_visibility(False)
+        except Exception:  # noqa: BLE001
+            pass
+
+        self.ent_ssh_port = add_row(6, "SSH 端口", Gtk.Entry(), "默认 22")
+        try:
+            self.ent_ssh_port.set_text(str(existing.get("ssh_port") or 22))
+        except Exception:  # noqa: BLE001
+            pass
+
+        self.ent_identity = add_row(7, "SSH 私钥（可选）", Gtk.Entry(), "私钥文件绝对路径；留空使用 ssh-agent/默认密钥")
+        try:
+            self.ent_identity.set_text(str(existing.get("identity") or ""))
+        except Exception:  # noqa: BLE001
+            pass
+
+        self.ent_local_port = add_row(8, "本地隧道端口", Gtk.Entry(), "SSH 本地 SOCKS 端口，默认 1080")
+        try:
+            self.ent_local_port.set_text(str(existing.get("local_port") or re_.DEFAULT_SSH_LOCAL_PORT))
+        except Exception:  # noqa: BLE001
+            pass
+
+        self.chk_killswitch = Gtk.CheckButton(label="启用 nftables Kill-Switch（仅 WireGuard/OpenVPN，需 root）")
+        try:
+            self.chk_killswitch.set_active(bool(existing.get("killswitch")))
+        except Exception:  # noqa: BLE001
+            pass
+        grid.attach(self.chk_killswitch, 0, 9, 2, 1)
+
+        self.chk_auto = Gtk.CheckButton(label="断线自动重连并周期复验（启动后开启断线守护）")
+        try:
+            self.chk_auto.set_active(bool(existing.get("auto_reconnect")))
+        except Exception:  # noqa: BLE001
+            pass
+        grid.attach(self.chk_auto, 0, 10, 2, 1)
+
+        self.ent_profile = add_row(11, "保存为档案（可选）", Gtk.Entry(), "如 home-us；留空不保存档案")
+        self.lbl_hint = _label("提示：SOCKS5/HTTP/SSH 是按应用代理（仅 run 与模拟 Firefox 生效）；"
+                               "WireGuard/OpenVPN 是系统级隧道，勾选 Kill-Switch 后默认拒绝非隧道出站。"
+                               "Kill-Switch 与系统级隧道需要 root/pkexec 权限。", "dim", wrap=True, max_chars=76)
+        root.pack_start(self.lbl_hint, False, False, 0)
+
+        self.lbl_msg = _label("", "footer", wrap=True, max_chars=76)
+        root.pack_start(self.lbl_msg, False, False, 0)
+
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_save_start = Gtk.Button(label="保存并启动校验")
+        self.btn_save_start.get_style_context().add_class("pill")
+        self.btn_save_start.get_style_context().add_class("primary")
+        self.btn_save_start.connect("clicked", lambda *_: self._save(True))
+        btns.pack_start(self.btn_save_start, True, True, 0)
+        self.btn_save_only = Gtk.Button(label="仅保存")
+        self.btn_save_only.get_style_context().add_class("pill")
+        self.btn_save_only.connect("clicked", lambda *_: self._save(False))
+        btns.pack_start(self.btn_save_only, True, True, 0)
+        self.btn_cancel = Gtk.Button(label="取消")
+        self.btn_cancel.get_style_context().add_class("pill")
+        self.btn_cancel.connect("clicked", lambda *_: self.destroy())
+        btns.pack_start(self.btn_cancel, False, False, 0)
+        root.pack_start(btns, False, False, 0)
+        self._on_kind_changed()
+
+    def _on_destroy(self, *args):
+        if getattr(self._parent, "_cfg_win", None) is self:
+            self._parent._cfg_win = None
+
+    def _on_kind_changed(self):
+        kind = self.kind_combo.get_active_id() or "socks5"
+        is_ssh = kind == "ssh"
+        is_auth = kind in ("socks5", "http")
+        is_system = kind in ("wireguard", "openvpn")
+        placeholders = {
+            "socks5": "127.0.0.1:1080 或 host:port",
+            "http": "127.0.0.1:8080 或 host:port",
+            "ssh": "user@us-host.example.com",
+            "wireguard": "/etc/wireguard/us.conf",
+            "openvpn": "/etc/openvpn/us.ovpn",
+        }
+        try:
+            self.ent_endpoint.set_placeholder_text(placeholders.get(kind, ""))
+        except Exception:  # noqa: BLE001
+            pass
+        for widget in (self.ent_user, self.ent_pass):
+            try:
+                widget.set_sensitive(is_auth)
+            except Exception:  # noqa: BLE001
+                pass
+        for widget in (self.ent_ssh_port, self.ent_identity, self.ent_local_port):
+            try:
+                widget.set_sensitive(is_ssh)
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self.chk_killswitch.set_sensitive(is_system)
+        except Exception:  # noqa: BLE001
+            pass
+        if not is_system:
+            try:
+                self.chk_killswitch.set_active(False)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _save(self, start):
+        kind = self.kind_combo.get_active_id() or "socks5"
+        endpoint = self.ent_endpoint.get_text().strip()
+        country = self.ent_country.get_text().strip() or None
+        city = self.ent_city.get_text().strip() or None
+        user = self.ent_user.get_text().strip() or None
+        password = self.ent_pass.get_text()
+        if not password and kind in ("socks5", "http") and self._cfg.get("kind") == kind:
+            if (str(self._cfg.get("host") or "") + ":" + str(self._cfg.get("port") or "")) == endpoint or _cfg_endpoint_text(self._cfg) == endpoint:
+                if str(self._cfg.get("username") or "") == str(user or "") or user is None:
+                    password = str(self._cfg.get("password") or "")
+        identity = self.ent_identity.get_text().strip() or None
+        try:
+            ssh_port = int(self.ent_ssh_port.get_text().strip() or 22)
+            local_port = int(self.ent_local_port.get_text().strip() or re_.DEFAULT_SSH_LOCAL_PORT)
+        except ValueError:
+            self.lbl_msg.set_text("保存失败：SSH 端口 / 本地隧道端口必须是整数")
+            return
+        profile_name = self.ent_profile.get_text().strip()
+        try:
+            cfg = re_.configure_egress(
+                kind, endpoint=endpoint, expect_country=country, expect_city=city,
+                username=user, password=password, ssh_port=ssh_port, identity=identity,
+                local_port=local_port, killswitch=bool(self.chk_killswitch.get_active()) if kind in ("wireguard", "openvpn") else False,
+                auto_reconnect=bool(self.chk_auto.get_active()))
+            if profile_name:
+                re_.save_egress_profile(profile_name)
+        except Exception as exc:  # noqa: BLE001
+            self.lbl_msg.set_text("保存失败：%s" % exc)
+            return
+        try:
+            if self._on_saved:
+                self._on_saved(cfg, bool(start), profile_name)
+        except Exception as exc:  # noqa: BLE001
+            self.lbl_msg.set_text("已保存，但通知主窗口失败：%s" % exc)
+            return
+        self.destroy()
+
+
 class RegionWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Augus 区域模拟")
@@ -127,6 +376,7 @@ class RegionWindow(Gtk.Window):
         self._server = None
         self._thread = None
         self._busy = False
+        self._cfg_win = None
 
         self._build_ui()
         self.refresh_all()
@@ -282,7 +532,35 @@ class RegionWindow(Gtk.Window):
         self.btn_egress_verify.connect("clicked", lambda *_: self.on_egress_verify())
         erow.pack_start(self.btn_egress_verify, True, True, 0)
         right.pack_start(erow, False, False, 0)
-        self.lbl_egress_note = _label("配置命令示例：augus-region egress set ssh user@us-host --country US --up", "dim", wrap=True, max_chars=64)
+        erow2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_egress_config = Gtk.Button(label="⚙ 配置节点")
+        self.btn_egress_config.get_style_context().add_class("pill")
+        self.btn_egress_config.connect("clicked", lambda *_: self.on_egress_config())
+        erow2.pack_start(self.btn_egress_config, True, True, 0)
+        self.btn_egress_doctor = Gtk.Button(label="🩺 节点体检")
+        self.btn_egress_doctor.get_style_context().add_class("pill")
+        self.btn_egress_doctor.connect("clicked", lambda *_: self.on_egress_doctor())
+        erow2.pack_start(self.btn_egress_doctor, True, True, 0)
+        self.btn_egress_watch = Gtk.Button(label="🛡 断线守护：关")
+        self.btn_egress_watch.get_style_context().add_class("pill")
+        self.btn_egress_watch.connect("clicked", lambda *_: self.on_watchdog_toggle())
+        erow2.pack_start(self.btn_egress_watch, True, True, 0)
+        right.pack_start(erow2, False, False, 0)
+
+        prow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        prow.pack_start(_label("节点档案", "dim"), False, False, 0)
+        self.profile_combo = Gtk.ComboBoxText()
+        try:
+            self.profile_combo.set_hexpand(True)
+        except Exception:  # noqa: BLE001
+            pass
+        prow.pack_start(self.profile_combo, True, True, 0)
+        self.btn_profile_use = Gtk.Button(label="载入档案")
+        self.btn_profile_use.get_style_context().add_class("pill")
+        self.btn_profile_use.connect("clicked", lambda *_: self.on_profile_use())
+        prow.pack_start(self.btn_profile_use, False, False, 0)
+        right.pack_start(prow, False, False, 0)
+        self.lbl_egress_note = _label("点击「⚙ 配置节点」填写节点并启动；也可用命令行 augus-region egress set ... --up", "dim", wrap=True, max_chars=64)
         right.pack_start(self.lbl_egress_note, False, False, 0)
 
         right.pack_start(_label("本机定位服务接口（127.0.0.1）", "side-title"), False, False, 0)
@@ -303,8 +581,8 @@ class RegionWindow(Gtk.Window):
 
         boundary = _label(
             "诚实边界：未配置真实出口时，本功能只模拟本机地区环境（时区、语言、坐标、浏览器 Geolocation API 与仅本机可见的 RFC 5737 模拟 IP 画像），不改变公网出口 IP。"
-            "配置真实出口后，SOCKS5/HTTP/SSH 仅对 augus-region run 与模拟 Firefox 生效（按应用代理，非全局 VPN）；WireGuard/OpenVPN 为系统级隧道。"
-            "启动前必须通过出口 IP 公网性与归属国校验，否则自动回滚关闭；仍需真实外部节点，且部分网站还会按 IP 信誉、账号地区、支付方式与指纹判定。",
+            "配置真实出口后，SOCKS5/HTTP/SSH 仅对 augus-region run 与模拟 Firefox 生效（按应用代理，非全局 VPN）；WireGuard/OpenVPN 为系统级隧道，可选 Kill-Switch（nftables）默认拒绝非隧道出站。"
+            "启动前必须通过出口 IP 公网性与归属国/城市校验，运行中复验失败会自动停机；仍需真实外部节点，且部分网站还会按 IP 信誉、账号地区、支付方式与指纹判定。",
             "dim", wrap=True, max_chars=78)
         right.pack_start(boundary, False, False, 0)
         body.pack_start(right, True, True, 0)
@@ -361,28 +639,68 @@ class RegionWindow(Gtk.Window):
         else:
             self.lbl_server.set_text("本机定位服务：未启动")
         eg = st.get("egress") or {}
+        profiles = re_.list_egress_profiles()
+        self.profile_combo.remove_all()
+        active_profile_name = None
+        for p in profiles:
+            if p.get("error"):
+                label = "%s（损坏）" % p.get("name", "?")
+            else:
+                label = "%s · %s %s%s" % (
+                    p.get("name", "?"), p.get("kind", "?"), p.get("expect_country") or "-",
+                    (" / " + p["expect_city"]) if p.get("expect_city") else "")
+            self.profile_combo.append(p.get("name", ""), label)
+            if p.get("active"):
+                active_profile_name = p.get("name")
+        if active_profile_name:
+            try:
+                self.profile_combo.set_active_id(active_profile_name)
+            except Exception:  # noqa: BLE001
+                pass
+        self.btn_profile_use.set_sensitive(bool(profiles))
+        wd = eg.get("watchdog") or {}
+        self.btn_egress_watch.set_text("🛡 断线守护：开" if wd.get("running") else "🛡 断线守护：关")
         if eg.get("configured"):
+            target = "%s%s" % (eg.get("expect_country") or "-",
+                               (" / " + eg.get("expect_city")) if eg.get("expect_city") else "")
             if eg.get("active"):
                 lv = eg.get("last_verify") or {}
                 flag = "● 运行中" if eg.get("verified") else "▲ 运行中（未通过校验）"
-                self.lbl_egress.set_text("真实出口：%s · %s · 目标 %s · 出口 IP %s（%s）" % (
-                    flag, eg.get("kind"), eg.get("expect_country") or "-", lv.get("ip") or "-", lv.get("country") or "-"))
+                extra = ""
+                if lv.get("city"):
+                    extra += " · 城市 %s" % lv["city"]
+                if lv.get("org"):
+                    extra += " · %s" % lv["org"]
+                self.lbl_egress.set_text("真实出口：%s · %s · 目标 %s · 出口 IP %s（%s）%s" % (
+                    flag, eg.get("kind"), target, lv.get("ip") or "-", lv.get("country") or "-", extra))
             else:
                 self.lbl_egress.set_text("真实出口：○ 已配置 %s · 目标 %s · 未运行" % (
-                    eg.get("kind"), eg.get("expect_country") or "-"))
-            self.lbl_egress_note.set_text(eg.get("note") or "")
+                    eg.get("kind"), target))
+            note = eg.get("note") or ""
+            if eg.get("scope") == "system-tunnel":
+                if eg.get("killswitch_active"):
+                    note += " Kill-Switch：● 已启用（nftables 默认拒绝非隧道出站）。"
+                elif eg.get("killswitch"):
+                    note += " Kill-Switch：已配置但未激活（重启隧道后生效）。"
+                else:
+                    note += " Kill-Switch：未启用。"
+            self.lbl_egress_note.set_text(note)
             self.btn_egress_up.set_sensitive(bool(eg.get("enabled", True)) and not eg.get("active"))
             self.btn_egress_down.set_sensitive(bool(eg.get("active")))
             self.btn_egress_verify.set_sensitive(True)
+            self.btn_egress_doctor.set_sensitive(True)
+            self.btn_egress_watch.set_sensitive(bool(eg.get("enabled", True)))
         else:
             self.lbl_egress.set_text("真实出口：未配置（当前仅本机环境模拟，不改变公网出口 IP）")
             if eg.get("error"):
                 self.lbl_egress_note.set_text("真实出口配置错误：%s" % eg["error"])
             else:
-                self.lbl_egress_note.set_text("配置命令示例：augus-region egress set ssh user@us-host --country US --up")
+                self.lbl_egress_note.set_text("点击「⚙ 配置节点」填写节点并启动；也可用命令行 augus-region egress set ... --up")
             self.btn_egress_up.set_sensitive(False)
             self.btn_egress_down.set_sensitive(False)
             self.btn_egress_verify.set_sensitive(False)
+            self.btn_egress_doctor.set_sensitive(False)
+            self.btn_egress_watch.set_sensitive(False)
         # 目标地区默认值
         if self.region_combo.get_active_id() is None:
             preferred = "us"
@@ -576,17 +894,28 @@ class RegionWindow(Gtk.Window):
 
     # ------------------------------------------------------------------ real egress actions
     def on_egress_up(self):
+        self._start_egress_thread(config=None, auto_watch=None)
+
+    def _start_egress_thread(self, config=None, auto_watch=None):
         if self._busy:
             return
         self._busy = True
-        self._log("正在启动真实出口并在线校验出口 IP 归属…")
+        self._log("正在启动真实出口并在线校验出口 IP 归属/城市…")
 
         def worker():
+            watch_err = None
             try:
-                re_.start_egress()
-                GLib.idle_add(self._egress_done, "up", None)
+                cfg_for_watch = config if config is not None else re_.load_egress_config()
+                re_.start_egress(config=config)
+                want_watch = cfg_for_watch.get("auto_reconnect") if auto_watch is None else bool(auto_watch)
+                if want_watch and not re_.egress_watchdog_status().get("running"):
+                    try:
+                        re_.start_egress_watchdog()
+                    except Exception as we:  # noqa: BLE001
+                        watch_err = str(we)
+                GLib.idle_add(self._egress_done, "up", None, watch_err)
             except Exception as exc:  # noqa: BLE001
-                GLib.idle_add(self._egress_done, "up", str(exc))
+                GLib.idle_add(self._egress_done, "up", str(exc), None)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -599,37 +928,38 @@ class RegionWindow(Gtk.Window):
             self._log("停止真实出口失败: %s" % exc)
             self.refresh_all()
             return
-        self._log("已停止真实出口。" if res.get("stopped") else "真实出口当前未运行。")
+        self._log("已停止真实出口并关闭断线守护。" if res.get("stopped") else "真实出口当前未运行。")
         self.refresh_all()
 
     def on_egress_verify(self):
         if self._busy:
             return
         self._busy = True
-        self._log("正在通过真实出口做在线校验…")
+        self._log("正在通过真实出口做在线复验（失败会自动停止真实出口）…")
 
         def worker():
             try:
-                res = re_.verify_egress()
-                rt = re_.load_egress_runtime()
-                if rt.get("active"):
-                    rt["verify"] = res
-                    re_.save_egress_runtime(rt)
+                res = re_.recheck_egress(stop_on_fail=True)
                 GLib.idle_add(self._egress_verify_done, res, None)
             except Exception as exc:  # noqa: BLE001
                 GLib.idle_add(self._egress_verify_done, None, str(exc))
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def _egress_done(self, action, err):
+    def _egress_done(self, action, err, watch_err=None):
         self._busy = False
         if err:
             self._log("真实出口启动失败（已自动回滚关闭）: %s" % err)
         else:
             eg = re_.egress_status()
             lv = eg.get("last_verify") or {}
-            self._log("真实出口已启动并通过校验：%s，出口 IP %s（%s）。" % (
-                eg.get("kind"), lv.get("ip", "-"), lv.get("country", "-")))
+            extra = " 城市 %s" % lv.get("city") if lv.get("city") else ""
+            self._log("真实出口已启动并通过校验：%s，出口 IP %s（%s）%s。" % (
+                eg.get("kind"), lv.get("ip", "-"), lv.get("country", "-"), extra))
+            if watch_err:
+                self._log("提示：断线守护启动失败：%s（可稍后点「断线守护」重试）" % watch_err)
+            elif (eg.get("watchdog") or {}).get("running"):
+                self._log("断线守护运行中：掉线会自动重连并周期复验。")
         self.refresh_all()
         return False
 
@@ -638,12 +968,118 @@ class RegionWindow(Gtk.Window):
         if err:
             self._log("真实出口校验异常: %s" % err)
         elif res and res.get("ok"):
-            self._log("真实出口校验通过：出口 IP %s 归属 %s，与目标 %s 一致。" % (
-                res.get("ip"), res.get("country"), res.get("expected_country")))
+            extra = " 城市 %s" % res.get("city") if res.get("city") else ""
+            self._log("真实出口校验通过：出口 IP %s 归属 %s%s，与目标 %s 一致（%s ms）。" % (
+                res.get("ip"), res.get("country"), extra, res.get("expected_country"), res.get("latency_ms", "-")))
         else:
             self._log("真实出口校验失败：%s" % ((res or {}).get("error") or "未知错误"))
+            if (res or {}).get("stopped_on_fail"):
+                self._log("已自动停止真实出口：%s" % (res.get("stop_reason") or "防止继续使用异常出口"))
+            elif (res or {}).get("stop_error"):
+                self._log("自动停止真实出口失败：%s" % res.get("stop_error"))
         self.refresh_all()
         return False
+
+    def on_egress_config(self):
+        if self._busy:
+            return
+        if self._cfg_win is not None:
+            try:
+                self._cfg_win.present()
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        try:
+            self._cfg_win = NodeConfigWindow(self, self._on_config_saved)
+            self._cfg_win.show_all()
+        except Exception as exc:  # noqa: BLE001
+            self._log("打开节点配置窗口失败: %s" % exc)
+
+    def _on_config_saved(self, cfg, start, profile_name=""):
+        target = "%s%s" % (cfg.get("expect_country") or "-",
+                           (" / " + cfg["expect_city"]) if cfg.get("expect_city") else "")
+        self._log("节点配置已保存：%s → %s%s" % (
+            cfg.get("kind"), target,
+            ("；已保存档案「%s」" % profile_name) if profile_name else ""))
+        self.refresh_all()
+        if start:
+            self._start_egress_thread(config=cfg, auto_watch=bool(cfg.get("auto_reconnect")))
+
+    def on_egress_doctor(self):
+        if self._busy:
+            return
+        self._busy = True
+        self._log("正在做节点体检（在线校验 + 防泄漏评估）…")
+
+        def worker():
+            try:
+                res = re_.diagnose_egress(probe=True)
+                GLib.idle_add(self._egress_doctor_done, res, None)
+            except Exception as exc:  # noqa: BLE001
+                GLib.idle_add(self._egress_doctor_done, None, str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _egress_doctor_done(self, res, err):
+        self._busy = False
+        if err:
+            self._log("节点体检异常: %s" % err)
+        else:
+            self._log("节点体检等级：%s（%s）" % (res.get("grade"), res.get("grade_label")))
+            v = res.get("verify") or {}
+            if v.get("ok"):
+                self._log("  出口 IP %s · %s%s%s" % (
+                    v.get("ip"), v.get("country"),
+                    (" / " + v["city"]) if v.get("city") else "",
+                    (" · " + v["org"]) if v.get("org") else ""))
+            for w in res.get("warnings", []):
+                self._log("  ⚠ %s" % w)
+            for t in res.get("recommendations", []):
+                self._log("  → %s" % t)
+        self.refresh_all()
+        return False
+
+    def on_profile_use(self):
+        if self._busy:
+            return
+        name = None
+        try:
+            name = self.profile_combo.get_active_id()
+        except Exception:  # noqa: BLE001
+            name = None
+        if not name:
+            self._log("请选择要载入的节点档案")
+            return
+        try:
+            cfg = re_.use_egress_profile(name, start=False)
+        except Exception as exc:  # noqa: BLE001
+            self._log("载入节点档案失败: %s" % exc)
+            self.refresh_all()
+            return
+        self._log("已载入节点档案「%s」：%s → %s%s；点击「▶ 启动真实出口」生效。" % (
+            name, cfg.get("kind"), cfg.get("expect_country"),
+            (" / " + cfg["expect_city"]) if cfg.get("expect_city") else ""))
+        self.refresh_all()
+
+    def on_watchdog_toggle(self):
+        if self._busy:
+            return
+        st = re_.egress_watchdog_status()
+        try:
+            if st.get("running"):
+                re_.stop_egress_watchdog(disable_config=False)
+                self._log("已停止断线守护（当前真实出口保持运行）。")
+            else:
+                eg = re_.egress_status()
+                if not eg.get("configured"):
+                    self._log("请先配置并启动真实出口，再开启断线守护。")
+                    return
+                new_st = re_.start_egress_watchdog()
+                self._log("断线守护已启动：PID %s，每 %s 秒检查；掉线自动重连并周期复验。" % (
+                    new_st.get("pid"), new_st.get("interval")))
+        except Exception as exc:  # noqa: BLE001
+            self._log("切换断线守护失败: %s" % exc)
+        self.refresh_all()
 
 
 def main():

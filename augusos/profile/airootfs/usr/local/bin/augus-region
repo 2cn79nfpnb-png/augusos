@@ -288,14 +288,24 @@ def _print_egress_status(eg):
         if eg.get("error"):
             print("配置错误    %s" % eg["error"])
         return
+    target = "%s%s" % (eg.get("expect_country") or "-",
+                       (" / " + eg.get("expect_city")) if eg.get("expect_city") else "")
     if eg.get("active"):
         lv = eg.get("last_verify") or {}
-        print("真实出口    ● 运行中 · %s · 目标 %s · 出口 IP %s（%s）" % (
-            eg.get("kind"), eg.get("expect_country") or "-", lv.get("ip") or "-", lv.get("country") or "-"))
+        flag = "● 运行中" if eg.get("verified") else "▲ 运行中（未通过校验）"
+        extra = " · 城市 %s" % lv["city"] if lv.get("city") else ""
+        print("真实出口    %s · %s · 目标 %s · 出口 IP %s（%s）%s" % (
+            flag, eg.get("kind"), target, lv.get("ip") or "-", lv.get("country") or "-", extra))
     else:
-        print("真实出口    ○ %s · 目标 %s · 未运行" % (eg.get("kind"), eg.get("expect_country") or "-"))
+        print("真实出口    ○ %s · 目标 %s · 未运行" % (eg.get("kind"), target))
     print("出口地址    %s" % eg.get("endpoint"))
     print("作用范围    %s" % ("系统级隧道" if eg.get("scope") == "system-tunnel" else "按应用代理（run / 模拟 Firefox）"))
+    if eg.get("scope") == "system-tunnel":
+        print("Kill-Switch %s" % ("● 已启用（nftables 默认拒绝非隧道出站）" if eg.get("killswitch_active")
+                                 else ("已配置但未激活" if eg.get("killswitch") else "未启用")))
+    wd = eg.get("watchdog") or {}
+    print("断线守护    %s" % (("● 运行中（PID %s，间隔 %ss）" % (wd.get("pid"), wd.get("interval")))
+                              if wd.get("running") else "未运行"))
     print("说明        %s" % eg.get("note"))
 
 
@@ -325,9 +335,15 @@ def cmd_egress_set(args):
         cfg = re_.configure_egress(
             args.kind, endpoint=args.endpoint, expect_country=args.country,
             username=args.username, password=password, ssh_port=args.ssh_port,
-            identity=args.identity, local_port=args.local_port)
+            identity=args.identity, local_port=args.local_port,
+            expect_city=args.city, killswitch=args.killswitch,
+            auto_reconnect=args.auto_reconnect)
         if args.up:
             re_.start_egress(config=cfg)
+            if args.auto_reconnect:
+                re_.start_egress_watchdog()
+        elif args.auto_reconnect:
+            pass
     except re_.RegionError as exc:
         print("真实出口配置/启动失败: %s" % exc, file=sys.stderr)
         return 2
@@ -337,10 +353,13 @@ def cmd_egress_set(args):
         _print_json({"ok": bool(eg.get("active")) if args.up else True,
                      "config": safe_cfg, "egress": eg})
         return 0
-    print("已保存真实出口配置：%s → 目标 %s" % (cfg.get("kind"), cfg.get("expect_country")))
+    target = cfg.get("expect_country") + ((" / " + cfg.get("expect_city")) if cfg.get("expect_city") else "")
+    print("已保存真实出口配置：%s → 目标 %s" % (cfg.get("kind"), target))
     _print_egress_status(eg)
     if args.up:
-        print("已启动并通过出口国别在线校验（出口 IP 见上）。")
+        print("已启动并通过出口在线校验（出口 IP 见上）。")
+        if args.auto_reconnect:
+            print("断线守护已启动：连接断开会自动重连并按间隔复验。")
     else:
         print("下一步：运行 augus-region egress up 启动并在线校验；未通过校验前不会生效。")
     return 0
@@ -380,25 +399,165 @@ def cmd_egress_down(args):
 
 
 def cmd_egress_verify(args):
-    res = re_.verify_egress()
-    rt = re_.load_egress_runtime()
-    if rt.get("active"):
-        rt["verify"] = res
-        try:
-            re_.save_egress_runtime(rt)
-        except Exception:  # noqa: BLE001
-            pass
+    res = re_.recheck_egress(stop_on_fail=True)
     if getattr(args, "json", False):
         _print_json(res)
     else:
         print("%s · 真实出口在线校验" % re_.APP_NAME)
         if res.get("ok"):
-            print("  ✓ 出口 IP %s 归属 %s，与目标 %s 一致（经 %s）" % (
-                res.get("ip"), res.get("country"), res.get("expected_country"), res.get("via")))
+            extra = " · 城市 %s" % res["city"] if res.get("city") else ""
+            print("  ✓ 出口 IP %s 归属 %s%s，与目标 %s 一致（经 %s，%s ms）" % (
+                res.get("ip"), res.get("country"), extra, res.get("expected_country"),
+                res.get("via"), res.get("latency_ms", "-")))
         else:
             print("  ✗ 校验失败：%s" % (res.get("error") or "未知错误"))
-            print("  说明：只有真实出口 IP 归属目标国家且为公网地址才会显示成功；未通过时不会启用。")
+            if res.get("stopped_on_fail"):
+                print("  ⚠ 已自动停止真实出口：%s" % (res.get("stop_reason") or "防止继续使用异常出口"))
+            elif res.get("stop_error"):
+                print("  ⚠ 自动停止真实出口失败：%s" % res.get("stop_error"))
+            print("  说明：只有真实出口 IP 归属目标国家/城市且为公网地址才会显示成功；未通过时不会启用。")
     return 0 if res.get("ok") else 1
+
+
+def cmd_egress_doctor(args):
+    res = re_.diagnose_egress(probe=not getattr(args, "offline", False))
+    if getattr(args, "json", False):
+        _print_json(res)
+    else:
+        print("%s · 节点体检" % re_.APP_NAME)
+        if not res.get("configured"):
+            print("  等级  %s（%s）" % (res.get("grade"), res.get("grade_label")))
+            for w in res.get("warnings", []):
+                print("  • %s" % w)
+            for t in res.get("recommendations", []):
+                print("  → %s" % t)
+            return 0
+        v = res.get("verify") or {}
+        print("  等级  %s（%s）" % (res.get("grade"), res.get("grade_label")))
+        if v.get("ok"):
+            print("  出口  IP %s · %s%s · %s%s" % (
+                v.get("ip"), v.get("country"), (" / " + v["city"]) if v.get("city") else "",
+                ("机构 " + v["org"]) if v.get("org") else "",
+                (" · %s ms" % v["latency_ms"]) if v.get("latency_ms") is not None else ""))
+        elif v.get("ip"):
+            print("  出口  IP %s · %s（校验未通过：%s）" % (v.get("ip"), v.get("country"), v.get("error")))
+        for w in res.get("warnings", []):
+            print("  ⚠ %s" % w)
+        for t in res.get("recommendations", []):
+            print("  → %s" % t)
+    return 0
+
+
+def cmd_egress_profile_save(args):
+    try:
+        info = re_.save_egress_profile(args.name)
+    except re_.RegionError as exc:
+        print("保存节点档案失败: %s" % exc, file=sys.stderr)
+        return 2
+    if args.json:
+        _print_json({"ok": True, "profile": info})
+    else:
+        print("已保存节点档案「%s」：%s → %s%s" % (
+            info["name"], info["kind"], info["expect_country"],
+            (" / " + info["expect_city"]) if info.get("expect_city") else ""))
+    return 0
+
+
+def cmd_egress_profile_list(args):
+    profiles = re_.list_egress_profiles()
+    if getattr(args, "json", False):
+        _print_json({"profiles": profiles})
+        return 0
+    if not profiles:
+        print("暂无节点档案。先配置并启动一个真实出口，再运行：augus-region egress profile save <名称>")
+        return 0
+    print("%s · 节点档案" % re_.APP_NAME)
+    for p in profiles:
+        if p.get("error"):
+            print("  ✗ %-16s 损坏: %s" % (p.get("name"), p.get("error")))
+            continue
+        mark = "● 当前" if p.get("active") else "○"
+        print("  %s %-16s %-10s → %s%s%s" % (
+            mark, p.get("name"), p.get("kind"),
+            p.get("expect_country") or "-",
+            (" / " + p["expect_city"]) if p.get("expect_city") else "",
+            (" · " + p.get("endpoint", "")) if p.get("endpoint") else ""))
+    return 0
+
+
+def cmd_egress_profile_use(args):
+    try:
+        cfg = re_.use_egress_profile(args.name, start=args.up)
+    except re_.RegionError as exc:
+        print("载入节点档案失败: %s" % exc, file=sys.stderr)
+        return 2
+    eg = re_.egress_status()
+    if args.json:
+        safe_cfg = {k: v for k, v in cfg.items() if k != "password"}
+        _print_json({"ok": True if not args.up else bool(eg.get("active")), "config": safe_cfg, "egress": eg})
+    else:
+        print("已载入节点档案「%s」：%s → %s%s" % (
+            args.name, cfg.get("kind"), cfg.get("expect_country"),
+            (" / " + cfg["expect_city"]) if cfg.get("expect_city") else ""))
+        _print_egress_status(eg)
+        if args.up:
+            print("已启动并通过在线校验。")
+        else:
+            print("下一步：运行 augus-region egress up 启动并校验。")
+    return 0 if (not args.up or eg.get("active")) else 2
+
+
+def cmd_egress_profile_delete(args):
+    try:
+        re_.delete_egress_profile(args.name)
+    except re_.RegionError as exc:
+        print("删除节点档案失败: %s" % exc, file=sys.stderr)
+        return 2
+    if args.json:
+        _print_json({"ok": True, "deleted": args.name})
+    else:
+        print("已删除节点档案「%s」。" % args.name)
+    return 0
+
+
+def cmd_egress_watchdog_on(args):
+    try:
+        st = re_.start_egress_watchdog(interval=args.interval)
+    except re_.RegionError as exc:
+        print("启动断线守护失败: %s" % exc, file=sys.stderr)
+        return 2
+    if args.json:
+        _print_json({"ok": True, "watchdog": st})
+    else:
+        print("断线守护已启动：PID %s，每 %s 秒检查一次；断线自动重连，并按间隔复验（失败自动停隧道再重试）。"
+              % (st.get("pid"), st.get("interval")))
+    return 0
+
+
+def cmd_egress_watchdog_off(args):
+    try:
+        stopped = re_.stop_egress_watchdog(disable_config=True)
+    except re_.RegionError as exc:
+        print("停止断线守护失败: %s" % exc, file=sys.stderr)
+        return 2
+    if args.json:
+        _print_json({"ok": True, "stopped": stopped, "watchdog": re_.egress_watchdog_status()})
+    else:
+        print("已停止断线守护。" if stopped else "断线守护当前未运行。")
+    return 0
+
+
+def cmd_egress_watchdog_status(args):
+    st = re_.egress_watchdog_status()
+    if getattr(args, "json", False):
+        _print_json(st)
+    else:
+        print("%s · 断线守护" % re_.APP_NAME)
+        print("  状态  %s" % ("● 运行中（PID %s）" % st.get("pid") if st.get("running") else "○ 未运行"))
+        print("  策略  自动重连=%s · 间隔 %ss · 复验间隔 %ss" % (
+            "开" if st.get("auto_reconnect") else "关", st.get("interval"), st.get("verify_interval")))
+        print("  日志  %s" % st.get("log_file"))
+    return 0
 
 
 def cmd_egress_clear(args):
@@ -512,6 +671,9 @@ def main():
     ep.add_argument("kind", choices=list(re_.EGRESS_KINDS))
     ep.add_argument("endpoint", help="socks5/http: host:port；ssh: user@host；wireguard/openvpn: 配置文件路径")
     ep.add_argument("--country", default=None, help="出口目标国家/地区（默认取当前模拟地区，否则 US）")
+    ep.add_argument("--city", default=None, help="目标城市（可选；auto 表示当前模拟档案城市，如 洛杉矶 / Los Angeles）")
+    ep.add_argument("--killswitch", action="store_true", help="为 WireGuard/OpenVPN 启用 nftables Kill-Switch（默认拒绝非隧道出站，需 root）")
+    ep.add_argument("--auto-reconnect", action="store_true", help="启动后同时开启断线守护（自动重连+周期复验）")
     ep.add_argument("--username", default=None, help="SOCKS5/HTTP 代理用户名（可选）")
     ep.add_argument("--password", default=None, help="SOCKS5/HTTP 代理密码（可选；建议用 --password-file）")
     ep.add_argument("--password-file", default=None, help="从文件读取代理密码（避免出现在命令历史）")
@@ -533,6 +695,48 @@ def main():
     ep = esub.add_parser("clear", help="清除真实出口配置（需先停止）")
     ep.add_argument("--json", action="store_true")
     ep.set_defaults(func=cmd_egress_clear)
+
+    ep = esub.add_parser("doctor", help="节点体检：出口归属/延迟/防泄漏分级与改进建议")
+    ep.add_argument("--offline", action="store_true", help="使用最近一次校验结果，不发起在线请求")
+    ep.add_argument("--json", action="store_true")
+    ep.set_defaults(func=cmd_egress_doctor)
+
+    pp = esub.add_parser("profile", help="多节点档案：save / list / use / delete")
+    psub = pp.add_subparsers(dest="profile_cmd")
+    sp = psub.add_parser("save", help="把当前配置保存为命名档案")
+    sp.add_argument("name")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_egress_profile_save)
+    sp = psub.add_parser("list", help="列出节点档案")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_egress_profile_list)
+    sp = psub.add_parser("use", help="载入指定档案为当前配置（--up 立即启动校验）")
+    sp.add_argument("name")
+    sp.add_argument("--up", action="store_true")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_egress_profile_use)
+    sp = psub.add_parser("delete", help="删除节点档案")
+    sp.add_argument("name")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_egress_profile_delete)
+    pp.add_argument("--json", action="store_true", default=False)
+    pp.set_defaults(func=cmd_egress_profile_list)
+
+    pw = esub.add_parser("watchdog", help="断线守护：on / off / status")
+    wsub = pw.add_subparsers(dest="watch_cmd")
+    wp = wsub.add_parser("on", help="启动断线守护（自动重连 + 周期复验）")
+    wp.add_argument("--interval", type=int, default=20, help="检查间隔秒（5-3600，默认 20）")
+    wp.add_argument("--json", action="store_true")
+    wp.set_defaults(func=cmd_egress_watchdog_on)
+    wp = wsub.add_parser("off", help="停止断线守护")
+    wp.add_argument("--json", action="store_true")
+    wp.set_defaults(func=cmd_egress_watchdog_off)
+    wp = wsub.add_parser("status", help="查看断线守护状态")
+    wp.add_argument("--json", action="store_true")
+    wp.set_defaults(func=cmd_egress_watchdog_status)
+    pw.add_argument("--json", action="store_true", default=False)
+    pw.set_defaults(func=cmd_egress_watchdog_status)
+
     pe.set_defaults(func=cmd_egress_status)
 
     args = ap.parse_args()

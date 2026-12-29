@@ -25,6 +25,8 @@ PALETTE = {
     "theme.set": "🎨", "mode.set": "⚙️", "framegen.set": "🎞️", "region.use": "🌍",
     "frost.freeze": "❄️", "frost.thaw": "🔥", "shift.run": "⚡", "shift.bench": "🧪",
     "breathe.request": "🧬", "app.launch": "🚀",
+    "egress.up": "🌐", "egress.down": "🔌", "egress.status": "📡", "egress.verify": "✅",
+    "egress.doctor": "🩺", "egress.watchdog": "🛡️",
 }
 
 APP_ALIASES = [
@@ -275,6 +277,44 @@ def _parse_framegen(raw, t):
                    detail="调用 augus framegen %s；通过灵动岛或快捷指令也可开关。" % act)
 
 
+def _parse_egress(raw, t):
+    """真实出口语令：启动/断开/状态/校验/节点体检/断线守护开关。"""
+    if not re.search(r"真实出口|出口节点|节点体检|出口体检|出口校验|断线守护|egress", t, re.I):
+        return None
+    if "断线守护" in t:
+        if re.search(r"关闭|关掉|停用|停止|关一下|关|别|off", t, re.I):
+            return _action("egress.watchdog", action="off", raw=raw,
+                           title="🛡️ 关闭真实出口断线守护",
+                           detail="调用 augus-region egress watchdog off；当前真实出口保持运行，自动重连关闭。")
+        if re.search(r"状态|看看|查看|是否|开着|开了", t) and not re.search(r"开启|打开|启动|启用|打开一下|开", t):
+            return _action("egress.watchdog", action="status", raw=raw,
+                           title="🛡️ 查看断线守护状态", detail="调用 augus-region egress watchdog status --json。")
+        return _action("egress.watchdog", action="on", raw=raw,
+                       title="🛡️ 开启真实出口断线守护",
+                       detail="调用 augus-region egress watchdog on；后台每 20 秒检查，掉线自动重连并按间隔复验，复验失败自动停机。")
+    if re.search(r"体检|诊断", t):
+        return _action("egress.doctor", raw=raw,
+                       title="🩺 真实出口节点体检",
+                       detail="调用 augus-region egress doctor；在线校验出口 IP/国家/城市，并按系统级隧道、Kill-Switch、代理泄漏面分级（只读，不停隧道）。")
+    if re.search(r"校验|验证|复验|check|verify", t, re.I):
+        return _action("egress.verify", raw=raw,
+                       title="✅ 复验真实出口 IP 归属",
+                       detail="调用 augus-region egress verify；在线校验出口 IP/国家/城市，失败会自动停止真实出口（失败关闭）。")
+    if re.search(r"断开|关闭|停用|停止|关掉|下线|\bdown\b", t, re.I):
+        return _action("egress.down", raw=raw,
+                       title="🔌 断开真实出口",
+                       detail="调用 augus-region egress down；停止隧道、移除 Kill-Switch 并关闭断线守护。断开后 run/browser 会失败关闭拒绝直连，直到重新启动。")
+    if re.search(r"开启|打开|启动|连接|启用|上线|\bup\b|连上", t, re.I):
+        return _action("egress.up", raw=raw,
+                       title="🌐 启动真实出口并在线校验",
+                       detail="调用 augus-region egress up；需要已配置合法外部节点，在线校验出口 IP/国家/城市失败会自动回滚关闭。")
+    if re.search(r"状态|查看|看看|怎么样|如何|看看|多少", t):
+        return _action("egress.status", raw=raw,
+                       title="📡 查看真实出口状态",
+                       detail="调用 augus-region egress status --json，显示节点类型、目标国家/城市、Kill-Switch 与断线守护状态。")
+    return None
+
+
 def _parse_region(raw, t):
     reg = _match_region(t)
     if not reg:
@@ -393,7 +433,7 @@ def parse_part(raw):
     if not raw or not raw.strip():
         return None
     t = _norm(raw)
-    for fn in (_parse_theme, _parse_mode, _parse_framegen, _parse_region, _parse_frost, _parse_shift, _parse_breathe, _parse_app):
+    for fn in (_parse_theme, _parse_mode, _parse_framegen, _parse_egress, _parse_region, _parse_frost, _parse_shift, _parse_breathe, _parse_app):
         r = fn(raw, t)
         if r is not None:
             if isinstance(r, dict) and "kind" in r:
@@ -423,6 +463,7 @@ def help_text():
         "  ⚙️ 模式：「切换到工作模式」「开启游戏模式」「进入开发者模式」「切到服务器模式」「退出游戏模式」\n"
         "  🎞️ 帧生成：「打开帧生成」「关闭系统级帧生成」「切换帧生成」\n"
         "  🌍 区域模拟：「把地区切换到美国」「模拟日本东京」——仅基础地区非中国大陆时可用；默认只改本机画像，真实出口需另配外部节点\n"
+        "  📡 真实出口：「启动真实出口」「断开真实出口」「真实出口状态」「校验真实出口」「节点体检」「开启断线守护」「关闭断线守护」\n"
         "  ❄️ 冰封：「冻结 1234」「把微信窗口冻结」「解冻微信」\n"
         "  ⚡ 调度：「运行哈希任务」「运行矩阵乘法」「用 GPU 跑 256 矩阵乘法」「跑一下 Shift 基准测试」\n"
         "  🧬 Breathe：「让系统呼吸：优化性能」「打开呼吸引擎」——只生成可编辑提案，执行修改需 Root 模式\n"
@@ -457,6 +498,15 @@ def preview(text):
     has_region = any(x["kind"] in ("region.use",) for x in actions)
     if has_region:
         notes.append("🌍 区域模拟默认只改本机地区画像，不改变真实公网出口 IP（模拟 IP 为 RFC 5737 文档占位地址）；若要真实改变出口 IP，需另行配置并启动真实出口节点。")
+    eg_kinds = {x["kind"] for x in actions if x["kind"].startswith("egress.")}
+    if "egress.up" in eg_kinds:
+        notes.append("🌐 启动真实出口会调用外部节点并在线校验出口 IP/国家/城市，失败自动回滚关闭；未配置节点时会明确报错，不会假装已出海。")
+    if "egress.down" in eg_kinds:
+        notes.append("🔌 断开真实出口会停止隧道、移除 Kill-Switch 并关闭断线守护；期间 run/browser 按失败关闭拒绝直连。")
+    if eg_kinds & {"egress.doctor", "egress.verify", "egress.status"}:
+        notes.append("📡 真实出口检查动作只读/在线校验，不修改节点配置；verify 失败时会自动停止真实出口。")
+    if any(x["kind"] == "egress.watchdog" and x.get("action") == "on" for x in actions):
+        notes.append("🛡️ 断线守护会在后台自动重连并周期复验，复验失败自动停机；可用「关闭断线守护」停止。")
     if any(x["kind"] == "mode.set" and x.get("mode") in ("root", "server", "game", "studio") for x in actions):
         notes.append("⚠️ Game/Studio 仅接电源时可用；Root 模式解除安全护栏，Server 模式将关闭桌面进入纯命令行（退出用 sudo augus mode work）。")
     if any(x["kind"] == "frost.freeze" for x in actions):
@@ -723,6 +773,77 @@ def _do_action(action, snapshot):
                 und = None
                 return True, "帧生成已经处于%s状态，无需重复操作" % ("开启" if new_enabled else "关闭"), None
         return True, out or ("帧生成 %s" % act), und
+    if k in ("egress.up", "egress.down", "egress.status", "egress.verify", "egress.doctor", "egress.watchdog"):
+        region_bin = _bin("augus-region", "AUGUS_LINGO_REGION")
+        if k == "egress.up":
+            argv = [region_bin, "egress", "up", "--json"]
+        elif k == "egress.down":
+            argv = [region_bin, "egress", "down", "--json"]
+        elif k == "egress.status":
+            argv = [region_bin, "egress", "status", "--json"]
+        elif k == "egress.verify":
+            argv = [region_bin, "egress", "verify", "--json"]
+        elif k == "egress.doctor":
+            argv = [region_bin, "egress", "doctor", "--json"]
+        else:
+            act = action.get("action") or "status"
+            argv = [region_bin, "egress", "watchdog", act]
+            if act in ("on", "off"):
+                argv.append("--json")
+        rc, out, err = _run(argv, timeout=120)
+        if rc != 0:
+            return False, err or out or "真实出口操作失败", None
+        j = None
+        m = re.search(r"\{.*\}", out, re.S)
+        if m:
+            try:
+                j = json.loads(m.group(0))
+            except Exception:  # noqa: BLE001
+                j = None
+        if k == "egress.up":
+            eg = (j or {}).get("egress") or {}
+            lv = eg.get("last_verify") or {}
+            msg = "真实出口已启动并通过在线校验：%s · 出口 IP %s（%s）%s" % (
+                eg.get("kind") or "-", lv.get("ip") or "-", lv.get("country") or "-",
+                (" · 城市 " + lv["city"]) if lv.get("city") else "")
+        elif k == "egress.down":
+            stopped = bool((j or {}).get("stopped"))
+            msg = "已断开真实出口并关闭断线守护（Kill-Switch 已移除）" if stopped else "真实出口当前未运行"
+        elif k == "egress.status":
+            eg = j or {}
+            if not eg.get("configured"):
+                msg = "真实出口未配置；当前仅本机环境模拟，不改变公网出口 IP"
+            else:
+                lv = (eg.get("last_verify") or {}) if eg.get("active") else {}
+                msg = "真实出口 %s：%s · 目标 %s%s%s%s" % (
+                    "运行中" if eg.get("active") else "未运行", eg.get("kind"),
+                    eg.get("expect_country") or "-",
+                    (" / " + eg["expect_city"]) if eg.get("expect_city") else "",
+                    (" · 出口 IP %s（%s）" % (lv.get("ip"), lv.get("country"))) if lv.get("ip") else "",
+                    " · Kill-Switch 已启用" if eg.get("killswitch_active") else "")
+        elif k == "egress.verify":
+            if (j or {}).get("ok"):
+                msg = "真实出口复验通过：出口 IP %s 归属 %s%s" % (
+                    j.get("ip"), j.get("country"), (" · 城市 " + j["city"]) if j.get("city") else "")
+            else:
+                msg = "真实出口复验失败：%s" % ((j or {}).get("error") or "未知错误")
+                if (j or {}).get("stopped_on_fail"):
+                    msg += "；已自动停止真实出口"
+        elif k == "egress.doctor":
+            res = j or {}
+            msg = "节点体检等级：%s（%s）" % (res.get("grade"), res.get("grade_label"))
+            if res.get("warnings"):
+                msg += "；提示：" + "；".join(res["warnings"][:3])
+        else:
+            if action.get("action") == "on":
+                wd = (j or {}).get("watchdog") or {}
+                msg = "断线守护已启动（PID %s，间隔 %s 秒）" % (wd.get("pid"), wd.get("interval"))
+            elif action.get("action") == "off":
+                msg = "断线守护已关闭" if (j or {}).get("stopped") else "断线守护当前未运行"
+            else:
+                wd = j or {}
+                msg = "断线守护%s" % (("运行中（PID %s）" % wd.get("pid")) if wd.get("running") else "未运行")
+        return True, msg, None
     if k == "region.use":
         rc, out, err = _run([_bin("augus-region", "AUGUS_LINGO_REGION"), "use",
                              action["region_id"], action["city_id"]], timeout=60)

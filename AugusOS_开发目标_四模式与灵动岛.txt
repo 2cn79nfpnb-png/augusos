@@ -294,7 +294,13 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
     real_egress_ip / verify；真实出口子系统：configure_egress / load_egress_config /
     egress_config_file / start_egress / stop_egress / egress_status / verify_egress /
     load_egress_runtime / save_egress_runtime / _egress_fetch_json（纯标准库 SOCKS5/HTTP
-    CONNECT/绝对 URI 客户端与 TLS 包裹）/ _require_egress_ready / _refresh_region_files_if_active。
+    CONNECT/绝对 URI 客户端与 TLS 包裹）/ _require_egress_ready / _refresh_region_files_if_active；
+    第二轮新增：EGRESS_TABLE_NAME("augus_egress") / _resolve_endpoint_ips / _wg_config_endpoint /
+    _wg_interface_name / _openvpn_remotes_and_dev / _openvpn_tunnel_if / _killswitch_plan /
+    _killswitch_ruleset / _killswitch_apply / _killswitch_remove / _profile_city_matches /
+    recheck_egress / save_egress_profile / list_egress_profiles / use_egress_profile /
+    delete_egress_profile / egress_watchdog_status / stop_egress_watchdog / egress_watch_tick /
+    watchdog_run / start_egress_watchdog / diagnose_egress。
   · 系统时区安全回滚：_try_apply_system_timezone 优先 timedatectl set-timezone，失败且为 root
     时回退 /etc/localtime → /usr/share/zoneinfo/<tz> 软链并写 /etc/timezone；simulate 在首次
     --system 成功时把原始时区写入 state.original_timezone，继续 --system 切换不覆盖原始值；
@@ -321,8 +327,9 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
     cities <地区> [--json] | origin [地区|auto] [--json] | use <地区> [城市]
     [--system] [--no-server] [--json] | off [--stop-server] [--json] | whereami [--json] |
     env [--json] | geo | verify|check [--online] [--json] | run|exec [--no-server] -- <命令> |
-    serve [--port] [--host] | browser [--url] | egress <status|set|up|down|verify|clear> |
-    gui | --version；
+    serve [--port] [--host] | browser [--url] | egress <status|set|up|down|verify|doctor|profile|watchdog|clear> |
+    gui | --version；egress set 新增 --city/--killswitch/--auto-reconnect；新增断线守护脚本
+    usr/local/bin/augus-region-egressd（--interval/--verify-interval/--once）；
     use 返回码 2 表示门禁拒绝；use 自动拉起后台服务；off --stop-server 停止后台服务；
     origin 改回中国大陆自动 stop 并停后台服务，--json 在门禁停止分支也输出 JSON（修复）；
     run 使用 child_env 注入环境后 os.execvpe，找不到命令返回 127；verify 检查 active/env_file/
@@ -358,15 +365,27 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
       （含小写）及 AUGUS_REGION_EGRESS* 标记，env.sh 权限 600，停止写 unset；child_env() 为
       run 注入；write_browser_prefs 为 Firefox 写入 SOCKS5/HTTP 代理、socks_remote_dns、
       network.proxy.failover_direct=false、关闭 WebRTC 与 DNS 预取/预测；停止时 network.proxy.type=0。
-    - GUI：augus-region-gui 默认 1160×840（最小 980×700），右侧新增真实出口区（状态标签、
-      出口 IP/国别、最近校验、▶ 启动真实出口 / ■ 停止 / 校验出口 按钮与说明）；未通过校验
-      显示“未通过校验”；线程回调更新日志；节点参数通过 CLI/egress.json 配置。
+    - GUI：augus-region-gui 默认 1160×840（最小 980×700），右侧真实出口区显示状态标签、
+      目标国家/城市、出口 IP/城市/机构、最近校验、Kill-Switch 与断线守护状态；按钮含
+      ▶ 启动真实出口 / ■ 停止 / 校验出口 / ⚙ 配置节点 / 🩺 节点体检 / 🛡 断线守护 与
+      「节点档案」下拉载入；未通过校验显示“未通过校验”；线程回调更新日志。
+    - 第二轮产品化（V1.0.0 增补，目标 J，详见下文 2.13 与 README 1.5.10）：
+      城市级校验（--city，接口不返回城市或城市不匹配按失败关闭；模拟档案与目标城市不一致
+      时门禁拒绝）；多节点档案（~/.config/augusos/region/egress-profiles，目录 700/文件 600，
+      含凭据快照但列表脱敏并标 active）；nftables Kill-Switch（仅 WireGuard/OpenVPN，表
+      inet augus_egress，output policy drop，仅放行 lo/established/related/DHCP/隧道接口/
+      节点 endpoint；启动隧道后校验前安装，失败/停止移除；移除失败保留运行态 tunnel_stopped
+      供重试）；断线守护 augus-region-egressd（默认 20s 检查/120s 复验，掉线自动重连，
+      复验失败自动停机并保留守护配置等待重连）；节点体检 diagnose_egress（A/B+/B/D 分级、
+      警告与建议）；NodeConfigWindow 五类节点配置/保存档案/保存并启动；Lingo 新增 egress.up/
+      down/status/verify/doctor/watchdog 语令；Settings/Welcome/Setup 文案同步。
     - 镜像依赖：profile/packages.jammy 与 profile/packages.ubuntu 增加 wireguard-tools、openvpn
       （openssh-client 原本已有）；不内置任何免费代理/Tor/第三方节点。
     - 诚实边界：SOCKS5/HTTP/SSH 是按应用代理，不是全局 VPN（只影响 augus-region run 启动的
-      程序、模拟 Firefox 等遵循代理的程序）；WireGuard/OpenVPN 是系统级隧道但只以 fake 命令
-      测试，真实 root 路由/DNS 未实测；未实现系统级 nftables kill-switch（隧道断开可能回退
-      直连泄漏原 IP）；Firefox 代理认证不自动注入；网站仍可能按账号/支付/Cookie/指纹风控；
+      程序、模拟 Firefox 等遵循代理的程序），仍无系统级防火墙隔离；WireGuard/OpenVPN 是
+      系统级隧道，可选 nftables Kill-Switch（默认拒绝非隧道出站），但本轮只在隔离测试中用
+      fake nft/wg-quick/openvpn 验证规则与流程，真实 root 路由、真实 nftables、DNS 与 IPv6
+      泄漏均未实测；Firefox 代理认证不自动注入；网站仍可能按账号/支付/Cookie/指纹风控；
       不保证绕过受限内容；真实美国节点与真实公网校验接口均未接入实测。
   · 入口与图标：augusos-region.desktop（Name=Augus 区域模拟，Icon=augusos-region，
     StartupWMClass=AugusOS-Region）；Plank Dock 第 15 项（15-region.dockitem，Dock 共 16 项）；
@@ -1460,6 +1479,36 @@ Augus Breathe（V1.0.0 已落文件，真实 root/ISO 待验收）
    自动清理与 AI 改自身代码副本测试管线未实现，文档不得宣称已具备
  · Breathe 的 sysctl/service/package/主题切换在云主机用假命令和测试钩子验证；真实 Root
    会话、真实 systemd/apt 变更、真实 Xfce 渲染与最终 ISO 仍须实机验收
+ · 真实出口第二轮（Kill-Switch/城市校验/节点档案/断线守护/体检）只在 mock 网络、fake
+   nft/wg-quick/openvpn 下验证；Kill-Switch 的 nftables 规则未在真机 root 环境执行，使用前
+   应在真机确认 `nft list table inet augus_egress` 与出口 IP；断线守护会修改真实出口运行态，
+   测试与生产环境均需保证守护进程可停止（watchdog off / egress down）；节点档案含凭据明文
+   快照（600），禁止提交到仓库或分享；城市校验依赖出口 IP 查询接口返回 city 字段，接口变化
+   时按失败关闭处理，不得放宽为仅国家匹配
+
+2.14 目标 M：真实出口产品化（V1.0.0 第二轮增补）
+
+  · 背景：第一轮真实出口可配外部节点并经在线校验，但缺少系统级 Kill-Switch、城市级校验、
+    多节点管理、断线守护、体检与图形化配置，用户要求基于缺点继续完善并形成系统特色。
+  · 交付：
+    - 引擎 region_engine.py：configure_egress 增加 expect_city/killswitch/auto_reconnect；
+      城市校验 _city_ok/_profile_city_matches；Kill-Switch 规则生成/安装/移除/失败保留；
+      recheck_egress 复验失败自动停机；节点档案 CRUD（700/600）；断线守护 tick/daemon；
+      diagnose_egress 体检分级与建议；start_egress 记录 last_verify_epoch；verify(online)
+      统一走 recheck_egress 自动停机；模拟档案与出口目标国别/城市一致性门禁。
+    - CLI augus-region：egress set --city/--killswitch/--auto-reconnect；egress doctor；
+      egress profile save/list/use/delete；egress watchdog on/off/status；egress verify
+      失败自动停机；新增守护脚本 augus-region-egressd。
+    - GUI augus-region-gui：NodeConfigWindow（五类节点/端点/国家/城市/用户名密码/SSH 参数/
+      Kill-Switch/自动重连/保存档案/保存并启动）；主窗口新按钮「⚙ 配置节点」「🩺 节点体检」
+      「🛡 断线守护」与「节点档案」下拉；状态显示城市/机构/Kill-Switch/守护；复验失败自动停止提示。
+    - 语令 lingo_engine.py：egress.up/down/status/verify/doctor/watchdog 动作与预览提示。
+    - 系统文案：augus-settings / augus-lingo-gui / augus-setup / augus help / 教程 / README。
+    - 测试：tests/region/test_egress.py（10 项基础）+ tests/region/test_egress_advanced.py
+      （10 项进阶）+ tests/region/run_all.sh；Breathe 36 项回归通过。
+  · 验收（诚实）：所有测试在非 root 云主机以 mock Geo/SOCKS5/HTTP、fake ssh/wg-quick/openvpn/
+    nft 执行；真实美国节点、真实 root WireGuard/OpenVPN 路由、真实 nftables/DNS/IPv6 泄漏、
+    真实 Xfce 节点配置窗口与最终 ISO 重打未验证，不得写成已实测。
 
 ================================================================================
 　　　　　　　　　　—— Augus OS 27 January 开发目标说明书 V1.0.0（永久冻结） 结束 ——
