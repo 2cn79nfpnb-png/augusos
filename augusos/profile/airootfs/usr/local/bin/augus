@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Augus OS 27 January —— augus 命令中心
 # 统一入口：系统概览 / 体检修复 / 主题引擎 / 更新 / 清理
-# 用法: augus [status|doctor|fix|theme|update|clean|apps|mode|framegen|region|setup|ai|frost|shift|lingo|settings|version|help]
+# 用法: augus [status|doctor|fix|theme|update|clean|apps|mode|framegen|region|setup|ai|frost|shift|lingo|breathe|settings|version|help]
 
 VERSION="V1.0.0"
 SESSION_DIR="${XDG_RUNTIME_DIR:-/tmp}"
@@ -422,6 +422,10 @@ cmd_lingo() {
     "$BIN_DIR/augus-lingo" "$@"
 }
 
+cmd_breathe() {
+    "$BIN_DIR/augus-breathe" "$@"
+}
+
 cmd_settings() {
     "$BIN_DIR/augus-settings" "$@"
 }
@@ -462,11 +466,13 @@ cmd_help() {
                        ⚡ Augus Shift 异构任务调度：分析画像并在 CPU/GPU 间选择真实后端
   ${C_CYAN}augus lingo${C_RESET} "中文指令" | confirm [计划ID] | cancel | undo | status | gui
                        🗣️ Augus 语令：先预览动作卡，确认后执行；主题/模式/帧生成/区域/冰封可撤销
+  ${C_CYAN}augus breathe${C_RESET} [status|request "中文" [--apply]|list|show <ID>|edit <ID>|apply <ID> [--allow-destructive]|rollback <ID>|reject <ID>|history|report|config|gui]
+                       🧬 Augus Breathe 呼吸引擎：普通模式只诊断/提案，Root 模式下 AI 才可执行修改（快照+验证+回滚）
   ${C_CYAN}augus settings${C_RESET}           ⚙️ 打开 Augus 统一设置中心
   ${C_CYAN}augus version${C_RESET}         版本信息
 
   图形控制中心：${C_VIOLET}augus-hub${C_RESET}    欢迎中心：${C_VIOLET}augusos-welcome${C_RESET}
-  新应用：${C_VIOLET}augus-settings${C_RESET} · ${C_VIOLET}augus-frost-gui${C_RESET} · ${C_VIOLET}augus-shift-gui${C_RESET} · ${C_VIOLET}augus-lingo-gui${C_RESET}
+  新应用：${C_VIOLET}augus-settings${C_RESET} · ${C_VIOLET}augus-frost-gui${C_RESET} · ${C_VIOLET}augus-shift-gui${C_RESET} · ${C_VIOLET}augus-lingo-gui${C_RESET} · ${C_VIOLET}augus-breathe-gui${C_RESET}
 EOF
 }
 
@@ -492,6 +498,7 @@ case "${1:-help}" in
     frost|ice|freeze) shift; cmd_frost "$@" ;;
     shift|dispatch) shift; cmd_shift "$@" ;;
     lingo|语令) shift; cmd_lingo "$@" ;;
+    breathe|呼吸|自适应) shift; cmd_breathe "$@" ;;
     settings|设置) shift; cmd_settings "$@" ;;
     version|--version|-v) cmd_version ;;
     help|--help|-h|"") cmd_help ;;

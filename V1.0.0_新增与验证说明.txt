@@ -272,3 +272,93 @@ AugusOS_开发目标_四模式与灵动岛.txt 与本说明；按此前惯例不
      augus-shift(-gui)、augus-lingo(-gui)、augus-settings 与 4 个新 desktop/dockitem 及更新文档。
    · 同步公开仓库 https://github.com/2cn79nfpnb-png/augusos 并推送本轮改动；仍排除 206MB+ 的
      opencode 二进制、壁纸、大图标与含 API Key 的 etc/skel/.config/opencode/opencode.json。
+
+九、Augus Breathe 呼吸引擎（本轮新增，白盒可编辑 AI 自适应；版本仍 V1.0.0）
+
+1. 新增/修改文件
+   · 默认模板（etc/augusos/breathe/）：config.json、autonomy.json、profile.json、
+     prompts/system.md、rules.d/00-example.json（默认禁用）、rules.d/README.txt。
+   · 引擎：usr/local/lib/augusos/breathe_engine.py。
+   · CLI/GUI：usr/local/bin/augus-breathe、usr/local/bin/augus-breathe-gui
+     （WMClass AugusOS-Breathe，GTK3 液态玻璃暗色卡片）。
+   · 集成：usr/local/bin/augus（breathe|呼吸|自适应 + help）、usr/local/bin/augus-settings
+     （第 10 分区「🧬 Augus Breathe · 呼吸引擎」）、usr/local/bin/augus-hub（第二排「🧬 自适应」+
+     副标题/footer）、usr/local/bin/augusos-welcome（13 张卡片，默认 1100×980）、
+     usr/local/bin/augus-spotlight（Breathe 动作）、usr/local/bin/augus-setup（内置清单新增
+     呼吸引擎分组，共 10 组）、usr/local/lib/augusos/lingo_engine.py（breathe.request 与
+     “打开呼吸引擎”别名）、usr/share/applications/augusos-breathe.desktop（第 16 个）、
+     etc/skel/.config/plank/dock1/launchers/20-breathe.dockitem（第 21 项）。
+   · 文档：README.md（1.5.9 等，副本 augusos/README.md）、AugusOS_安装后设置教程.txt
+     （完成页/第八节【5】/FAQ/配置表/诚实边界，副本同步到 airootfs usr/share/doc/augusos/）、
+     AugusOS_开发目标_四模式与灵动岛.txt（2.13、M31–M33、验收、风险）、本说明。
+
+2. 引擎闭环
+   · 感知/体检：/proc/meminfo（可用/总量/Swap）、/proc/loadavg、CPU 核数、磁盘占用、
+     当前主题、当前模式、Breathe sysctl 文件；读数写入 readings.jsonl。
+   · 诊断规划：planner=auto 先尝试 AI（ai.json + OpenCode provider augus，OpenAI 兼容
+     /chat/completions，读取可编辑 prompts/system.md 与 profile.json）；未启用/超时/报错/
+     非 JSON 回退本地启发式并在诊断说明；--planner heuristic 强制离线；--planner ai 失败 rc=1。
+   · 本地启发式：主题（深/浅/夜间/自动/刺眼）、性能（vm.swappiness=10、
+     vfs_cache_pressure=50、dirty_ratio=15、dirty_background_ratio=5；游戏追加 performance；
+     开机慢仅当 bluetooth.service 已启用且未提蓝牙时追加禁用）、耗电（mode.power powersave）、
+     内存（drop_caches；有 swap 追加 swappiness=60，无 swap 如实说明）、磁盘（apt-get clean）、
+     网络（netdev_max_backlog=16384、somaxconn=1024、tcp_fastopen=3）；无匹配生成
+     needs_info 提案（可编辑补动作后 apply）。
+   · 可编辑提案：~/.config/augusos/breathe/proposals/<ID>.json；含 title/summary/
+     user_request/source/diagnosis/expected_effect/actions/verify/status/editable_file；
+     用户可编辑 actions/verify 后 apply，apply 重新做白名单与格式校验。
+   · 用户规则：rules.d/*.json（关键词→then 动作）命中后追加动作；用户画像/锁定字段
+     （profile.json / config.json 的 locked_fields）通过 config lock/unlock 维护。
+   · 双重门禁：current_mode()=="root" 且 euid==0（仅 AUGUS_BREATHE_TEST_ALLOW_NONROOT=1
+     隔离测试放行非 root）；配置 require_root_mode 硬编码拒绝修改；普通模式 apply 返回
+     blocked、退出码 2、提案保留 pending。
+   · 动作白名单：theme.set（规范化阶段名验证 day/night 等）、sysctl.set、file.write
+     （仅 ~/.config/augusos、/etc/augusos、/etc/sysctl.d、/etc/systemd/system；拒绝 ..、
+     符号链接、路径逃逸、>200KB）、service.set、package.set、mode.power、
+     memory.drop_caches、command.run（仅 argv 无 shell、必须 destructive 且显式
+     --allow-destructive，可带 undo_argv）。
+   · 事务：快照（文件内容+权限、服务原状态、软件包原状态、性能档原状态、命令 undo）→
+     执行 → 验证（theme_mode/file_contains/command_exit_zero）→ 失败或验证失败自动逆序
+     回滚；成功后可手动 rollback；history.jsonl 记录 created/applied/apply_failed/
+     verify_failed/rolled_back/rejected；keep_proposals 淘汰旧 rejected/rolled_back 提案；
+     keep_snapshots 仅配置预留，自动清理旧快照未实现。
+
+3. 验证记录（云主机非 root，使用假系统命令与隔离临时 HOME；不含真实系统/图形环境）
+   · 引擎/CLI 17 项（augusos/tests/breathe/test_engine.py，全部 PASS）：
+     默认配置初始化且不覆盖用户 config 编辑；普通模式 request 生成 pending、apply 被拦截
+     （rc=2）且 sysctl 文件未出现；Root+测试钩子 apply 成功（写 sysctl 文件、fake sysctl
+     -w 记录、augus-mode power performance、验证、快照）；手动 rollback 删除新建 sysctl
+     文件；theme.set（light 旧值 → dark）与 rollback 恢复 light；rules.d 启用示例后
+     “眼睛累”追加 night 且 verify 仅验证最终主题；验证失败自动回滚并删除新建文件；
+     file.write 拒绝 /etc/passwd 与 .. 路径；command.run 无 --allow-destructive 拒绝、
+     带标志执行 touch、rollback 用 undo_argv rm 删除；config set/lock/unlock 与
+     require_root_mode 拒绝；reject/list/show/history/report/edit；耗电/内存/网络/开机
+     启发式；AI 未启用 auto 回退 heuristic；无匹配 needs_info；service/package/mode.power
+     执行、快照记录与 rollback（fake systemctl/apt-get 记录）。
+   · GUI stub 6 项（augusos/tests/breathe/test_gui.py，全部 PASS）：BreatheWindow 初始化/门禁横幅/
+     空列表；诊断生成提案并渲染卡片；普通模式下点应用被拦截且零修改；切 Root 后点应用成功；
+     点回滚恢复；拒绝提案与配置目录按钮。
+   · 集成 8 项（augusos/tests/breathe/test_integrations.py，全部 PASS）：Settings 实例化 10 分区含 Breathe
+     标签；Hub 含「🧬 自适应」按钮与 Breathe 副标题；Welcome 13 张卡片；Spotlight 含
+     Breathe 动作；Lingo preview("让系统呼吸：优化性能") 为 breathe.request、
+     preview("打开呼吸引擎") 为 app.launch、旧“切换深色主题”仍解析；desktop 16 个
+     （augusos-breathe.desktop 含 WMClass AugusOS-Breathe 与 Exec）、dock 21 个
+     （20-breathe.dockitem）；Setup 内置清单 10 组含呼吸引擎；Lingo confirm 执行 breathe.request 只生成 pending 提案、无撤销、无系统修改；augus CLI 含 breathe 帮助/分发。
+   · AI 规划器 5 项（augusos/tests/breathe/test_ai.py，全部 PASS，本地 mock OpenAI 兼容 HTTP 服务）：
+     请求路径 /v1/chat/completions、Bearer 密钥、model=mock-model、user prompt 含用户画像；
+     verify 归一化为最终主题与 sysctl 临时路径；AI 提案在 Root（测试钩子）apply 成功并写入
+     临时 sysctl；AI 500 时 auto 回退 heuristic 并在诊断注明；显式 --planner ai 失败报错；
+     非 JSON 返回 auto 回退 heuristic。
+   · 回归：核心引擎测试在补丁后重跑通过；GTK stub 下集成测试全部通过；全量 py_compile /
+     compileall / bash -n 见下方打包记录。
+   · 未实测/未实现（必须如实告知）：真实 root 会话与真实 sysctl/systemctl/apt-get 系统变更；
+     真实 Xfce/X11 窗口渲染（stub 仅逻辑验证）；真实 AI 服务联网（仅本地 mock 验证 HTTP 协议）；
+     真实 root 可写 cgroup/swap、GPU 等相关旧项不变；快照自动清理、AI 改写自身代码的副本
+     测试与原子替换管线、通用 GPU↔CPU 指令翻译未实现；最终 ISO 未重打。
+
+4. 本轮重新打包与仓库
+   · 重新生成 Augus_OS_27_January_V1.0.0_新功能源码.tar.gz（文本源码全量，排除
+     __pycache__/*.pyc/opencode/opencode.json/图片等二进制，tar 根目录
+     Augus_OS_27_January_V1.0.0/），并校验 sha256 与清单。
+   · 同步并推送公开仓库 https://github.com/2cn79nfpnb-png/augusos（main 分支），提交前做
+     secret/大二进制扫描；版本文件与关于页仍 V1.0.0。

@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus OS 27 January —— augus-breathe 呼吸引擎命令行（V1.0.0 原型）。
+
+核心规则：普通模式只生成提案；只有 Root 模式才允许 apply 修改系统。
+所有配置/提示词/规则/提案均在 ~/.config/augusos/breathe/ 下，用户可直接编辑。
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LIB = os.path.normpath(os.path.join(HERE, "..", "lib", "augusos"))
+for p in (LIB, "/usr/local/lib/augusos"):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+import breathe_engine as be  # noqa: E402
+
+VERSION = be.VERSION
+
+
+def _out_json(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def _editor_open(path):
+    editor = os.environ.get("EDITOR") or os.environ.get("VISUAL")
+    if editor:
+        try:
+            rc = subprocess.call([editor, path])
+            return rc == 0
+        except Exception:  # noqa: BLE001
+            return False
+    return False
+
+
+def cmd_status(args):
+    st = be.status()
+    if args.json:
+        _out_json(st)
+        return 0
+    print("🧬 Augus Breathe 呼吸引擎 · %s" % VERSION)
+    print("  当前模式：%s ｜ 可执行修改：%s" % (st["mode"], "✅ 是（Root 模式）" if st["can_modify"] else "否（只读/提案）"))
+    print("  门禁：%s" % st["gate_reason"])
+    print("  当前读数：%s" % be.format_context_status(st))
+    c = st["counts"]
+    print("  提案：待执行 %d ｜ 已应用 %d ｜ 需补充 %d ｜ 已回滚 %d ｜ 失败 %d ｜ 已拒绝 %d" % (
+        c["pending"], c["applied"], c["needs_info"], c["rolled_back"], c["failed"], c["rejected"]))
+    print("  可编辑文件（用户拥有最终决定权）：")
+    for f in st["editable_files"]:
+        print("    · %s — %s" % (f["path"], f["desc"]))
+    print("  用法：augus-breathe request \"优化性能\"  → 编辑提案 → 切到 Root 模式后 augus-breathe apply <ID>")
+    return 0
+
+
+def cmd_init(args):
+    cdir = be.ensure_user_config()
+    print("✅ 已初始化用户可编辑配置：%s" % cdir)
+    for f in be.editable_files():
+        print("  · %s" % f["path"])
+    return 0
+
+
+def cmd_config(args):
+    sub = args.cfg_cmd
+    if sub in (None, "show"):
+        print("📄 用户可编辑配置目录：%s" % be._config_dir())
+        for name in ("config.json", "autonomy.json", "profile.json"):
+            p = os.path.join(be._config_dir(), name)
+            print("\n== %s ==" % p)
+            print(be._read_text(p).rstrip())
+        return 0
+    if sub == "path":
+        print(be._config_dir())
+        return 0
+    if sub == "get":
+        val, ok = be.config_get(args.key)
+        if not ok:
+            print("找不到字段：%s" % args.key, file=sys.stderr)
+            return 1
+        print(json.dumps(val, ensure_ascii=False) if isinstance(val, (dict, list, bool)) else val)
+        return 0
+    if sub == "set":
+        try:
+            val = json.loads(args.value)
+        except Exception:  # noqa: BLE001
+            val = args.value
+        res = be.config_set(args.key, val, target=args.file)
+        if not res.get("ok"):
+            print("❌ %s" % res.get("error"), file=sys.stderr)
+            return 2
+        print("✅ 已写入 %s：%s = %s" % (res["file"], res["key"], json.dumps(res["value"], ensure_ascii=False)))
+        return 0
+    if sub in ("lock", "unlock"):
+        res = be.lock_field(args.key, lock=(sub == "lock"), target=args.file)
+        if not res.get("ok"):
+            print("❌ %s" % res.get("error"), file=sys.stderr)
+            return 2
+        print("🔒 %s：%s ｜ 已锁定字段：%s" % ("已锁定" if sub == "lock" else "已解锁", args.key,
+                                           ", ".join(res["locked_fields"]) or "（无）"))
+        return 0
+    if sub == "edit":
+        be.ensure_user_config()
+        mapping = {
+            "config": os.path.join(be._config_dir(), "config.json"),
+            "autonomy": os.path.join(be._config_dir(), "autonomy.json"),
+            "profile": os.path.join(be._config_dir(), "profile.json"),
+            "prompt": be._prompt_path(),
+        }
+        p = mapping.get(args.file, mapping["profile"])
+        if not os.path.exists(p):
+            print("文件不存在：%s" % p, file=sys.stderr)
+            return 1
+        if _editor_open(p):
+            print("已保存编辑：%s" % p)
+        else:
+            print("未设置 EDITOR；请手动编辑：%s" % p)
+        return 0
+    print("未知 config 子命令", file=sys.stderr)
+    return 2
+
+
+def cmd_request(args):
+    res = be.create_proposal(args.text, planner=args.planner)
+    if not res.get("ok"):
+        if args.json:
+            _out_json(res)
+        else:
+            print("❌ %s" % res.get("error"), file=sys.stderr)
+        return 1
+    p = res["proposal"]
+    if not args.apply:
+        if args.json:
+            _out_json({"ok": True, "proposal": p, "root_allowed": res.get("root_allowed")})
+        else:
+            print("🧬 已生成提案（尚未修改系统）：")
+            print(be.format_proposal(p))
+            allowed, reason, _ = be.root_gate()
+            if allowed:
+                print("  ▶️ 当前是 Root 模式：确认无误后可执行  augus-breathe apply %s" % p["id"])
+            else:
+                print("  🔒 %s" % reason)
+        return 0
+    # --apply：受 Root 门禁保护
+    ap = be.apply_proposal(p["id"], allow_destructive=args.allow_destructive)
+    if args.json:
+        _out_json(ap)
+    else:
+        if ap.get("ok"):
+            print("✅ 提案 %s 已执行并通过验证。" % p["id"])
+            for r in ap.get("results") or []:
+                print("  · [%s] %s" % (r.get("type"), r.get("message")))
+            print("  撤销：augus-breathe rollback %s" % p["id"])
+        else:
+            print("❌ 未应用：%s" % ap.get("error"), file=sys.stderr)
+    if not ap.get("ok"):
+        return 2 if ap.get("blocked") else 1
+    return 0
+
+
+def cmd_list(args):
+    items = be.list_proposals()
+    if args.json:
+        _out_json(items)
+        return 0
+    if not items:
+        print("暂无提案。运行 augus-breathe request \"优化性能\" 生成一份。")
+        return 0
+    for p in items:
+        print(be.format_proposal(p, brief=True))
+        print()
+    return 0
+
+
+def cmd_show(args):
+    p = be.load_proposal(args.id)
+    if not p:
+        print("找不到提案：%s" % args.id, file=sys.stderr)
+        return 1
+    if args.json:
+        _out_json(p)
+    else:
+        print(be.format_proposal(p))
+        if p.get("results"):
+            print("  执行结果：")
+            for r in p["results"]:
+                print("    %s [%s] %s" % ("✅" if r.get("ok") else "❌", r.get("type"), r.get("message")))
+        if p.get("verify_results"):
+            print("  验证：")
+            for r in p["verify_results"]:
+                print("    %s %s" % ("✅" if r.get("ok") else "❌", r.get("message")))
+        if p.get("error"):
+            print("  错误：%s" % p["error"])
+    return 0
+
+
+def cmd_edit(args):
+    p = be.load_proposal(args.id)
+    if not p:
+        print("找不到提案：%s" % args.id, file=sys.stderr)
+        return 1
+    path = be._proposal_path(args.id)
+    if args.json:
+        _out_json({"path": path})
+        return 0
+    if _editor_open(path):
+        # 编辑后校验
+        newp = be.load_proposal(args.id)
+        errs = be.validate_proposal(newp or {})
+        if errs:
+            print("⚠️ 编辑后校验未通过：%s" % "；".join(errs), file=sys.stderr)
+            return 2
+        print("✅ 已保存并校验通过：%s" % path)
+    else:
+        print("请手动编辑提案文件（保存后 apply 会重新校验）：%s" % path)
+    return 0
+
+
+def cmd_apply(args):
+    res = be.apply_proposal(args.id, allow_destructive=args.allow_destructive)
+    if args.json:
+        _out_json(res)
+    else:
+        if res.get("ok"):
+            print("✅ 提案 %s 已执行并通过验证。" % args.id)
+            for r in res.get("results") or []:
+                print("  · [%s] %s" % (r.get("type"), r.get("message")))
+            for r in res.get("verify_results") or []:
+                print("  ✔ 验证：%s" % r.get("message"))
+            print("  快照：%s ｜ 撤销：augus-breathe rollback %s" % (res.get("snapshot_id"), args.id))
+        else:
+            print("❌ 未应用：%s" % res.get("error"), file=sys.stderr)
+            if res.get("blocked"):
+                print("  （提案仍为 pending；切到 🔓 Root 模式后再执行。）", file=sys.stderr)
+    if not res.get("ok"):
+        return 2 if res.get("blocked") else 1
+    return 0
+
+
+def cmd_rollback(args):
+    res = be.rollback_proposal(args.id)
+    if args.json:
+        _out_json(res)
+    else:
+        if res.get("ok"):
+            print("↩️ 提案 %s 已回滚（%s）" % (args.id, res.get("snapshot_id")))
+            for r in res.get("results") or []:
+                print("  %s %s" % ("✅" if r.get("ok") else "❌", r.get("message")))
+        else:
+            print("❌ 回滚失败：%s" % res.get("error"), file=sys.stderr)
+            for r in res.get("results") or []:
+                if not r.get("ok"):
+                    print("  ❌ %s" % r.get("message"), file=sys.stderr)
+    return 0 if res.get("ok") else 1
+
+
+def cmd_reject(args):
+    res = be.reject_proposal(args.id)
+    if args.json:
+        _out_json(res)
+    else:
+        print(("🗑️ 已拒绝提案 %s" % args.id) if res.get("ok") else ("❌ %s" % res.get("error")), file=sys.stderr if not res.get("ok") else sys.stdout)
+    return 0 if res.get("ok") else 1
+
+
+def cmd_history(args):
+    items = be.history(args.limit)
+    if args.json:
+        _out_json(items)
+        return 0
+    if not items:
+        print("暂无历史记录。")
+        return 0
+    for it in items:
+        print("%s  %-14s %s %s" % (it.get("ts", ""), it.get("type", ""), it.get("proposal_id", ""),
+                                    it.get("raw", "") or it.get("error", "") or ""))
+    return 0
+
+
+def cmd_report(args):
+    st = be.status()
+    h = be.history(20)
+    r = be.readings(10)
+    if args.json:
+        _out_json({"status": st, "history": h, "readings": r})
+        return 0
+    print("🧬 Augus Breathe 报告 · %s" % VERSION)
+    print("  %s" % be.format_context_status(st))
+    print("  门禁：%s" % st["gate_reason"])
+    print("  最近读数（最多 10 条，用于“呼吸”趋势）：")
+    for it in r[-5:]:
+        print("    %s  可用内存 %.1f%%  负载 %.2f  磁盘 %.1f%%" % (
+            it.get("ts"), it.get("mem_avail_pct", 0.0), it.get("load1", 0.0), it.get("disk_pct", 0.0)))
+    print("  最近操作：")
+    for it in h[-8:]:
+        print("    %s  %-12s %s %s" % (it.get("ts", ""), it.get("type", ""), it.get("proposal_id", ""),
+                                        it.get("raw", "") or it.get("error", "") or ""))
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="augus-breathe", description="Augus Breathe 呼吸引擎（V1.0.0）")
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("status"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_status)
+    p = sub.add_parser("init"); p.set_defaults(func=cmd_init)
+    p = sub.add_parser("config")
+    csub = p.add_subparsers(dest="cfg_cmd")
+    csub.add_parser("show"); csub.add_parser("path")
+    cg = csub.add_parser("get"); cg.add_argument("key")
+    cs = csub.add_parser("set"); cs.add_argument("key"); cs.add_argument("value"); cs.add_argument("--file", default="profile", choices=("profile", "config", "autonomy"))
+    cl = csub.add_parser("lock"); cl.add_argument("key"); cl.add_argument("--file", default="profile", choices=("profile", "config"))
+    cu = csub.add_parser("unlock"); cu.add_argument("key"); cu.add_argument("--file", default="profile", choices=("profile", "config"))
+    ce = csub.add_parser("edit"); ce.add_argument("--file", default="profile", choices=("profile", "config", "autonomy", "prompt"))
+    p.set_defaults(func=cmd_config)
+
+    p = sub.add_parser("request")
+    p.add_argument("text")
+    p.add_argument("--apply", action="store_true")
+    p.add_argument("--allow-destructive", action="store_true")
+    p.add_argument("--planner", default="auto", choices=("auto", "heuristic", "ai"))
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_request)
+
+    p = sub.add_parser("list"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_list)
+    p = sub.add_parser("show"); p.add_argument("id"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_show)
+    p = sub.add_parser("edit"); p.add_argument("id"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_edit)
+    p = sub.add_parser("apply"); p.add_argument("id"); p.add_argument("--allow-destructive", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_apply)
+    p = sub.add_parser("rollback"); p.add_argument("id"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_rollback)
+    p = sub.add_parser("reject"); p.add_argument("id"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_reject)
+    p = sub.add_parser("history"); p.add_argument("--limit", type=int, default=30); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_history)
+    p = sub.add_parser("report"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_report)
+    p = sub.add_parser("gui"); p.set_defaults(func=None)
+
+    args = ap.parse_args(argv)
+    if args.cmd == "gui":
+        gui = os.path.join(HERE, "augus-breathe-gui")
+        if not os.path.exists(gui):
+            gui = "/usr/local/bin/augus-breathe-gui"
+        if os.path.exists(gui):
+            os.execv(gui, [gui])
+        print("找不到 augus-breathe-gui", file=sys.stderr)
+        return 1
+    if not getattr(args, "func", None):
+        ap.print_help()
+        return 0
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

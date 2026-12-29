@@ -1,0 +1,9 @@
+{
+  "enabled": false,
+  "id": "example-night-eye-care",
+  "keywords": ["眼睛累", "刺眼", "太亮"],
+  "then": [
+    {"type": "theme.set", "mode": "night", "risk": "low", "reason": "用户觉得刺眼，切换到夜间主题"}
+  ],
+  "note": "示例规则：把 enabled 改为 true 即可生效；关键词命中后会把 then 中的动作加入提案，可在提案里继续编辑。"
+}

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=🧬 Augus Breathe
+Name[zh_CN]=🧬 Augus Breathe 呼吸引擎
+Name[en]=🧬 Augus Breathe
+Comment=用户可编辑的 AI 系统自适应：普通模式只读诊断与提案，Root 模式才允许执行修改；自动快照、验证、回滚
+Exec=/usr/local/bin/augus-breathe-gui
+Icon=augusos
+Terminal=false
+Categories=Utility;System;Settings;
+StartupNotify=true
+StartupWMClass=AugusOS-Breathe

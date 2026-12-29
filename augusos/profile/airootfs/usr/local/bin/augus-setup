@@ -208,7 +208,7 @@ BUILTIN_GROUPS = [
     ("系统与桌面", "Linux 6.8 HWE 内核 · Ubuntu 22.04 LTS 用户态 · Xfce 4.16 · picom 毛玻璃 · "
                   "Plank Dock · LightDM · fcitx5 拼音输入法 · Liquid Glass 时间感知主题"),
     ("Augus 自研应用", "❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令（中文指令预览/执行/撤销）· "
-                       "⚙️ Augus 设置中心 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛（含帧生成开关）· "
+                       "⚙️ Augus 设置中心 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛（含帧生成开关）· 🧬 Augus Breathe 呼吸引擎 · "
                        "🧩 Augus 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 Augus 区域模拟 · 🎨 主题引擎 · "
                        "💼🎮🎬🔓🖥️ 五模式引擎（Work/Game/Studio/Root/Server）· 🌐 多 Wi-Fi 聚合 · 🎞️ 系统级帧生成 · 🧭 设置向导"),
     ("浏览器与网络", "Firefox（Mozilla 官方中文版，非 Snap）· FileZilla · Remmina（RDP/VNC）· "
@@ -225,6 +225,9 @@ BUILTIN_GROUPS = [
                    "Logs · Maps"),
     ("AI 编程助手", "OpenCode 1.19.6（augus-code / oc）· 预置 NVIDIA Nemotron 3.5 Lightning 30B A3B，"
                     "可在本向导或 augus-setup 中改为自己的 OpenAI 兼容 API"),
+    ("呼吸引擎（Augus Breathe）", "🧬 用户可编辑的白盒 AI 自适应：普通模式只读诊断并生成可编辑 JSON 提案；"
+                                 "🔓 Root 模式才允许执行修改；执行前自动快照、执行后验证、失败/随时可回滚；"
+                                 "配置、提示词、规则、画像与提案全部是用户可编辑文件（~/.config/augusos/breathe/）"),
 ]
 
 

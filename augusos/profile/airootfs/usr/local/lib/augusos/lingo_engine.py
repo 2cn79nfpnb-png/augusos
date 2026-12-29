@@ -24,7 +24,7 @@ STATE_DIR = os.environ.get("AUGUS_LINGO_STATE") or os.path.expanduser("~/.config
 PALETTE = {
     "theme.set": "🎨", "mode.set": "⚙️", "framegen.set": "🎞️", "region.use": "🌍",
     "frost.freeze": "❄️", "frost.thaw": "🔥", "shift.run": "⚡", "shift.bench": "🧪",
-    "app.launch": "🚀",
+    "breathe.request": "🧬", "app.launch": "🚀",
 }
 
 APP_ALIASES = [
@@ -39,6 +39,7 @@ APP_ALIASES = [
     (("冰封窗口", "冰封", "frost"), "augus-frost-gui", "Augus Frost"),
     (("异构调度", "shift", "任务调度"), "augus-shift-gui", "Augus Shift"),
     (("语令", "lingo"), "augus-lingo-gui", "Augus 语令"),
+    (("呼吸引擎", "呼吸", "breathe", "自适应"), "augus-breathe-gui", "Augus Breathe 呼吸引擎"),
     (("灵动岛", "island"), "augus-island", "灵动岛"),
     (("终端", "terminal"), "xfce4-terminal", "终端"),
     (("文件管理器", "文件", "thunar"), "thunar", "文件管理器"),
@@ -360,6 +361,19 @@ def _parse_shift(raw, t):
                        "若强制 GPU 但本机无 CUDA/PyTorch 后端会失败并如实报错。" if backend == "gpu" else ""))
 
 
+def _parse_breathe(raw, t):
+    # 「让系统呼吸：优化性能」→ 生成可编辑的 Breathe 提案（不直接改系统）
+    m = re.search(r"^(?:让系统|请)?\s*(?:呼吸|breathe)(?:一下)?\s*[：:，,\s]+(.+)$", str(raw or "").strip(), re.I)
+    if not m:
+        return None
+    req = m.group(1).strip()
+    if not req:
+        return None
+    return _action("breathe.request", request=req, raw=raw,
+                   title="🧬 呼吸引擎：为「%s」生成优化提案" % req[:24],
+                   detail="调用 augus-breathe request 只读诊断并生成可编辑提案；执行修改必须在 🔓 Root 模式运行 augus-breathe apply。")
+
+
 def _parse_app(raw, t):
     m = re.search(r"^(?:打开|启动|运行|进入|开|launch|open)\s*(?:一下)?\s*(.+)$", t, re.I)
     if not m:
@@ -379,7 +393,7 @@ def parse_part(raw):
     if not raw or not raw.strip():
         return None
     t = _norm(raw)
-    for fn in (_parse_theme, _parse_mode, _parse_framegen, _parse_region, _parse_frost, _parse_shift, _parse_app):
+    for fn in (_parse_theme, _parse_mode, _parse_framegen, _parse_region, _parse_frost, _parse_shift, _parse_breathe, _parse_app):
         r = fn(raw, t)
         if r is not None:
             if isinstance(r, dict) and "kind" in r:
@@ -411,6 +425,7 @@ def help_text():
         "  🌍 区域模拟：「把地区切换到美国」「模拟日本东京」——仅基础地区非中国大陆时可用；不改变真实公网 IP\n"
         "  ❄️ 冰封：「冻结 1234」「把微信窗口冻结」「解冻微信」\n"
         "  ⚡ 调度：「运行哈希任务」「运行矩阵乘法」「用 GPU 跑 256 矩阵乘法」「跑一下 Shift 基准测试」\n"
+        "  🧬 Breathe：「让系统呼吸：优化性能」「打开呼吸引擎」——只生成可编辑提案，执行修改需 Root 模式\n"
         "  🚀 应用：「打开设置」「打开应用库」「打开终端」「打开区域模拟」\n"
         "  🔗 多动作：「打开深色模式，然后开启帧生成」\n"
         "先预览，确认后才执行；每个可撤销动作都可运行 augus-lingo undo 撤回上一步。"
@@ -448,6 +463,8 @@ def preview(text):
         notes.append("⚠️ 冻结整个进程树可能导致网络/音频/定时器断开或超时，请先保存文档。")
     if any(x["kind"] == "shift.run" and x.get("backend") == "gpu" for x in actions):
         notes.append("⚡ 强制 GPU 需要本机已安装 PyTorch + CUDA 且可用；否则命令会失败并给出原因，不会伪造 GPU 结果。")
+    if any(x["kind"] == "breathe.request" for x in actions):
+        notes.append("🧬 Breathe 只读诊断并生成可编辑提案；AI 修改系统仅在 🔓 Root 模式允许，执行前自动快照、执行后验证。")
 
     plan_id = "lingo-%s-%s" % (datetime.datetime.now().strftime("%Y%m%d-%H%M%S"),
                                hashlib.sha1((raw + str(time.time())).encode()).hexdigest()[:4])
@@ -713,6 +730,21 @@ def _do_action(action, snapshot):
             return False, err or out or "区域模拟启用失败", None
         return True, out or ("已启用区域模拟：%s · %s（软件级模拟，不改变真实公网 IP）" % (
             action["region_name"], action["city_name"])), snapshot
+    if k == "breathe.request":
+        rc, out, err = _run([_bin("augus-breathe"), "request", action["request"], "--json"], timeout=120)
+        if rc != 0:
+            return False, err or out or "Breathe 提案生成失败", None
+        msg = out
+        m = re.search(r"\{.*\}", out, re.S)
+        if m:
+            try:
+                j = json.loads(m.group(0))
+                p = j.get("proposal") or {}
+                msg = "已生成 Breathe 提案 %s（%s）：%s；普通模式只读，切到 Root 模式后运行 augus-breathe apply %s" % (
+                    p.get("id"), p.get("status"), p.get("title"), p.get("id"))
+            except Exception:  # noqa: BLE001
+                pass
+        return True, msg, None
     if k == "frost.freeze":
         target = action["target"]
         argv = [_bin("augus-frost", "AUGUS_LINGO_FROST"), "freeze"]

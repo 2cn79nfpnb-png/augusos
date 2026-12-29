@@ -210,7 +210,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
      ⌨️ AUGUS 快速使用（Windows/macOS/Augus 三套快捷键方案 + 22 个快速动作）·
      🌍 Augus 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 ·
      💼🎮🎬🔓🖥️ 五模式引擎（Work/Game/Studio/Root/Server）· 🌐 多 Wi-Fi 聚合 ·
-     🎞️ 系统级帧生成 · 🤖 OpenCode 集成
+     🎞️ 系统级帧生成 · 🧬 Augus Breathe 呼吸引擎 · 🤖 OpenCode 集成
   3) 浏览器与网络
      Firefox（Mozilla 官方 zh-CN 版，安装在 /opt/firefox，非 snap）· FileZilla ·
      Remmina（RDP/VNC）· Transmission · Deluge · yt-dlp
@@ -234,16 +234,20 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
   9) AI 编程助手
      OpenCode 1.19.6（augus-code / oc）：预置 NVIDIA Nemotron 3.5 Lightning 30B A3B，
      也可在设置向导或 augus-ai 中换成自己的 OpenAI 兼容 API
-【Plank Dock 默认 20 项】
+ 10) 呼吸引擎（Augus Breathe）
+     🧬 用户可编辑的白盒 AI 自适应：普通模式只读诊断并生成可编辑 JSON 提案；只有 🔓 Root
+     模式才允许执行修改；执行前自动快照、执行后验证、失败/随时可回滚；配置、提示词、规则、
+     画像与提案全部是用户可编辑文件（~/.config/augusos/breathe/）
+【Plank Dock 默认 21 项】
   🚀 应用库与控制中心 · 👋 欢迎中心 · 📁 Thunar · 🌐 Firefox · 🖥️ 终端 · 📝 文本编辑器 ·
   🧮 计算器 · 🎬 VLC · 🖼️ GIMP · 📄 LibreOffice Writer · 🛍️ 软件商店 · 📥 安装 Augus OS ·
   🤖 OpenCode AI 编程助手 · 🧩 快捷指令 · ⌨️ 快速使用 · 🌍 区域模拟 ·
-  🗣️ Augus 语令 · ❄️ Augus Frost · ⚡ Augus Shift · ⚙️ Augus 设置
+  🗣️ Augus 语令 · ❄️ Augus Frost · ⚡ Augus Shift · ⚙️ Augus 设置 · 🧬 Augus Breathe
 【完成操作】
   · 点击「完成」：写入 first-run-done 与 setup-complete 标记，关闭向导并自动打开
     「Augus OS 欢迎中心」；以后登录不再自动弹出向导。
 
-八、V1.0.0 新应用使用教程（Frost / Shift / 语令 / 设置 / Emoji 标志）
+八、V1.0.0 新应用使用教程（Frost / Shift / 语令 / 设置 / Breathe / Emoji 标志）
 --------------------------------------------------------------------------------
 【1. ❄️ Augus Frost 冰封窗口】
   入口：Dock「❄️ Augus Frost」、应用库、命令中心 `augus frost gui`，或运行
@@ -306,7 +310,8 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         🌍 区域模拟：把地区切换到美国 / 模拟日本东京（仅基础地区非中国大陆时可用；不改变真实公网 IP）
         ❄️ 冰封：冻结 1234 / 把微信窗口冻结 / 解冻微信
         ⚡ 调度：运行哈希任务 / 运行矩阵乘法 / 用 GPU 跑 256 矩阵乘法 / 跑一下 Shift 基准测试
-        🚀 应用：打开设置 / 打开应用库 / 打开终端 / 打开区域模拟 / 打开冰封窗口
+        🧬 呼吸引擎：让系统呼吸：优化性能 / 打开呼吸引擎（只生成可编辑提案，Root 模式才执行修改）
+        🚀 应用：打开设置 / 打开应用库 / 打开终端 / 打开区域模拟 / 打开冰封窗口 / 打开呼吸引擎
         多动作：用逗号、然后、接着、并且、再连接，例如「把帧生成打开，然后把主题改成深色」
   可撤销：主题、模式、帧生成、区域模拟、冰封（撤销=解冻）；不可撤销（会明确提示）：打开应用、
         Shift 负载、解冻。动作执行失败即停止后续动作，前面已生效动作的撤销记录会保留。
@@ -315,12 +320,15 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 
 【4. ⚙️ Augus 设置中心】
   入口：Dock「⚙️ Augus 设置」、应用库/欢迎中心卡片、`augus settings` 或 `augus-settings`。
-  九个分区：
+  十个分区：
         🎨 外观：浅色 / 深色 / 自动（随昼夜）/ 夜间主题
         🚀 性能：五模式按钮（💼 Work / 🎮 Game / 🎬 Studio / 🔓 Root / 🖥️ Server）、当前模式、
            电源状态、Shift 状态与基准、Frost 状态与管理器入口
         🎞️ 帧生成与 🏝️ 灵动岛：开启/关闭帧生成、打开灵动岛
         🤖 AI 智能助手：只显示是否启用、模型与接口；不读取/不回显 API Key，配置走设置向导/ augus-ai
+        🧬 Augus Breathe 呼吸引擎：当前处于 Root 可执行还是只读/提案、待执行/已应用/已回滚数量、
+           规划器、用户可编辑目录；按钮「打开 Augus Breathe」「应用最早的待执行提案（仅 Root）」
+           「打开可编辑配置」
         🌍 区域模拟：基础地区、模拟状态、模拟 IP 画像与入口（不改变真实公网 IP）
         🗣️ 语令与效率工具：语令、撤销上一步、快捷指令、快速使用、Spotlight
         🧩 应用库与首次设置：应用库、重新运行设置向导、表情标志一览
@@ -329,16 +337,102 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
   说明：图形会话下切换五模式优先通过 pkexec 弹出管理员授权；没有 polkit/无图形显示时
         回退到 `augus mode <模式>`，失败会在底部状态栏显示原因。
 
-【5. Emoji 简化标志】
+【5. 🧬 Augus Breathe 呼吸引擎（用户可编辑的白盒 AI 自适应）】
+  入口：Dock「🧬 Augus Breathe」（第 21 项）、应用库「🧬 自适应」、欢迎中心第 12 张卡片、
+        ⚙️ 设置中心第 5 分区、Spotlight 搜「呼吸」、`augus breathe gui` / `augus-breathe-gui`。
+  它是什么：一个“有约束的自适应闭环”——
+        体检/读上下文 → 诊断规划 → 可编辑提案 → 确认/编辑 → 快照 → 执行 → 验证 →
+        失败自动回滚 / 手动回滚 → 记录历史与读数。时间越久，profile.json / rules.d 越贴合你。
+  最重要规则（双重门禁）：
+        · 普通 Work/Game/Studio/Server 模式：只读诊断并生成提案（pending），绝不修改系统；
+          点「应用」也会被拒绝并保留 pending。
+        · 只有 🔓 Root 模式 且进程有 root 权限时才允许执行修改；门禁不能通过配置文件关闭。
+        · 破坏性 command.run 动作还需要显式 --allow-destructive；GUI 不提供该开关。
+  图形界面怎么用：
+        1) 打开「🧬 Augus Breathe」，顶部横幅显示当前是「🔒 普通模式只读/提案」还是
+           「🔓 Root 模式可执行修改」，以及主题/可用内存/负载/根分区读数。
+        2) 输入框用中文说哪里不好用，例如「优化性能，游戏有点掉帧」「这个主题不好看」
+           「电脑很耗电」「清理磁盘」「开机太慢」「网速慢」；点「🔍 诊断并生成提案」。
+        3) 下方出现提案卡片：标题、状态、摘要、每个动作及原因、可编辑文件路径。
+           可点「📝 编辑」在编辑器里改 JSON（改参数/删动作/加动作，保存后 apply 会重新校验）。
+        4) 切到 🔓 Root 模式后点「⚡ 应用（仅 Root）」；成功后卡片变 ✅，可点「↩️ 回滚」。
+           验证失败会自动回滚并显示 ❌；也可点「🗑️ 拒绝」丢弃 pending 提案。
+  命令行怎么用：
+        augus breathe status                      # 门禁、读数、提案计数、可编辑文件清单
+        augus breathe request "优化性能"           # 只读诊断 + 生成待执行提案（任何模式）
+        augus breathe list                        # 列出提案（ID/状态/摘要）
+        augus breathe show <ID>                   # 查看诊断、动作、执行/验证结果
+        augus breathe edit <ID>                   # 用 $EDITOR 编辑提案（无 EDITOR 时打印路径）
+        # 切到 Root 模式后：
+        augus breathe apply <ID>                  # 快照 → 执行 → 验证；可加 --json
+        augus breathe rollback <ID>               # 手动回滚到执行前
+        augus breathe reject <ID>                 # 拒绝提案
+        augus breathe request "优化性能" --planner heuristic   # 强制本地规则（离线）
+        augus breathe request "优化性能" --planner ai          # 强制 AI，失败如实报错
+        augus breathe report                      # 最近读数/操作趋势报告
+        augus breathe history                     # 创建/应用/失败/回滚记录
+        augus breathe config show|path|get <键>|set <键> <值> [--file profile|config|autonomy]
+        augus breathe config lock <键> / unlock <键>  # 锁住用户画像/配置字段，防自己手滑或 AI 改
+        augus breathe config edit [--file profile|config|autonomy|prompt]
+        augus breathe gui
+  可编辑文件（全部在 ~/.config/augusos/breathe/，首次从 /etc/augusos/breathe/ 复制，
+  已有用户文件永不被覆盖；用编辑器改完保存即可，必要时重启界面刷新）：
+        config.json          planner(auto/ai/heuristic)、enabled、auto_verify、keep_snapshots、
+                             keep_proposals、ai_timeout、locked_fields；
+                             require_root_mode 是硬规则，改它会被拒绝/忽略。
+        autonomy.json        自主等级说明；当前所有系统修改都需要 Root 模式，破坏性动作需确认。
+        profile.json         你的画像：昵称、preferences、dislikes、locked_fields；AI 规划器读取。
+        prompts/system.md    AI 规划器系统提示词（只允许输出 JSON 提案）；可自己改风格/约束。
+        rules.d/*.json       用户规则：关键词命中就把 then 动作追加到提案；附禁用示例，
+                             把 enabled 改为 true 生效；格式见同目录 README.txt。
+        proposals/<ID>.json  提案本体：actions 数组、verify、notes 均可编辑；
+                             改完 apply 会重新做白名单与格式校验，非法动作会被拒绝。
+  工作示例（中文 → 系统实际做什么）：
+        「优化性能，游戏有点掉帧」→ 写 /etc/sysctl.d/99-augus-breathe.conf（swappiness=10、
+            vfs_cache_pressure=50、dirty_ratio=15、dirty_background_ratio=5）并逐项 sysctl -w；
+            Root 模式下同时切到 performance 性能档；验证配置文件内容。
+        「这个主题不好看」→ theme.set（根据当前主题切到 dark/light；theme-mode 由
+            augus-theme-engine 规范为 night/day 等阶段，验证兼容）。
+        「电脑很耗电」→ mode.power powersave（仅 Root 模式）。
+        「内存占用太高」→ sync + sysctl -w vm.drop_caches=3（只清页面缓存，不结束应用；
+            无 swap 时界面/诊断会说明不能凭空增加内存）。
+        「清理磁盘」→ apt-get clean（不改已安装软件与用户文件）。
+        「开机太慢」→ 仅当检测到 bluetooth.service 已启用且你没提蓝牙时，提案里追加禁用
+            bluetooth.service（可在编辑时删掉）。
+        「网速慢」→ 保守网络 sysctl（netdev_max_backlog=16384、somaxconn=1024、tcp_fastopen=3）。
+        「眼睛累」+ rules.d 示例 enabled=true → 命中用户规则，追加 theme.set night。
+        普通模式只生成上述提案；切到 Root 模式后 `augus breathe apply <ID>` 才会执行。
+  安全与回滚：
+        · apply 前为每个受影响文件备份内容与权限；服务/软件包/性能档记录原状态；命令记录
+          undo_argv；任何动作失败或验证失败 → 按相反顺序自动回滚并置 failed/rolled_back。
+        · 成功后可随时 rollback；快照在 ~/.local/state/augusos/breathe/snapshots/snap-<ID>/。
+        · file.write 仅允许 ~/.config/augusos/、/etc/augusos/、/etc/sysctl.d/、
+          /etc/systemd/system/；拒绝 ..、符号链接、路径逃逸与 >200KB 内容。
+        · command.run 只接受 argv 数组、不经过 shell、必须 risk=destructive，且 apply 时必须
+          显式 --allow-destructive；AI 提案里出现该动作时请逐项确认。
+        · AI 密钥只从既有 ai.json / OpenCode 配置读取，不写入提案、历史、日志或界面输出。
+  诚实边界：
+        · 原型不做“GPU 模拟 CPU/CPU 模拟 GPU”的通用翻译，也不让 AI 无约束改写内核或自身代码；
+          它只在白名单动作内做真实读数的保守调优。
+        · 快照自动清理（keep_snapshots）与 AI 改自身代码的副本测试管线尚未实现；快照目录需手动
+          清理旧记录；apply 成功后不会自动回滚（除非你手动 rollback）。
+        · 主题在无图形会话时只写模式文件/尽力调用主题引擎；真实外观变化需要 Xfce 图形会话。
+        · 当前验证在云主机非 root + 假系统命令 + GTK stub 下完成，真实 root/systemd/apt 变更与
+          最终 ISO 未实测；详见“十二、诚实边界与验证状态”。
+        · 使用 AI 规划器需先在设置向导或 augus-ai 启用 AI 助手；未启用时 planner=auto 自动
+          回退本地规则并在诊断里写明原因。
+
+【6. Emoji 简化标志】
   桌面入口、Plank Dock、Hub、欢迎中心、设置向导、Spotlight、灵动岛、快速使用统一使用
-  简单表情作为功能标志：🚀 应用库/控制中心 · ⚙️ 设置 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 ·
+  简单表情作为功能标志：🚀 应用库/控制中心 · ⚙️ 设置 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🧬 Breathe ·
   🌍 区域模拟 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ 快速使用 · 🎨 外观 · 🤖 AI ·
   🧭 设置向导 · 🩺 体检 · 🛡️ 防火墙 · 🔄 更新 · 👋 欢迎中心 · 📥 安装 · 📁 文件 · 🖥️ 终端。
 
 九、进入桌面后的基础设置（建议顺序）
 --------------------------------------------------------------------------------
 1. 欢迎中心（👋 Augus OS 欢迎中心）：安装到硬盘、应用库与控制中心、切换外观、Augus 设置、
-   Frost、Shift、语令、区域模拟、快捷指令、快速使用、系统更新、OpenCode 等 12 张卡片入口。
+   Frost、Shift、语令、区域模拟、快捷指令、快速使用、系统更新、Augus Breathe、OpenCode 等
+   13 张卡片入口。
 2. 安装到硬盘：点击“安装到硬盘”启动 Calamares（中文向导），可选 alongside / erase /
    manual 分区；安装前确认备份数据。
 3. 网络：右上角网络图标连接 Wi-Fi/有线；需要多 Wi-Fi 聚合时运行 augus net status 或
@@ -353,6 +447,8 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         sudo augus update        # 刷新 APT 并升级
         sudo ufw status          # 默认拒绝入站
 8. 开发者模式与 AI：需要时在灵动岛/终端切换到 root；终端运行 opencode 或 oc 使用 AI 助手。
+   🧬 呼吸引擎（Augus Breathe）：普通模式下先说哪里不好用并编辑提案；切到 🔓 Root 模式后
+   才能应用修改。可运行 `augus breathe status` 或直接打开 `augus-breathe-gui`。
 9. 区域模拟（仅非中国大陆基础地区）：
         augus-region status
         augus-region use us los-angeles
@@ -370,8 +466,9 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         augus-lingo-gui           # 🗣️ 语令：输入“打开深色模式，然后开启帧生成” → 预览 → 执行 → 撤销
         augus-frost-gui           # ❄️ 冰封窗口（输入 PID 或从语令冻结）
         augus-shift-gui           # ⚡ 异构调度：运行真实基准
+        augus-breathe-gui         # 🧬 呼吸引擎：输入“优化性能” → 编辑提案 → Root 模式应用/回滚
 12. 日常排障顺序：先看 `augus status` / `augus doctor`，再在 ⚙️ Augus 设置 → 系统体检
-    查看摘要；Frost/Shift/语令状态也可在设置页一屏确认。
+    查看摘要；Frost/Shift/语令/Breathe 状态也可在设置页一屏确认。
 
 十、设置文件与重置
 --------------------------------------------------------------------------------
@@ -390,9 +487,19 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 | ~/.config/augusos/lingo/plans/*.json               | 语令预览计划（pending/executed/failed/cancelled/undone） |
 | ~/.config/augusos/lingo/undo.json                  | 语令撤销栈（最近 50 条，600）          |
 | ~/.config/augusos/lingo/history.json               | 语令最近 40 条操作历史                 |
+| ~/.config/augusos/breathe/config.json              | Breathe 开关/规划器/保留数量/锁定字段（用户可编辑） |
+| ~/.config/augusos/breathe/profile.json             | Breathe 用户画像与锁定字段（用户可编辑） |
+| ~/.config/augusos/breathe/prompts/system.md        | Breathe AI 规划器系统提示词（用户可编辑） |
+| ~/.config/augusos/breathe/rules.d/*.json           | Breathe 用户规则（关键词 → 动作） |
+| ~/.config/augusos/breathe/proposals/<ID>.json      | Breathe 提案（pending/applied/failed/rolled_back/rejected/needs_info） |
+| ~/.config/augusos/breathe/history.jsonl           | Breathe 操作历史（创建/应用/失败/回滚） |
+| ~/.local/state/augusos/breathe/snapshots/          | Breathe 执行前快照（含 manifest 与文件备份，600/700） |
+| ~/.local/state/augusos/breathe/readings.jsonl      | Breathe 每次体检读数（内存/负载/磁盘等） |
 重跑向导：augus-setup；清理完成标记：augus setup --reset（不会删除上述实际配置）。
 清理新应用状态（可选，先退出相关应用）：
         rm -rf ~/.config/augusos/frost ~/.config/augusos/shift ~/.config/augusos/lingo
+        # 重置 Breathe（注意：会同时删除提案历史与回滚快照，建议先确认没有待回滚的已应用提案）：
+        rm -rf ~/.config/augusos/breathe ~/.local/state/augusos/breathe
 注意：删除 frost 状态文件不会自动解冻仍在暂停的进程；请先运行 augus frost thaw <ID> 或
       augus frost list 查看并解冻。
 
@@ -429,6 +536,19 @@ Q10：点设置里的模式按钮没反应或失败？
 Q11：Frost 冻结了终端/聊天软件后出问题？
   A：先运行 `augus frost list` 查看冻结项 ID，再 `augus frost thaw <ID>`；X11 下也可点击
       灰色占位卡的「🔥 解冻并恢复窗口」。冻结期间网络/音频/定时器可能超时，重要文档请先保存。
+Q12：为什么 Breathe 生成了提案但点“应用”没反应/被拒绝？
+  A：这是 Root 模式门禁：普通 Work/Game/Studio/Server 模式只允许只读诊断与生成提案，提案
+      会保留为 pending。请通过灵动岛/命令切到 🔓 Root 模式后再点「⚡ 应用（仅 Root）」或
+      运行 `augus breathe apply <ID>`。门禁不可在配置里关闭；破坏性 command.run 还需显式
+      `--allow-destructive`。如果提案含 `command.run` 但你不确定，请先编辑提案删除该动作。
+Q13：Breathe 没调用 AI / 诊断里写“AI 规划器不可用”？
+  A：说明尚未启用 AI 助手（augus-ai status），或 API 超时/报错/返回非 JSON，引擎已自动回退
+      本地规则分析器，不会伪造 AI 结果。启用 AI 后可用 `augus breathe request "..." --planner ai`
+      单独验证；想离线就加 `--planner heuristic`。
+Q14：我把 Breathe 提案改坏了怎么办？
+  A：apply 前会重新校验动作白名单、参数范围与路径权限，校验失败会拒绝执行且不改系统；可以
+      继续编辑修正，或拒绝后重新生成。已应用的提案可在 Root/有权限的会话运行
+      `augus breathe rollback <ID>` 恢复快照（若系统文件被外部改动，回滚会覆盖为快照内容）。
 
 十二、诚实边界与验证状态
 --------------------------------------------------------------------------------
@@ -441,6 +561,16 @@ Q11：Frost 冻结了终端/聊天软件后出问题？
 · 尚未在真实 Xfce/X11 会话与最终 ISO 中做人工点验；旧 ISO 构建仍卡在 papirus 图标包，
   out/ 暂无新 ISO。不能把 stub 测试等同于真机验收。
 · 开源地址：https://github.com/2cn79nfpnb-png/augusos （2026-12-29 创建并推送 V1.0.0 源码；LICENSE 为 GPL-2.0）。
+· Augus Breathe 补充验证（V1.0.0，源码已入 airootfs、尚未重打 ISO）：在隔离临时 HOME 与
+  假 sysctl/systemctl/apt-get/dpkg/augus-mode/augus-theme-engine 下完成 17 项引擎/CLI 测试
+  （门禁、快照、验证失败自动回滚、手动回滚、路径白名单、规则命中、配置锁定、破坏性命令确认
+  与 undo、多意图启发式等）；无头 GTK stub 通过 Breathe GUI 6 项冒烟（初始化、门禁横幅、
+  生成提案渲染、普通模式点应用被拦截、Root 模式应用成功、回滚/拒绝/配置目录）；Settings 10 分区、
+  Hub、Welcome 13 卡片、Spotlight、Lingo、Setup 10 组、16 个 desktop、21 个 dockitem 集成测试 8 项通过；本地
+  mock OpenAI 兼容服务器验证 AI 规划器真实 HTTP / Bearer 鉴权 / 模型 / profile 注入 / verify
+  归一化 / Root 执行 / 500 与非 JSON 回退 / 显式 AI 报错。真实 root 会话、真实 sysctl/systemctl/
+  apt 修改、真实 Xfce 渲染、快照自动清理与 AI 改写自身代码的副本测试管线未实测/未实现，不能把
+  stub 与假命令测试等同于真机验收。
 · V1.0.0 新主轴补充验证：Frost 在云主机以 signal 后端实际冻结/解冻 sleep 子进程并验证
   /proc 状态；用假 cgroup 目录验证 cgroup.freeze 写入与解冻清理；真实 root 可写 cgroup v2 +
   swap 换出未实测。Shift 在无 GPU 环境实测 CPU 路径、决策器与 3 个真实负载基准，GPU 路径

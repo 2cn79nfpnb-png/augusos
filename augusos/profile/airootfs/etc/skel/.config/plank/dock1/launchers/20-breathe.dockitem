@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=🧬 Augus Breathe
+Comment=呼吸引擎：可编辑 AI 自适应，Root 模式才执行修改
+Exec=/usr/local/bin/augus-breathe-gui
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

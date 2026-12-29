@@ -78,7 +78,7 @@ class WelcomeWindow(Gtk.Window):
         super().__init__(title="👋 Augus OS 欢迎中心")
         self.set_wmclass("augusos-welcome", "AugusOS-Welcome")
         self.get_style_context().add_class("augus")
-        self.set_default_size(1100, 870)
+        self.set_default_size(1100, 980)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.set_icon_name("augusos")
         self.connect("destroy", Gtk.main_quit)
@@ -103,7 +103,7 @@ class WelcomeWindow(Gtk.Window):
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         title = Gtk.Label(label="👋 Augus OS 27 January", xalign=0)
         title.get_style_context().add_class("hero-title")
-        sub = Gtk.Label(label=f"{VERSION} · ❄️ 冰封窗口 · ⚡ 异构调度 · 🗣️ 中文语令 · 液态玻璃桌面", xalign=0)
+        sub = Gtk.Label(label=f"{VERSION} · ❄️ 冰封窗口 · ⚡ 异构调度 · 🗣️ 中文语令 · 🧬 Breathe 自适应 · 液态玻璃桌面", xalign=0)
         sub.get_style_context().add_class("hero-sub")
         badge = Gtk.Label(label="基于 Ubuntu 22.04 LTS · Xfce + Liquid Glass")
         badge.get_style_context().add_class("badge")
@@ -143,6 +143,8 @@ class WelcomeWindow(Gtk.Window):
              ["/usr/local/bin/augus-quickuse-gui"]),
             ("system-software-update", "🔄 系统更新", "检查并安装最新安全更新",
              ["xfce4-terminal", "--hold", "-e", "bash -c 'sudo apt update && sudo apt full-upgrade -y'"]),
+            ("augusos", "🧬 Augus Breathe 呼吸引擎", "用户可编辑 AI 自适应：普通模式只读/提案，Root 模式才执行；快照+验证+回滚",
+             ["/usr/local/bin/augus-breathe-gui"]),
             ("augusos", "🤖 OpenCode AI 编程助手", "已预配置大模型的内置 AI 编程助手",
              ["/usr/local/bin/augus-code"]),
         ]

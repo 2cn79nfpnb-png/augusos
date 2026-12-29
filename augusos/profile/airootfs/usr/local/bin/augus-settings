@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Augus 设置 · 统一设置中心（GTK3，V1.0.0 原型）。
 
-集中管理：外观主题、性能（Shift/Frost）、AI 智能助手状态、区域模拟、帧生成/灵动岛、语令自动化、首次设置向导、关于与开源。
+集中管理：外观主题、性能（Shift/Frost）、AI 智能助手状态、Augus Breathe 自适应、区域模拟、帧生成/灵动岛、语令自动化、首次设置向导、关于与开源。
 不直接保存或回显 API Key；AI 配置由 augus-ai / augus-setup 管理。
 """
 import json
@@ -34,7 +34,7 @@ TUTORIAL_CANDIDATES = [
     os.path.normpath(os.path.join(HERE, "..", "..", "..", "AugusOS_安装后设置教程.txt")),
 ]
 EMOJI_APPS = ("❄️ Frost 冰封窗口  ·  ⚡ Shift 异构调度  ·  🗣️ Augus 语令  ·  🌍 区域模拟  ·  🎞️ 帧生成  ·  🏝️ 灵动岛\n"
-              "🧩 快捷指令  ·  ⌨️ AUGUS 快速使用  ·  🤖 AI 智能助手  ·  🧭 设置向导  ·  🚀 应用库  ·  🎨 主题引擎")
+              "🧩 快捷指令  ·  ⌨️ AUGUS 快速使用  ·  🤖 AI 智能助手  ·  🧬 Augus Breathe  ·  🧭 设置向导  ·  🚀 应用库  ·  🎨 主题引擎")
 CSS = b"""
 window.settings { background-color: rgba(13, 15, 27, 0.97); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
 .title { font-size: 28px; font-weight: 800; color: #FFFFFF; }
@@ -202,7 +202,16 @@ class SettingsWindow(Gtk.Window):
                        ("🔎 检查 AI 配置（终端）", lambda *_: self.launch("xfce4-terminal"))],
                       hint="AI 配置由 augus-ai 与首次设置向导管理：可填 OpenAI 兼容 API 或选择不使用；本页不会读取或回显 API Key。")
 
-        # 5 区域模拟
+        # 5 Augus Breathe
+        self.breathe_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.breathe_label.get_style_context().add_class("body")
+        self._section("🧬 Augus Breathe · 呼吸引擎", self.breathe_label,
+                      [("🧬 打开 Augus Breathe", lambda *_: self.launch("augus-breathe-gui")),
+                       ("⚡ 应用最早的待执行提案（仅 Root）", lambda *_: self.on_breathe_apply()),
+                       ("📂 打开可编辑配置", lambda *_: self.open_breathe_config())],
+                      hint="用户可编辑的 AI 自适应：普通模式只诊断并生成提案（JSON/Markdown 均可编辑）；只有 🔓 Root 模式才允许执行修改。执行前自动快照，执行后验证，失败/可随时回滚。")
+
+        # 6 区域模拟
         self.region_label = Gtk.Label(label="", xalign=0, wrap=True)
         self.region_label.get_style_context().add_class("body")
         self._section("🌍 区域模拟", self.region_label,
@@ -352,6 +361,35 @@ class SettingsWindow(Gtk.Window):
             self._set_msg("🧪 Shift 基准完成：" + _short(out, 160))
         self.refresh()
 
+    def on_breathe_apply(self):
+        rc, out, err = _run([_bin("augus-breathe"), "list", "--json"], timeout=20)
+        items = _json_tail(out)
+        if rc != 0 or not isinstance(items, list):
+            self._set_msg("Breathe 提案读取失败：%s" % _short(err or out, 160), error=True); self.refresh(); return
+        pending = [p for p in items if p.get("status") == "pending"]
+        if not pending:
+            self._set_msg("🧬 没有待执行的 Breathe 提案；可在 Augus Breathe 里输入“哪里不好用”生成。"); self.refresh(); return
+        pid = pending[0]["id"]
+        rc, out, err = _run([_bin("augus-breathe"), "apply", pid, "--json"], timeout=180)
+        j = _json_tail(out)
+        if rc == 0 and isinstance(j, dict) and j.get("ok"):
+            self._set_msg("✅ Breathe 提案 %s 已执行并通过验证（可回滚）。" % pid)
+        else:
+            msg = (j or {}).get("error") if isinstance(j, dict) else ""
+            self._set_msg("Breathe 未执行：%s" % _short(msg or err or out or "需要 Root 模式", 220), error=True)
+        self.refresh()
+
+    def open_breathe_config(self):
+        d = os.path.expanduser("~/.config/augusos/breathe")
+        opener = shutil.which("xdg-open")
+        if not opener:
+            self._set_msg("未找到 xdg-open；用户可编辑目录：%s" % d, error=True); return
+        try:
+            subprocess.Popen([opener, d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            self._set_msg("📂 已打开 Breathe 用户可编辑配置目录：%s" % d)
+        except Exception as exc:  # noqa: BLE001
+            self._set_msg("打开失败：%s（%s）" % (exc, d), error=True)
+
     def on_doctor(self):
         rc, out, err = _run([_bin("augus"), "doctor"], timeout=60)
         self.diag_label.set_text("🩺 体检摘要：" + _short(out or err or "无输出", 360))
@@ -418,6 +456,23 @@ class SettingsWindow(Gtk.Window):
                 ai.get("model", "?"), ai.get("base_url", "?")))
         else:
             self.ai_label.set_text("🤖 AI 智能助手：未启用（可选）。首次设置向导或 augus-ai enable 可配置 OpenAI 兼容 API。")
+
+        # Augus Breathe
+        bt_txt = "🧬 Augus Breathe：状态读取失败"
+        try:
+            rc, out, err = _run([_bin("augus-breathe"), "status", "--json"], timeout=15)
+            j = _json_tail(out)
+            if rc == 0 and isinstance(j, dict):
+                c = j.get("counts") or {}
+                bt_txt = "🧬 Augus Breathe：%s ｜ 待执行 %d ｜ 已应用 %d ｜ 已回滚 %d ｜ 规划器 %s\n📂 可编辑目录：%s" % (
+                    ("🔓 Root 模式可执行修改" if j.get("can_modify") else "🔒 普通模式只读/提案（切 Root 模式后可执行）"),
+                    c.get("pending", 0), c.get("applied", 0), c.get("rolled_back", 0), j.get("planner", "auto"),
+                    j.get("config_dir", "~/.config/augusos/breathe"))
+            else:
+                bt_txt = "🧬 Augus Breathe：状态读取失败（%s）" % _short(err or out, 80)
+        except Exception as exc:  # noqa: BLE001
+            bt_txt = "🧬 Augus Breathe：状态读取失败（%s）" % exc
+        self.breathe_label.set_text(bt_txt)
 
         # 区域
         region_txt = "🌍 区域模拟：未启用"

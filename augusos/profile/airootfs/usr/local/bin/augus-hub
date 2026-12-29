@@ -141,7 +141,7 @@ class HubWindow(Gtk.Window):
         tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         t = Gtk.Label(label="🚀 Augus OS 应用库与控制中心", xalign=0)
         t.get_style_context().add_class("title")
-        s = Gtk.Label(label="🚀 应用库 · ⚙️ 五模式 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🌐 多链路 · 🌍 区域模拟 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🩺 体检", xalign=0)
+        s = Gtk.Label(label="🚀 应用库 · ⚙️ 五模式 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🌐 多链路 · 🌍 区域模拟 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🧬 Breathe · 🩺 体检", xalign=0)
         s.get_style_context().add_class("subtitle")
         tbox.pack_start(t, False, False, 0)
         tbox.pack_start(s, False, False, 0)
@@ -339,7 +339,8 @@ class HubWindow(Gtk.Window):
                            ("🌍 区域模拟", "/usr/local/bin/augus-region-gui"),
                            ("🧩 快捷指令", "/usr/local/bin/augus-shortcuts-gui"),
                            ("⌨️ 快速使用", "/usr/local/bin/augus-quickuse-gui"),
-                           ("🔍 Spotlight", "/usr/local/bin/augus-spotlight")]:
+                           ("🔍 Spotlight", "/usr/local/bin/augus-spotlight"),
+                           ("🧬 自适应", "/usr/local/bin/augus-breathe-gui")]:
             b = Gtk.Button(label=label)
             b.get_style_context().add_class("pill")
             b.connect("clicked", lambda _b, c=cmd: spawn([c]))
@@ -347,7 +348,7 @@ class HubWindow(Gtk.Window):
         root.pack_start(app_row, False, False, 0)
 
         footer = Gtk.Label(
-            label="🪪 Augus OS 27 January · V1.0.0 · GPL-2.0 · augus 命令中心：doctor / status / theme / mode / frost / shift / lingo / settings",
+            label="🪪 Augus OS 27 January · V1.0.0 · GPL-2.0 · augus 命令中心：doctor / status / theme / mode / frost / shift / lingo / breathe / settings",
             xalign=0)
         footer.get_style_context().add_class("footer")
         root.pack_start(footer, False, False, 0)

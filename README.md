@@ -164,6 +164,32 @@ augus version           # 版本与构建信息
 - **集成**：`augus` 命令中心新增 `frost` / `shift` / `lingo` / `settings` 子命令与帮助；新增桌面入口 `augusos-frost.desktop`、`augusos-shift.desktop`、`augusos-lingo.desktop`、`augusos-settings.desktop`；Dock 新增 16–19 项；Spotlight 新增语令/Frost/Shift/设置/应用库动作；灵动岛快捷按钮与右键菜单、欢迎中心 12 张卡片、Hub 第二排应用入口、AUGUS 快速使用（`Super+Shift+Y` 打开语令）与设置向导内置清单同步更新。
 - **验证（诚实）**：全量 `py_compile` / `bash -n` 通过；Frost 在当前云主机以 `signal` 后端实际冻结/解冻 `sleep` 子进程（`/proc/<pid>/stat` 状态 `T` → `S`），并用假的 cgroup 目录验证 `cgroup.freeze` 写入与解冻清理；真实 root 可写 cgroup v2 + swap 换出在当前无 root/只读 cgroup 的云主机**未能实测**；Lingo 用假系统命令端到端验证预览/确认/取消/执行/撤销/多动作/部分失败保留撤销/重复执行拒绝与 CLI；Shift 在本机无 CUDA/PyTorch（GPU 不可用）验证 CPU 路径、决策器与 3 个真实负载基准（hash 约 9 ms、textindex 约 0.8 ms、matmul（numpy）约 0.04 ms），GPU 路径未实测；四个新 GTK 界面在无头 GTK stub 下完成初始化与核心回调测试，**真实 Xfce/X11 渲染、真实 Freeze 窗口灰卡、pkexec 授权框与最终 ISO 尚未人工点验**。
 
+### 1.5.9 V1.0.0 Augus Breathe · 呼吸引擎（白盒、可编辑、Root 模式才执行修改）
+
+- **定位**：用户用中文告诉系统哪里不好用（如“优化性能”“开机太慢”“这个主题不好看”“清理磁盘”），系统先只读体检并生成可编辑的修改提案；**只有处于 🔓 Root 模式时才允许执行系统修改**，执行前自动快照、执行后验证，失败自动回滚，用户也可随时手动回滚。版本号仍固定 `V1.0.0`。
+- **可编辑文件（用户最终决定权）**：全部保存在 `~/.config/augusos/breathe/`，首次使用从 `/etc/augusos/breathe/` 模板复制，**绝不覆盖用户已有编辑**：
+  - `config.json`：`enabled` / `planner`（auto/ai/heuristic）/ `auto_verify` / `keep_snapshots` / `keep_proposals` / `ai_timeout` / `locked_fields`；`require_root_mode` 为硬规则，不能改。
+  - `autonomy.json`：自主等级说明（外观/用户配置为 auto，其余系统调优/服务/软件包/破坏性动作均需确认，且都受 Root 门禁约束）。
+  - `profile.json`：用户画像（昵称、`preferences`、`dislikes`、`locked_fields`）；AI 规划器会读取并尽量尊重。
+  - `prompts/system.md`：AI 规划器系统提示词，可自行修改风格与约束。
+  - `rules.d/*.json`：用户规则（关键词命中即把 `then` 动作追加到提案；附带禁用示例，改 `enabled: true` 即生效），格式见 `rules.d/README.txt`。
+  - `proposals/<ID>.json`：提案本体（可直接编辑 JSON 增删动作/改参数，再 `apply` 会重新校验）。
+- **完整闭环**：`读上下文/体检 → 诊断规划 → 可编辑提案 → 确认/编辑 → （Root 模式）快照 → 执行 → 验证 → 失败自动回滚 / 手动回滚 → 历史与读数记录`。状态与快照在 `~/.local/state/augusos/breathe/`（`snapshots/`、`readings.jsonl`）。
+- **双重门禁**：`current_mode()=="root"` **并且** 进程 `euid==0` 才允许 `apply`；普通 Work/Game/Studio/Server 模式下 `request` 仍可生成提案、`apply` 返回 blocked 且保留 `pending` 提案不动系统。门禁不能通过用户配置关闭；`AUGUS_BREATHE_TEST_ALLOW_NONROOT=1` 仅用于隔离测试，不写入任何系统脚本或默认配置。
+- **动作白名单**：`theme.set`（写 `~/.config/augusos/theme-mode` 并尽力调用 `augus-theme-engine --set`，验证兼容 day/night 阶段名）、`sysctl.set`（写 `/etc/sysctl.d/99-augus-breathe.conf` 并逐项 `sysctl -w`）、`file.write`（仅允许 `~/.config/augusos/`、`/etc/augusos/`、`/etc/sysctl.d/`、`/etc/systemd/system/`，拒绝 `..`/符号链接/路径逃逸，内容 ≤200KB）、`service.set`（`systemctl enable/disable --now xxx.service`）、`package.set`（`apt-get install/remove -y` 或 `apt-get clean`）、`mode.power`（`augus-mode power powersave|performance`）、`memory.drop_caches`（`sync` + `sysctl -w vm.drop_caches=3`，不结束应用）、`command.run`（argv 数组、不使用 shell，必须 `risk=destructive` 且执行时显式 `--allow-destructive`，可带 `undo_argv`）。每个动作最多标记 `low/medium/high/destructive`。
+- **规划器**：`planner=auto` 时优先尝试 AI（读取 `~/.config/augusos/ai.json` 与 OpenCode 配置中的 provider `augus`，调用 OpenAI 兼容 `/chat/completions`，密钥只从既有配置文件读取、不写入提案/日志/输出）；AI 未启用、超时、报错或返回非法 JSON 时回退**本地规则启发式**，并在诊断中写明原因；`--planner heuristic` 强制离线，`--planner ai` 失败时如实报错。本地启发式覆盖：主题/深色/夜间/刺眼、性能/卡顿/掉帧/游戏、耗电/发热、内存、磁盘、网络、开机慢（仅当 `bluetooth.service` 已启用且用户未提蓝牙时提议禁用，可编辑删除）。
+- **验证与回滚**：支持 `theme_mode`（兼容 light↔day/dawn、dark↔night/dusk）、`file_contains`、`command_exit_zero`。应用前为每个受影响文件保存备份与权限，服务/软件包/性能档记录原状态，命令记录 `undo_argv`；任何动作失败或验证失败都会按相反顺序自动回滚并置 `failed`/`rolled_back`。手动 `rollback <ID>` 同样恢复；`keep_snapshots` 已写入默认配置，但原型尚未实现旧快照自动清理（见下）；`keep_proposals` 会淘汰旧的已拒绝/已回滚提案。
+- **CLI**：`augus-breathe status [--json]`、`init`、`config show|path|get|set [--file profile|config|autonomy]|lock|unlock|edit`、`request "中文" [--apply] [--planner auto|heuristic|ai] [--allow-destructive] [--json]`、`list`、`show <ID>`、`edit <ID>`、`apply <ID> [--allow-destructive]`、`rollback <ID>`、`reject <ID>`、`history`、`report`、`gui`；同时挂到 `augus breathe|呼吸|自适应`。锁定字段（`profile.json` 的 `locked_fields` / `config.json` 的 `locked_fields`）可通过 `config lock <key>` 设置，之后 `config set` 拒绝修改。
+- **GUI**（`augus-breathe-gui`，WMClass `AugusOS-Breathe`，GTK3 液态玻璃暗色卡片）：顶部实时显示门禁横幅与系统读数（模式/主题/可用内存/负载/根分区/规划器）；中文输入框 +「🔍 诊断并生成提案」「⚡ 生成并立即执行（仅 Root）」「📂 打开可编辑配置」「🔄 刷新」；提案卡片显示状态/摘要/每个动作及原因/可编辑文件路径，按钮含「📝 编辑」「⚡ 应用（仅 Root）」「🗑️ 拒绝」「↩️ 回滚」；普通模式点击应用会被引擎拒绝并保留 pending。`needs_info` 提案编辑补上动作后也可 apply。
+- **集成**：`augus` 命令中心新增 `breathe`；`augus-settings` 从 9 个分区扩为 **10 个分区**（新增「🧬 Augus Breathe · 呼吸引擎」状态/应用/配置目录按钮）；`augus-hub` 新增「🧬 自适应」按钮；`augusos-welcome` 从 12 张卡片扩为 **13 张**（默认窗口 1100×980）；`augus-spotlight` 新增 Breathe 动作；`augus-setup` 内置软件清单新增呼吸引擎分组；新桌面入口 `augusos-breathe.desktop`（共 16 个 `augusos-*.desktop`）与 Dock `20-breathe.dockitem`（共 21 项）；`lingo_engine` 新增 `breathe.request` 意图（“让系统呼吸：优化性能”只生成提案、不直接改系统）与“打开呼吸引擎”应用别名。
+- **真实边界（不吹牛）**：
+  - 这是**有约束的白盒自适应闭环**，不是让 AI 无约束实时改写内核或自己的代码；AI 不能通过提案修改 Root 门禁、快照与审计护栏，也不能直接执行任意 shell（`command.run` 需显式 `--allow-destructive` 且无 shell）。
+  - 未实现“GPU 模拟 CPU / CPU 模拟 GPU”的通用指令翻译（与 Shift 相同原因：不通用且极慢）；Breathe 只做真实读数的保守调优。
+  - `memory.drop_caches` 只释放页面缓存，不结束应用、不等于增加内存；无 swap 时无法靠它缓解内存不足。
+  - 主题切换在无显示会话下只写模式文件/尽力调用主题引擎；真实 Xfce 外观变化需图形会话。
+  - 原型未实现 AI 改自身代码的副本测试/原子替换管线、未实现快照自动清理与多用户隔离；这些在文档中明确列为后续工作。
+- **验证（诚实）**：隔离环境用假 `sysctl/systemctl/apt-get/dpkg/augus-mode/augus-theme-engine` 与临时 HOME/配置目录完成 17 项引擎/CLI 测试（默认配置不覆盖用户编辑、普通模式生成提案且 apply 被拦截、Root 门禁 apply 成功写 sysctl+即时应用+快照、手动回滚、主题切换/回滚、用户规则命中、验证失败自动回滚、file.write 白名单/路径逃逸拒绝、command.run 破坏性确认与 undo、配置锁定与 Root 门禁不可关闭、reject/list/show/history/report/edit、耗电/内存/网络/开机启发式、AI 未启用回退、无匹配 needs_info、service/package/mode.power 执行与回滚）；无头 GTK stub 下 Breathe GUI 6 项冒烟通过；Settings 10 分区 / Hub / Welcome 13 卡片 / Spotlight / Lingo / desktop 16 / dock 21 集成测试 8 项通过；本地 mock OpenAI 兼容服务器验证 AI 规划器真实 HTTP 调用、Bearer 鉴权、模型请求、profile 注入、verify 归一化、Root 执行、500/非 JSON 回退与显式 AI 报错 5 项通过。**真实 root 会话、真实 `sysctl`/`systemctl`/`apt-get` 变更、真实 Xvfb/Xfce 渲染、最终 ISO 尚未实测**；云主机非 root、cgroup 只读，不能替代真机验证。
+
 ### 1.6 安全基线（默认加固）
 
 - `ufw` 默认 **拒绝全部入站**，仅放行必要出站
@@ -176,7 +202,7 @@ augus version           # 版本与构建信息
 
 ## 2. 内置应用一览（发行版该有的，一个不少）
 
-- **Augus 自研应用（V1.0.0 全量）**：❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令 · ⚙️ Augus 设置 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 · 🤖 OpenCode AI 编程助手。
+- **Augus 自研应用（V1.0.0 全量）**：❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令 · 🧬 Augus Breathe 呼吸引擎 · ⚙️ Augus 设置 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 · 🤖 OpenCode AI 编程助手。
 
 | 类别 | 应用 |
 |---|---|
@@ -192,13 +218,14 @@ augus version           # 版本与构建信息
 | 日历/工具 | GNOME Calendar、Clocks、Weather、Calculator、Characters、Font Viewer、Logs、Maps |
 | 输入法 | fcitx5 + 拼音 + 中文云拼音候选，`Ctrl+Space` 切换 |
 | 自动化 | Augus 快捷指令（`augus-shortcuts-gui` / `augus-shortcuts`）：类 macOS 快捷指令，19 种动作块、变量、嵌套、全局快捷键、导入导出 |
+| AI 自适应 | Augus Breathe 呼吸引擎（`augus-breathe` / `augus-breathe-gui`）：用户可编辑白盒 AI 自适应；普通模式只诊断/提案，🔓 Root 模式才允许执行修改；快照+验证+自动/手动回滚；配置/提示词/规则/画像/提案均为真实文件 |
 | 快捷键 | AUGUS 快速使用（`augus-quickuse-gui` / `augus-quickuse`）：Windows / macOS / Augus 三套系统级键位方案 + 22 个带 emoji 的快速动作 |
 | 区域模拟 | Augus 区域模拟（`augus-region-gui` / `augus-region`）：非中国大陆基础地区下模拟海外地区与城市（时区/语言/定位 API/模拟 IP 画像，不改变公网出口 IP） |
 | 初始设置 | Augus 初始设置（`augus-setup`）：语言 → 国家与地区 → AI 智能助手（API 可选）→ 默认模式 → 用户许可 → 完成页（开源地址 + 内置软件清单） |
 | 安装 | Calamares 图形安装器（中文向导，支持 alongside / erase / manual 分区） |
 | AI 编程 | OpenCode 1.19.6（预配置 NVIDIA Nemotron 3.5 Lightning 30B A3B，Dock「OpenCode AI 编程助手」，命令 `opencode` / `oc` / `augus-code`）；`augus-ai` 可写入自己的 OpenAI 兼容 API，或停用恢复预置配置 |
 
-启动器（Plank Dock）默认 16 项：控制中心、欢迎中心、Thunar、Firefox、终端、文本编辑器、计算器、VLC、GIMP、LibreOffice Writer、软件商店、安装 Augus OS、OpenCode AI 编程助手、Augus 快捷指令、AUGUS 快速使用、Augus 区域模拟。
+启动器（Plank Dock）默认 21 项：控制中心、欢迎中心、Thunar、Firefox、终端、文本编辑器、计算器、VLC、GIMP、LibreOffice Writer、软件商店、安装 Augus OS、OpenCode AI 编程助手、Augus 快捷指令、AUGUS 快速使用、Augus 区域模拟、Augus 语令、Augus Frost、Augus Shift、Augus 设置、Augus Breathe。
 
 ---
 
@@ -210,7 +237,7 @@ augus version           # 版本与构建信息
 4. **桌面**：四个时段壁纸之一铺满，无桌面图标；顶部一条 34px 半透明“悬浮玻璃”面板（左：Augus OS 徽标菜单、时钟；右：音量、托盘、显示桌面、会话）；底部 Plank 居中 Dock（放大动画 + 玻璃底）。
 5. **窗口**：标题栏为 Breeze 玻璃风，右上角关闭/最小化/最大化；所有 GTK 应用共用 Liquid Glass 主题；终端 78% 透明。
 6. **约 3 秒后**弹出 **Augus OS 初始设置**向导（6 步：选择语言 → 选择国家与地区 → 启用 AI 智能助手（可填 API 或选择不使用）→ 选择默认模式 → 同意用户许可 → 完成页查看开源地址与内置软件清单）。
-7. 点击“完成”后自动打开 **Augus OS 欢迎中心**（9 张卡片：安装到硬盘 / 控制中心 / 切换外观 / 系统更新 / 系统设置 / 终端 / 区域模拟 / 快捷指令 / 快速使用 + 系统信息条）；之后登录不再自动弹向导。完整操作见 `../AugusOS_安装后设置教程.txt`。
+7. 点击“完成”后自动打开 **Augus OS 欢迎中心**（13 张卡片：安装到硬盘 / 应用库与控制中心 / 切换外观 / Augus 设置 / Augus Frost / Augus Shift / Augus 语令 / 区域模拟 / 快捷指令 / 快速使用 / 系统更新 / Augus Breathe / OpenCode）；之后登录不再自动弹向导。完整操作见 `../AugusOS_安装后设置教程.txt`。
 
 ---
 
@@ -309,6 +336,7 @@ sudo dd if=out/augusos-V1.0.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=f
 - ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 7 项，Augus 原生新增语令快捷键）与 22 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
 - ✅ V1.0.0 首次设置向导：`augus-setup`（6 步向导 + 许可 + 完成页）、`augus-ai`（OpenAI 兼容 API 启用/停用恢复/状态/测试，密钥 600 且不回显）、`augus setup` / `augus ai` 子命令、`augusos-setup.desktop`、session-init 首启接入、`/etc/augusos/about.json` 与完整教程 `../AugusOS_安装后设置教程.txt`；GTK stub 逻辑测试与 augus-ai 隔离测试通过，真实 Xfce 会话与 ISO 待验证；开源仓库已发布：**<https://github.com/2cn79nfpnb-png/augusos>**（GPL-2.0）。
 - ✅ V1.0.0 新主轴源码已并入 airootfs 但**尚未重打 ISO**：`frost_engine.py`/`augus-frost`/`augus-frost-gui`、`shift_engine.py`/`augus-shift`/`augus-shift-gui`、`lingo_engine.py`/`augus-lingo`/`augus-lingo-gui`、`augus-settings`、4 个新桌面入口与 4 个 Dock 项、全应用 Emoji 标志。隔离测试通过；真实 root cgroup+swap、真实 Xfce 窗口灰卡、CUDA GPU 与 ISO 实机未验证（详见 1.5.8）。
+- ✅ V1.0.0 Augus Breathe 呼吸引擎源码已并入 airootfs（`breathe_engine.py` / `augus-breathe` / `augus-breathe-gui`、`etc/augusos/breathe/` 默认可编辑配置、第 16 个桌面入口与第 21 个 Dock 项、Settings 第 10 分区、Welcome 第 13 张卡片、Hub/Spotlight/Setup/Lingo 集成），**尚未重打 ISO**。隔离引擎/CLI 17 项、GUI stub 6 项、集成 8 项、mock AI 5 项均通过；真实 root/系统服务/图形会话与最终 ISO 待真机验证（详见 1.5.9）。
 - ⚠️ **macos-de（独立 Rust/Smithay Wayland 合成器，约 5.6 万行，原仓库另一子项目）未作为主桌面交付**：其 `compositor` crate 仍有 125 个编译错误（wgpu 38、drm 25、gles 20、winit 18 等），`shell`/`theme`/`installer` 可通过 `cargo check`，`installer` 中的 waydroid 兼容模块已重写。它保留在源码中作为实验性路线，不打包进 ISO（除非 `--with-macos-de`）。
 - ⚠️ QEMU TCG（无 KVM）下流畅度较低属正常现象，真机/有 KVM 的机器上 picom 走 GLX 硬件加速。
 

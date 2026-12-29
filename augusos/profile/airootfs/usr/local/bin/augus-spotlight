@@ -57,6 +57,8 @@ SYSTEM_ACTIONS = [
      ["/usr/local/bin/augus-shortcuts-gui"], False),
     (("快速使用", "quickuse", "快捷键", "keymap"), "⌨️ 打开 AUGUS 快速使用",
      ["/usr/local/bin/augus-quickuse-gui"], False),
+    (("呼吸", "自适应", "breathe", "优化系统", "哪里不好用"), "🧬 打开 Augus Breathe 呼吸引擎",
+     ["/usr/local/bin/augus-breathe-gui"], False),
     (("帧生成", "framegen", "frame gen"), "🎞️ 开关系统级帧生成", ["/usr/local/bin/augus-framegen", "toggle"], True),
     (("关机", "poweroff", "shutdown"), "关机", ["systemctl", "poweroff"], True),
     (("重启", "reboot", "restart"), "重启", ["systemctl", "reboot"], True),

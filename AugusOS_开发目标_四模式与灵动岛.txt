@@ -1027,6 +1027,103 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
   □ 诚实记录未实测项：真实 root 可写 cgroup v2 + swap 换出、CUDA GPU 路径、真实 Xfce
     窗口灰卡与 pkexec 授权框、最终 ISO 实机
 
+2.13 目标 L：Augus Breathe 呼吸引擎（V1.0.0 新增，白盒可编辑 AI 自适应）
+
+2.13.1 定位与用户价值
+  · 用户提出“真正可以呼吸的系统”：用户用中文告诉 AI 系统哪里不好用（外观、性能、内存、
+    磁盘、网络、开机等），AI 自动完善与优化，时间越久越贴合用户。
+  · 落地形态是**带约束的自适应闭环**：感知/体检 → 诊断 → 可编辑提案 → 确认/编辑 →
+    快照 → 执行 → 验证 → 失败自动回滚/手动回滚 → 历史与读数记忆；不是让 AI 无约束实时
+    改写内核/系统，也不是不安全的任意代码执行。
+  · 核心原则：**版本里的东西大部分是用户可编辑的**；AI 只能提交可编辑提案，用户拥有最终
+    决定权，可锁定字段、拒绝、回滚，并可编辑规则/提示词/画像影响后续规划。
+
+2.13.2 核心约束（硬规则）
+  · 系统修改**只能在 🔓 Root 模式执行**：Work/Game/Studio/Server 模式下只读体检、生成
+    待执行提案（pending），apply 返回 blocked 且不修改系统；Root 门禁与 root 权限双门禁，
+    不受用户配置关闭（require_root_mode 禁止 config set）。
+  · 执行前自动快照（文件内容+权限、服务原状态、软件包原状态、性能档原状态、命令 undo）；
+    执行后验证；动作失败或验证失败自动按相反顺序回滚；成功后也可手动 rollback。
+  · 动作白名单：theme.set、sysctl.set、file.write（路径白名单/禁 .. 与符号链接/≤200KB）、
+    service.set、package.set、mode.power、memory.drop_caches、command.run（必须是
+    destructive 且 apply 时显式 --allow-destructive，无 shell，仅 argv，可带 undo_argv）。
+  · AI 不能通过提案修改 Root 门禁、快照与审计护栏；AI 密钥只从既有配置读取，不进入提案/
+    日志/输出；`--planner ai` 失败如实报错，auto 失败回退本地启发式并注明原因。
+  · 版本号保持 V1.0.0 不变。
+
+2.13.3 可编辑文件与默认配置（/etc/augusos/breathe/ 模板 → ~/.config/augusos/breathe/）
+  · config.json：enabled=true, planner="auto", require_root_mode=true, auto_verify=true,
+    keep_snapshots=50, keep_proposals=80, ai_timeout=45, locked_fields=[]。
+  · autonomy.json：appearance/user_config=auto；system_tuning/service/package/destructive=confirm。
+  · profile.json：name、preferences、dislikes、locked_fields（用户画像，AI 规划器读取）。
+  · prompts/system.md：AI 规划器系统提示词（只输出 JSON 提案）。
+  · rules.d/*.json + README.txt：用户规则（关键词 → then 动作），附带禁用示例；命中后追加
+    到提案动作末尾，用户规则效果优先保留。
+  · 首次初始化只复制缺失模板，**绝不覆盖用户已有编辑**；proposals/<ID>.json 可直接编辑；
+    history.jsonl、readings.jsonl 与 snapshots/ 存历史/读数/回滚快照。
+
+2.13.4 引擎与规划器
+  · 引擎 breathe_engine.py：ensure_user_config、root_gate、validate_action/write_path、
+    collect_context（真实 /proc/meminfo、/proc/loadavg、磁盘、主题、模式、sysctl 文件）、
+    plan_heuristic、apply_rules、plan_with_ai、create_proposal、apply_proposal、
+    rollback_proposal、status、history、readings、config_get/set/lock_field。
+  · 本地启发式覆盖：主题（深/浅/夜间/自动/刺眼）、性能（sysctl vm.swappiness=10、
+    vfs_cache_pressure=50、dirty_ratio=15、dirty_background_ratio=5，游戏追加 performance
+    性能档；开机慢仅在 bluetooth.service 已启用且未提蓝牙时提议禁用）、耗电（mode.power
+    powersave）、内存（drop_caches；有 swap 才追加 swappiness=60；无 swap 如实说明）、磁盘
+    （apt-get clean）、网络（netdev_max_backlog=16384、somaxconn=1024、tcp_fastopen=3）；
+    无匹配意图生成 needs_info 提案（可编辑补动作后 apply）。
+  · AI 规划器：读取 ~/.config/augusos/ai.json（enabled/base_url/model）与 OpenCode 配置
+    provider augus options（baseURL/apiKey），调用 OpenAI 兼容 /chat/completions，要求只
+    输出 JSON；把用户可编辑 profile 注入提示；返回动作经同一白名单/风险校验；verify 归一化
+    为最终主题模式与合并后的 sysctl 值。
+  · 验证：theme_mode（兼容 light↔day/dawn、dark↔night/dusk、night↔dark/dusk）、
+    file_contains、command_exit_zero。
+  · 状态机：pending / needs_info / applying / applied / failed / rolled_back / rejected。
+
+2.13.5 CLI 与 GUI
+  · augus-breathe：status [--json]、init、config show|path|get|set [--file profile|config|
+    autonomy]|lock|unlock|edit、request "中文" [--apply] [--planner auto|heuristic|ai]
+    [--allow-destructive] [--json]、list、show <ID>、edit <ID>、apply <ID> [--json]、rollback
+    <ID>、reject <ID>、history、report、gui；普通模式 --apply/apply 退出码 2 并保留 pending。
+  · augus-breathe-gui（WMClass AugusOS-Breathe）：液态玻璃暗色卡片，门禁横幅+系统读数；
+    输入框与诊断/立即执行（仅 Root）/打开配置/刷新按钮；提案卡片含编辑、应用（仅 Root）、
+    拒绝、回滚；needs_info 编辑后可应用；不伪造执行结果（全部调用 CLI 引擎）。
+  · 集成：augus 命令中心 breathe|呼吸|自适应；augus-settings 第 10 分区 🧬 Breathe
+    （状态/待执行数/应用最早 pending/打开配置/打开 GUI）；augus-hub 第二排「🧬 自适应」；
+    augusos-welcome 第 13 张卡片（窗口 1100×980）；augus-spotlight Breathe 动作；
+    augus-setup 内置清单新增呼吸引擎分组（共 10 组）；augusos-breathe.desktop（第 16 个）；
+    20-breathe.dockitem（第 21 项）；lingo_engine 新增 breathe.request（“让系统呼吸：优化
+    性能”仅生成提案）与“打开呼吸引擎”应用别名。
+
+2.13.6 诚实边界与明确不做
+  · 不实现“GPU 模拟 CPU / CPU 模拟 GPU”的通用指令翻译（同 Shift：不通用且极慢）；Breathe
+    只做真实读数的保守调优。
+  · 不让 AI 无约束改写内核/系统/自身代码；AI 改自身代码的副本测试与原子替换管线列为后续。
+  · memory.drop_caches 只清页面缓存、不结束应用；无 swap 时不能靠它解决内存不足。
+  · 快照自动清理（keep_snapshots 仅配置预留）未实现；apply 成功不会自动回滚，除非手动。
+  · 主题在无图形会话只写模式文件/尽力调用主题引擎；真实外观变化需 Xfce 会话。
+  · 云主机非 root 只读 cgroup 无法验证真实 root/系统改动；真机与最终 ISO 待验收。
+
+2.13.7 验收标准
+  □ 普通模式 request 生成 pending 且 apply 退出码 2/被拦截、系统零修改；Root（测试钩子）
+    apply 成功写 sysctl 文件+即时应用+快照+验证通过；手动 rollback 恢复原文件
+  □ 验证失败自动回滚并置 rolled_back；file.write 拒绝 /etc/passwd 与 .. 逃逸；command.run
+    无 --allow-destructive 不执行、有则执行并可用 undo_argv 回滚
+  □ 用户规则 rules.d 命中追加动作；用户编辑 config.json 后不被默认模板覆盖；config lock
+    阻止修改、unlock 恢复；require_root_mode 不可改为 false
+  □ 新 init 默认配置与 6 个模板文件存在；needs_info 经编辑补动作后可 apply
+  □ AI mock 服务器：请求 /chat/completions、Bearer 鉴权、model 与 profile 注入；AI 500/
+    非法 JSON 时 auto 回退 heuristic 并注明；显式 --planner ai 失败 rc=1
+  □ GUI stub：初始化/门禁横幅/生成提案渲染/普通模式应用被拦截/Root 应用成功/回滚/拒绝
+  □ 集成：Settings 10 分区含 Breathe 标签；Hub 自适应按钮；Welcome 13 卡片；Spotlight
+    Breathe 动作；Lingo 解析“让系统呼吸：优化性能”与打开呼吸引擎且旧主题解析不回归；
+    16 desktop、21 dockitem 且 Breathe 入口 WMClass/Exec 正确
+  □ 文档：README 1.5.9、目标书 2.13、教程第八节【5】与 FAQ/配置表/诚实边界、验证说明新
+    章节；教程副本同步；版本文件/关于页仍 V1.0.0
+  □ 诚实记录未实测：真实 root 会话、真实 sysctl/systemctl/apt 修改、真实 Xfce 渲染、快照
+    自动清理、AI 改写自身代码管线与最终 ISO 实机
+
 --------------------------------------------------------------------------------
 9. 分期里程碑
 --------------------------------------------------------------------------------
@@ -1094,6 +1191,16 @@ M30 Emoji 标志、回归、文档、打包与推送（V1.0.0）：15 desktop/20
     Hub/Welcome/Setup/Spotlight/Island/QuickUse 更新、旧 GUI 回归、py_compile/bash -n、
     README/教程/目标书/验证说明同步、源码包重打、GitHub 公开仓库推送；ISO 重打仍待
     papirus/构建环境问题解决后执行
+M31 Augus Breathe 引擎与可编辑配置（V1.0.0 已落文件）：etc/augusos/breathe/ 默认
+    config/autonomy/profile/prompts/rules.d；breathe_engine 白盒闭环（感知→诊断→提案→
+    Root 双门禁→快照→执行→验证→自动/手动回滚→历史/读数）；CLI augus-breathe；隔离假命令
+    测试 17 项与 AI mock 5 项通过；真实 root/系统改动待实机
+M32 Augus Breathe GUI 与全入口集成（V1.0.0 已落文件）：augus-breathe-gui（WMClass
+    AugusOS-Breathe）+ desktop/dock + augus CLI + Settings 第 10 分区 + Hub + Welcome 13 卡片
+    + Spotlight + Setup + Lingo breathe.request；GTK stub GUI 6 项与集成 8 项通过
+M33 Augus Breathe 文档、打包与推送（V1.0.0）：README 1.5.9/目标书 2.13/M31–M33/验收、
+    教程第八节【5】/FAQ/配置表/诚实边界与副本同步、验证说明新章节；全量 py_compile/bash -n、
+    回归、源码包重打、GitHub 仓库推送；ISO 重打与真实 root/Xfce/apt/systemctl 验证仍待执行
 
 --------------------------------------------------------------------------------
 10. 验收标准（可量化）
@@ -1220,6 +1327,20 @@ V1.0.0 新主轴（Frost / Shift / 语令 / 设置 / Emoji 标志）
    “GPU 模拟 CPU”；语令不得声称任意自然语言理解；区域模拟不得声称改变公网 IP/替代 VPN；
    GPU、真实 cgroup+swap、真实 Xfce 灰卡与 pkexec 授权框未实测必须如实列出
 
+Augus Breathe（V1.0.0 已落文件，真实 root/ISO 待验收）
+ □ 普通模式 request 生成 pending 且 apply 被拦截（退出码 2）且 sysctl/主题等系统零修改
+ □ Root 模式（测试钩子）apply 成功：写 /etc/sysctl.d/99-augus-breathe.conf 并逐项 sysctl -w、
+   切性能档、验证通过、生成快照；手动 rollback 恢复原文件
+ □ 验证失败自动回滚并置 rolled_back；file.write 拒绝 /etc/passwd、.. 与符号链接；command.run
+   必须 risk=destructive 且 --allow-destructive，可 undo_argv 回滚
+ □ 用户规则命中；用户编辑配置不被覆盖；config lock/unlock；require_root_mode 不可关闭
+ □ AI mock 真实 HTTP / Bearer / model / profile 注入；500 与非 JSON 时 auto 回退并说明；
+   显式 --planner ai 失败 rc=1
+ □ GUI stub 6 项、集成 8 项、Settings 10 分区、Welcome 13 卡片、desktop 16、dock 21
+ □ 文档 README 1.5.9 / 目标书 2.13 / 教程 / 验证说明同步；版本号仍 V1.0.0
+ □ 未实测诚实记录：真实 root 会话与真实 sysctl/systemctl/apt 修改、真实 Xfce 渲染、快照
+   自动清理、AI 改写自身代码管线、最终 ISO 实机
+
 --------------------------------------------------------------------------------
 11. 风险与注意事项
 --------------------------------------------------------------------------------
@@ -1281,6 +1402,17 @@ V1.0.0 新主轴（Frost / Shift / 语令 / 设置 / Emoji 标志）
    新增的 4 个 desktop 入口与 4 个 dockitem 需在真实会话确认图标与 WMClass 匹配
  · 三个新 GUI 与改写后的旧 GUI 目前只在无头 GTK stub 下测试，不可等同于真实 Xfce 渲染；
    最终 ISO 仍须在构建问题解决后重打并实机验收
+ · Augus Breathe 只允许在 Root 模式执行修改：普通模式的提案不会自动生效，用户需切到 Root
+   模式后显式 apply；require_root_mode 是硬规则不可关闭，AUGUS_BREATHE_TEST_ALLOW_NONROOT
+   仅用于隔离测试，绝不能写入生产脚本/默认配置
+ · Breathe 的 AI 规划器依赖已启用的 AI 助手 OpenAI 兼容配置；未启用/超时/返回非 JSON 时
+   auto 回退本地规则，不得把启发式结果说成 AI 生成；AI 提案必须经过动作白名单与路径校验
+ · Breathe 快照包含被修改配置/系统文件的内容副本，位于 ~/.local/state/augusos/breathe/
+   snapshots（700/600）；不要提交到仓库或公开分享；remove/reset 前确认没有待回滚提案
+ · Breathe 原型不做“GPU 模拟 CPU”通用翻译，不让 AI 无约束改写内核/自身代码；keep_snapshots
+   自动清理与 AI 改自身代码副本测试管线未实现，文档不得宣称已具备
+ · Breathe 的 sysctl/service/package/主题切换在云主机用假命令和测试钩子验证；真实 Root
+   会话、真实 systemd/apt 变更、真实 Xfce 渲染与最终 ISO 仍须实机验收
 
 ================================================================================
 　　　　　　　　　　—— Augus OS 27 January 开发目标说明书 V1.0.0（永久冻结） 结束 ——

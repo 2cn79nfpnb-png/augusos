@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Breathe 与 Settings/Hub/Welcome/Spotlight/Lingo/Setup/desktop/dock/CLI 集成测试（GTK stub）。"""
+import importlib.machinery, importlib.util, json, os, shutil, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+AIROOT = os.path.normpath(os.path.join(HERE, "..", "..", "profile", "airootfs"))
+STUB = os.path.normpath(os.path.join(HERE, "..", "gtk_stub")); sys.path.insert(0, STUB)
+BIN = os.path.join(AIROOT, "usr/local/bin")
+TMP = tempfile.mkdtemp(prefix="breathe-integ-test-"); HOME = os.path.join(TMP, "home")
+os.makedirs(os.path.join(HOME, ".config/augusos"), exist_ok=True)
+for k in list(os.environ):
+    if k.startswith("AUGUS_") or k in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS"): os.environ.pop(k, None)
+os.environ.update({
+    "HOME": HOME, "PATH": BIN + ":/usr/local/bin:/usr/bin:/bin", "PYTHONPATH": STUB,
+    "AUGUS_BREATHE_CONFIG": os.path.join(TMP, "bcfg"), "AUGUS_BREATHE_STATE": os.path.join(TMP, "bstate"),
+    "AUGUS_BREATHE_DEFAULTS": os.path.join(AIROOT, "etc/augusos/breathe"),
+    "AUGUS_BREATHE_SYSCTL_DIR": os.path.join(TMP, "sysctl.d"), "AUGUS_MODE_STATE": os.path.join(TMP, "mode"),
+    "AUGUS_LINGO_STATE": os.path.join(TMP, "lingo"), "AUGUS_AI_STATE": os.path.join(TMP, "ai.json"),
+    "AUGUS_OPENCODE_CONFIG": os.path.join(TMP, "opencode.json"), "AUGUS_SHIFT_STATE": os.path.join(TMP, "shift"),
+    "AUGUS_FROST_STATE": os.path.join(TMP, "frost"), "AUGUS_REGION_STATE": os.path.join(TMP, "region"),
+    "AUGUS_FRAMEGEN_STATE": os.path.join(TMP, "framegen"),
+})
+os.makedirs(os.path.join(TMP, "mode"), exist_ok=True); open(os.path.join(TMP, "mode", "current"), "w").write("work\n")
+
+
+def load(modname, path):
+    loader = importlib.machinery.SourceFileLoader(modname, path)
+    spec = importlib.util.spec_from_loader(modname, loader)
+    mod = importlib.util.module_from_spec(spec); loader.exec_module(mod); return mod
+
+
+def walk(w, labels):
+    for c in w.get_children():
+        for m in ("get_label", "get_text"):
+            if hasattr(c, m):
+                try: labels.append(getattr(c, m)())
+                except Exception: pass
+        walk(c, labels)
+
+
+try:
+    # Settings 10 sections
+    sm = load("augus_settings_mod", os.path.join(BIN, "augus-settings")); win = sm.SettingsWindow(); win.show_all()
+    sections = win.content.get_children(); titles = []
+    for card in sections:
+        labs = [c.get_text() for c in card.get_children() if hasattr(c, "get_text")]
+        if labs: titles.append(labs[0])
+    assert len(sections) == 10, (len(sections), titles)
+    assert any("Augus Breathe" in t for t in titles), titles
+    assert "Augus Breathe" in win.breathe_label.get_text() or "状态读取失败" in win.breathe_label.get_text()
+    print("PASS: Settings 10 sections including Breathe; label =", win.breathe_label.get_text().splitlines()[0])
+
+    # Hub
+    hm = load("augus_hub_mod", os.path.join(BIN, "augus-hub")); hw = hm.HubWindow(); hw.show_all()
+    labels = []; walk(hw, labels)
+    assert "🧬 自适应" in labels
+    assert any("Breathe" in str(x) for x in labels)
+    print("PASS: Hub has Breathe app button and subtitle")
+
+    # Welcome 13 cards
+    wm = load("augus_welcome_mod", os.path.join(BIN, "augusos-welcome")); ww = wm.WelcomeWindow(); ww.show_all()
+    grids = []
+    def find_grid(w):
+        for c in w.get_children():
+            if type(c).__name__ == "Grid": grids.append(c)
+            find_grid(c)
+    find_grid(ww)
+    assert grids and len(grids[0].get_children()) == 13, [len(g.get_children()) for g in grids]
+    print("PASS: Welcome has 13 cards (incl. Breathe)")
+
+    # Spotlight
+    sp = load("augus_spot_mod", os.path.join(BIN, "augus-spotlight"))
+    assert any("Breathe" in str(a[1]) or "呼吸" in str(a[0]) for a in sp.SYSTEM_ACTIONS)
+    print("PASS: Spotlight has Breathe action")
+
+    # Lingo engine parse + execute breathe.request
+    lm = load("lingo_mod", os.path.join(AIROOT, "usr/local/lib/augusos/lingo_engine.py"))
+    r = lm.preview("让系统呼吸：优化性能")
+    assert r.get("ok") and r["plan"]["actions"][0]["kind"] == "breathe.request" and "优化性能" in r["plan"]["actions"][0]["title"]
+    ex = lm.execute(r["plan"]["plan_id"]); assert ex["ok"], ex
+    msg = ex["results"][0]["message"]; assert "已生成 Breathe 提案" in msg and "pending" in msg, msg
+    assert ex["undo_available"] is False
+    props = os.listdir(os.path.join(TMP, "bcfg", "proposals"))
+    assert len(props) == 1
+    pp = json.load(open(os.path.join(TMP, "bcfg", "proposals", props[0]), encoding="utf-8"))
+    assert pp["status"] == "pending" and any(a["type"] == "sysctl.set" for a in pp["actions"])
+    assert not os.path.exists(os.path.join(TMP, "sysctl.d", "99-augus-breathe.conf"))
+    r2 = lm.preview("打开呼吸引擎")
+    assert r2.get("ok") and r2["plan"]["actions"][0]["kind"] == "app.launch" and "breathe" in r2["plan"]["actions"][0]["app_cmd"]
+    r3 = lm.preview("切换深色主题"); assert r3.get("ok") and r3["plan"]["actions"][0]["kind"] == "theme.set"
+    assert "Breathe" in lm.help_text()
+    print("PASS: Lingo parses Breathe request and app alias; execute generates pending proposal only; legacy theme parse intact")
+
+    # Setup builtin groups
+    su = load("augus_setup_mod", os.path.join(BIN, "augus-setup"))
+    assert len(su.BUILTIN_GROUPS) == 10 and any("呼吸引擎" in g[0] for g in su.BUILTIN_GROUPS), [g[0] for g in su.BUILTIN_GROUPS]
+    print("PASS: Setup builtin groups = 10 incl. Breathe")
+
+    # desktop/dock
+    desk = sorted(f for f in os.listdir(os.path.join(AIROOT, "usr/share/applications")) if f.startswith("augusos-") and f.endswith(".desktop"))
+    dock = sorted(os.listdir(os.path.join(AIROOT, "etc/skel/.config/plank/dock1/launchers")))
+    assert "augusos-breathe.desktop" in desk and len(desk) == 16, len(desk)
+    assert "20-breathe.dockitem" in dock and len(dock) == 21, len(dock)
+    bdesk = open(os.path.join(AIROOT, "usr/share/applications/augusos-breathe.desktop")).read()
+    assert "AugusOS-Breathe" in bdesk and "/usr/local/bin/augus-breathe-gui" in bdesk
+    bdock = open(os.path.join(AIROOT, "etc/skel/.config/plank/dock1/launchers/20-breathe.dockitem")).read()
+    assert "/usr/local/bin/augus-breathe-gui" in bdock
+    print("PASS: 16 desktop entries & 21 dock launchers incl. Breathe")
+
+    # augus CLI
+    am = open(os.path.join(BIN, "augus")).read()
+    assert "augus breathe" in am and "cmd_breathe" in am and "breathe|呼吸|自适应" in am
+    print("PASS: augus command center includes breathe")
+
+    print("\nALL INTEGRATION TESTS PASSED")
+finally:
+    shutil.rmtree(TMP, ignore_errors=True)

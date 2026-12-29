@@ -1,0 +1,370 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus Breathe 呼吸引擎 · GTK3 图形界面（V1.0.0 原型）。
+
+界面只做三件事：
+  1. 展示当前模式与 Root 门禁（普通模式只读/提案，Root 模式才允许执行）；
+  2. 输入“哪里不好用”生成可编辑提案，并在 Root 模式下执行；
+  3. 列出提案卡片，支持编辑/应用/回滚/拒绝，以及打开用户可编辑目录。
+所有判断与执行都交给 augus-breathe 引擎；GUI 不伪造执行结果。
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LIB = os.path.normpath(os.path.join(HERE, "..", "lib", "augusos"))
+for p in (LIB, "/usr/local/lib/augusos"):
+    if os.path.isdir(p) and p not in sys.path:
+        sys.path.insert(0, p)
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk  # noqa: E402
+except Exception as exc:  # noqa: BLE001
+    print("augus-breathe-gui 需要 GTK3：%s" % exc, file=sys.stderr)
+    raise SystemExit(1)
+
+VERSION = "V1.0.0"
+CSS = b"""
+window.breathe { background-color: rgba(13, 15, 27, 0.97); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
+.title { font-size: 28px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.68); }
+.section { background-color: rgba(255,255,255,0.065); border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 14px 16px; }
+.section-title { font-size: 17px; font-weight: 800; color: #FFFFFF; }
+.body { font-size: 13px; color: rgba(232,238,250,0.86); }
+.hint { font-size: 12px; color: rgba(232,238,250,0.58); }
+.msg { font-size: 13px; color: #9FD8FF; }
+.warn { font-size: 13px; color: #FFD180; }
+.err { font-size: 13px; color: #FF8A80; }
+.card { background-color: rgba(255,255,255,0.055); border: 1px solid rgba(255,255,255,0.10); border-radius: 14px; padding: 12px 14px; }
+.card-title { font-size: 15px; font-weight: 800; color: #FFFFFF; }
+.card-body { font-size: 13px; color: rgba(232,238,250,0.86); }
+"""
+
+
+def _bin(name):
+    p = shutil.which(name)
+    if p:
+        return p
+    cand = os.path.join("/usr/local/bin", name)
+    if os.path.exists(cand):
+        return cand
+    cand = os.path.join(HERE, name)
+    return cand if os.path.exists(cand) else name
+
+
+def _run(argv, timeout=90):
+    try:
+        r = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+    except FileNotFoundError:
+        return 127, "", "找不到命令：%s" % argv[0]
+    except subprocess.TimeoutExpired:
+        return 124, "", "命令执行超时"
+    except Exception as exc:  # noqa: BLE001
+        return 1, "", str(exc)
+
+
+def _json_tail(text):
+    m = re.search(r"(\{.*\}|\[.*\])", text or "", re.S)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(1))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+class BreatheWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="🧬 Augus Breathe · 呼吸引擎")
+        self.set_wmclass("augus-breathe", "AugusOS-Breathe")
+        self.get_style_context().add_class("breathe")
+        self.set_default_size(1000, 820)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(outer, "set_margin_" + side)(20)
+        self.add(outer)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t = Gtk.Label(label="🧬 Augus Breathe · 呼吸引擎", xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label="用户可编辑的 AI 系统自适应：普通模式只读/提案，Root 模式才允许执行修改 · %s" % VERSION, xalign=0)
+        s.get_style_context().add_class("subtitle")
+        col.pack_start(t, False, False, 0)
+        col.pack_start(s, False, False, 0)
+        head.pack_start(col, True, True, 0)
+        self.btn_refresh = Gtk.Button(); self.btn_refresh.set_label("🔄 刷新")
+        self.btn_refresh.connect("clicked", lambda *_: self.refresh())
+        head.pack_end(self.btn_refresh, False, False, 0)
+        outer.pack_start(head, False, False, 0)
+
+        # 门禁/状态卡
+        self.gate_label = Gtk.Label(label="读取状态中…", xalign=0, wrap=True)
+        self.gate_label.get_style_context().add_class("warn")
+        self.context_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.context_label.get_style_context().add_class("body")
+        gate_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        gate_box.pack_start(self.gate_label, False, False, 0)
+        gate_box.pack_start(self.context_label, False, False, 0)
+        self._section(outer, "🔐 当前权限门禁 · 实时系统读数", gate_box, [],
+                      hint="硬规则：AI 修改只在 🔓 Root 模式下执行；普通模式只生成可编辑提案。所有变更先快照，执行后验证，可回滚。")
+
+        # 输入区
+        self.entry = Gtk.Entry()
+        self.entry.set_placeholder_text("说说哪里不好用：例如 优化性能 / 开机太慢 / 这个主题不好看 / 清理磁盘")
+        self.entry.connect("activate", lambda *_: self.on_analyze(False))
+        input_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        input_box.pack_start(self.entry, False, False, 0)
+        buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_analyze = Gtk.Button(); self.btn_analyze.set_label("🔍 诊断并生成提案")
+        self.btn_analyze.connect("clicked", lambda *_: self.on_analyze(False))
+        self.btn_apply_now = Gtk.Button(); self.btn_apply_now.set_label("⚡ 生成并立即执行（仅 Root）")
+        self.btn_apply_now.connect("clicked", lambda *_: self.on_analyze(True))
+        self.btn_config = Gtk.Button(); self.btn_config.set_label("📂 打开可编辑配置")
+        self.btn_config.connect("clicked", lambda *_: self.open_config())
+        for b in (self.btn_analyze, self.btn_apply_now, self.btn_config):
+            buttons.pack_start(b, True, True, 0)
+        input_box.pack_start(buttons, False, False, 0)
+        self._section(outer, "🗣️ 对系统说哪里不好用", input_box, [],
+                      hint="先看提案再执行，或直接在 Root 模式下说“优化性能”立即执行。提案是 JSON 文件，可在 apply 前用编辑器修改或删除动作。")
+
+        self.msg = Gtk.Label(label="就绪。普通模式也可分析并生成提案；切换到 Root 模式后 AI 才能执行修改。", xalign=0, wrap=True)
+        self.msg.get_style_context().add_class("msg")
+        outer.pack_start(self.msg, False, False, 0)
+
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        sw.add(self.cards)
+        outer.pack_start(sw, True, True, 0)
+
+        self.refresh()
+
+    # ------------------------------------------------------------------ UI helpers
+    def _section(self, parent, title, body_widget, buttons, hint=""):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.get_style_context().add_class("section")
+        t = Gtk.Label(label=title, xalign=0)
+        t.get_style_context().add_class("section-title")
+        card.pack_start(t, False, False, 0)
+        card.pack_start(body_widget, False, False, 0)
+        if buttons:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            for label, cb in buttons:
+                b = Gtk.Button(); b.set_label(label); b.connect("clicked", cb)
+                row.pack_start(b, True, True, 0)
+            card.pack_start(row, False, False, 0)
+        if hint:
+            h = Gtk.Label(label=hint, xalign=0, wrap=True)
+            h.get_style_context().add_class("hint")
+            card.pack_start(h, False, False, 0)
+        parent.pack_start(card, False, False, 0)
+        return card
+
+    def _set_msg(self, text, error=False):
+        self.msg.get_style_context().remove_class("err")
+        self.msg.get_style_context().remove_class("msg")
+        self.msg.get_style_context().add_class("err" if error else "msg")
+        self.msg.set_text(("❌ " if error else "") + text)
+
+    def _short(self, s, n=520):
+        s = " ".join(str(s or "").split())
+        return s if len(s) <= n else s[:n - 1] + "…"
+
+    # ------------------------------------------------------------------ actions
+    def refresh(self):
+        rc, out, err = _run([_bin("augus-breathe"), "status", "--json"], timeout=30)
+        st = _json_tail(out)
+        if rc != 0 or not isinstance(st, dict):
+            self.gate_label.set_text("状态读取失败：%s" % self._short(err or out, 200))
+            self.context_label.set_text("")
+        else:
+            if st.get("can_modify"):
+                self.gate_label.set_text("🔓 %s" % st.get("gate_reason"))
+                self.gate_label.get_style_context().remove_class("warn")
+                self.gate_label.get_style_context().add_class("msg")
+            else:
+                self.gate_label.set_text("🔒 %s" % st.get("gate_reason"))
+                self.gate_label.get_style_context().remove_class("msg")
+                self.gate_label.get_style_context().add_class("warn")
+            ctx = st.get("context") or {}
+            self.context_label.set_text(
+                "模式 %s ｜ 主题 %s ｜ 可用内存 %.1f%% ｜ 负载 %.2f ｜ 根分区 %.1f%% ｜ 规划器 %s" % (
+                    st.get("mode"), ctx.get("theme"), ctx.get("mem_avail_pct", 0.0),
+                    ctx.get("load1", 0.0), ctx.get("disk_pct", 0.0), st.get("planner", "auto")))
+        self._load_cards()
+
+    def _load_cards(self):
+        for c in list(self.cards.get_children()):
+            c.destroy()
+        rc, out, err = _run([_bin("augus-breathe"), "list", "--json"], timeout=30)
+        items = _json_tail(out)
+        if rc != 0 or not isinstance(items, list):
+            items = []
+        if not items:
+            lab = Gtk.Label(label="还没有提案。在上方输入一句“哪里不好用”，或运行 `augus-breathe request \"优化性能\"`。", xalign=0, wrap=True)
+            lab.get_style_context().add_class("hint")
+            self.cards.pack_start(lab, False, False, 0)
+            return
+        for p in items[:30]:
+            self.cards.pack_start(self._proposal_card(p), False, False, 0)
+
+    def _proposal_card(self, p):
+        pid = p.get("id", "")
+        status = p.get("status", "?")
+        icon = {"pending": "⏳", "applied": "✅", "rolled_back": "↩️", "failed": "❌",
+                "rejected": "🗑️", "needs_info": "❓"}.get(status, "•")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.get_style_context().add_class("card")
+        title = Gtk.Label(label="%s %s  [%s]  %s" % (icon, p.get("title", "提案"), status, pid), xalign=0, wrap=True)
+        title.get_style_context().add_class("card-title")
+        box.pack_start(title, False, False, 0)
+        lines = ["🙋 用户反馈：%s" % p.get("user_request", ""),
+                 "📝 摘要：%s" % p.get("summary", "")]
+        for i, a in enumerate(p.get("actions") or []):
+            detail = a.get("reason", "")
+            if a.get("type") == "theme.set":
+                detail += "（mode=%s）" % a.get("mode")
+            elif a.get("type") == "sysctl.set":
+                detail += "（%s）" % json.dumps(a.get("values"), ensure_ascii=False)
+            elif a.get("type") == "file.write":
+                detail += "（path=%s）" % a.get("path")
+            lines.append("%d. [%s/%s] %s" % (i + 1, a.get("type"), a.get("risk"), detail))
+        if p.get("error"):
+            lines.append("❌ 错误：%s" % p.get("error"))
+        if p.get("verify_results"):
+            lines.append("验证：" + "；".join(("✅" if v.get("ok") else "❌") + str(v.get("message")) for v in p["verify_results"]))
+        body = Gtk.Label(label="\n".join(lines), xalign=0, wrap=True)
+        body.get_style_context().add_class("card-body")
+        box.pack_start(body, False, False, 0)
+        hint = Gtk.Label(label="可编辑文件：%s" % p.get("editable_file", ""), xalign=0, wrap=True)
+        hint.get_style_context().add_class("hint")
+        box.pack_start(hint, False, False, 0)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        if status in ("pending", "needs_info"):
+            b = Gtk.Button(); b.set_label("📝 编辑")
+            b.connect("clicked", lambda _b, x=pid: self.on_edit(x))
+            row.pack_start(b, True, True, 0)
+            b = Gtk.Button(); b.set_label("⚡ 应用（仅 Root）")
+            b.connect("clicked", lambda _b, x=pid: self.on_apply(x))
+            row.pack_start(b, True, True, 0)
+            b = Gtk.Button(); b.set_label("🗑️ 拒绝")
+            b.connect("clicked", lambda _b, x=pid: self.on_reject(x))
+            row.pack_start(b, True, True, 0)
+        if status in ("applied", "failed", "rolled_back"):
+            b = Gtk.Button(); b.set_label("↩️ 回滚")
+            b.connect("clicked", lambda _b, x=pid: self.on_rollback(x))
+            row.pack_start(b, True, True, 0)
+        if len(row.get_children()) > 0:
+            box.pack_start(row, False, False, 0)
+        return box
+
+    def on_analyze(self, apply_now=False):
+        text = self.entry.get_text().strip()
+        if not text:
+            self._set_msg("请先输入哪里不好用，例如“优化性能”或“这个主题不好看”。", error=True)
+            return
+        argv = [_bin("augus-breathe"), "request", text, "--json"]
+        if apply_now:
+            argv.append("--apply")
+        rc, out, err = _run(argv, timeout=120)
+        data = _json_tail(out)
+        if isinstance(data, dict) and data.get("ok") and "proposal" in data:
+            p = data["proposal"]
+            if apply_now:
+                if data.get("status") == "applied":
+                    self._set_msg("✅ 提案 %s 已在 Root 模式下执行并通过验证，可回滚。" % p.get("id"))
+                elif data.get("blocked"):
+                    self._set_msg("🔒 已生成提案 %s，但未执行：%s" % (p.get("id"), data.get("error")), error=True)
+                else:
+                    self._set_msg("提案 %s 执行未成功：%s" % (p.get("id"), data.get("error") or err), error=True)
+            else:
+                self._set_msg("🧬 已生成提案 %s（%s）。可在卡片中编辑，Root 模式下点“应用”。" % (p.get("id"), p.get("status")))
+            self.entry.set_text("")
+        elif isinstance(data, dict) and data.get("ok") and "id" in data:
+            # 来自 request --apply 的 apply_proposal 返回
+            if data.get("proposal", {}).get("status") == "applied":
+                self._set_msg("✅ 提案 %s 已执行并通过验证，可回滚。" % data.get("proposal_id"))
+            elif data.get("blocked"):
+                self._set_msg("🔒 提案 %s 已生成但未执行：%s" % (data.get("proposal_id"), data.get("error")), error=True)
+            else:
+                self._set_msg("执行未成功：%s" % (data.get("error") or err), error=True)
+            self.entry.set_text("")
+        else:
+            self._set_msg((data or {}).get("error") or err or out or "请求失败", error=True)
+        self.refresh()
+
+    def on_apply(self, pid):
+        rc, out, err = _run([_bin("augus-breathe"), "apply", pid, "--json"], timeout=180)
+        data = _json_tail(out)
+        if rc == 0 and isinstance(data, dict) and data.get("ok"):
+            self._set_msg("✅ 提案 %s 已执行并通过验证；可在卡片点“回滚”恢复。" % pid)
+        else:
+            self._set_msg((data or {}).get("error") or err or out or "应用失败", error=True)
+        self.refresh()
+
+    def on_rollback(self, pid):
+        rc, out, err = _run([_bin("augus-breathe"), "rollback", pid, "--json"], timeout=120)
+        data = _json_tail(out)
+        if rc == 0 and isinstance(data, dict) and data.get("ok"):
+            self._set_msg("↩️ 提案 %s 已回滚到执行前状态。" % pid)
+        else:
+            self._set_msg((data or {}).get("error") or err or out or "回滚失败", error=True)
+        self.refresh()
+
+    def on_reject(self, pid):
+        rc, out, err = _run([_bin("augus-breathe"), "reject", pid, "--json"], timeout=30)
+        if rc == 0:
+            self._set_msg("🗑️ 已拒绝提案 %s。" % pid)
+        else:
+            self._set_msg(err or out or "拒绝失败", error=True)
+        self.refresh()
+
+    def on_edit(self, pid):
+        rc, out, err = _run([_bin("augus-breathe"), "edit", pid, "--json"], timeout=15)
+        data = _json_tail(out)
+        path = (data or {}).get("path") if isinstance(data, dict) else None
+        if path:
+            try:
+                subprocess.Popen(["xdg-open", os.path.dirname(path)],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            except Exception:  # noqa: BLE001
+                pass
+            self._set_msg("📝 提案文件：%s （可用编辑器修改后回窗口点击“应用”；保存时引擎会重新校验）" % path)
+        else:
+            self._set_msg("未找到提案文件：%s" % pid, error=True)
+
+    def open_config(self):
+        cdir = os.path.expanduser("~/.config/augusos/breathe")
+        try:
+            subprocess.Popen(["xdg-open", cdir], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except Exception:  # noqa: BLE001
+            pass
+        self._set_msg("📂 用户可编辑目录：%s （config.json / autonomy.json / profile.json / prompts/system.md / rules.d / proposals）" % cdir)
+
+
+def main():
+    win = BreatheWindow()
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

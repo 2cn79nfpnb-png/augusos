@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "planner": "auto",
+  "require_root_mode": true,
+  "auto_verify": true,
+  "keep_snapshots": 50,
+  "keep_proposals": 80,
+  "ai_timeout": 45,
+  "locked_fields": [],
+  "note": "Augus Breathe 用户可编辑配置。require_root_mode 是硬规则：AI 修改只允许在 Root 模式执行；本文件可编辑其他行为，但不能关闭 Root 门禁。"
+}

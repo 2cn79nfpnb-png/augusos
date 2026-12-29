@@ -1,0 +1,9 @@
+{
+  "appearance": "auto",
+  "user_config": "auto",
+  "system_tuning": "confirm",
+  "service": "confirm",
+  "package": "confirm",
+  "destructive": "confirm",
+  "note": "可编辑的自主等级说明：auto=生成提案后可执行；confirm=仍需审阅；本原型中所有 AI 系统修改统一要求处于 Root 模式，破坏性动作还需要显式确认。"
+}
