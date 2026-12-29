@@ -111,8 +111,8 @@ class RegionWindow(Gtk.Window):
         super().__init__(title="Augus 区域模拟")
         self.set_wmclass("augus-region", "AugusOS-Region")
         self.get_style_context().add_class("regwin")
-        self.set_default_size(1160, 780)
-        self.set_size_request(980, 660)
+        self.set_default_size(1160, 840)
+        self.set_size_request(980, 700)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.set_icon_name("augusos")
         self.connect("destroy", Gtk.main_quit)
@@ -130,7 +130,7 @@ class RegionWindow(Gtk.Window):
 
         self._build_ui()
         self.refresh_all()
-        self._log("欢迎使用 Augus 区域模拟 %s。软件级模拟不会改变公网出口 IP。" % re_.VERSION)
+        self._log("欢迎使用 Augus 区域模拟 %s。未启用真实出口时，仅模拟本机地区环境，不改变公网出口 IP。" % re_.VERSION)
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self):
@@ -148,7 +148,7 @@ class RegionWindow(Gtk.Window):
             pass
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         titles.pack_start(_label("Augus 区域模拟", "title"), False, False, 0)
-        titles.pack_start(_label("软件级地区环境模拟 · 时区 / 语言 / 区域格式 / 定位 API / 模拟 IP 画像（%s）" % re_.VERSION, "subtitle"), False, False, 0)
+        titles.pack_start(_label("本机地区环境模拟（时区 / 语言 / 定位 API）＋ 可选真实出口模式（需代理 / VPN / SSH 节点）· %s" % re_.VERSION, "subtitle"), False, False, 0)
         head.pack_start(titles, True, True, 0)
         head.pack_end(_label("版本永久冻结 · V1.0.0", "dim"), False, False, 0)
         root.pack_start(head, False, False, 0)
@@ -264,6 +264,27 @@ class RegionWindow(Gtk.Window):
         hero.pack_start(self.lbl_active_sub, False, False, 0)
         right.pack_start(hero, False, False, 0)
 
+        # 真实出口模式（失败关闭；需要外部节点）
+        right.pack_start(_label("真实出口模式（代理 / SSH 隧道 / WireGuard / OpenVPN）", "side-title"), False, False, 0)
+        self.lbl_egress = _label("真实出口：未配置（当前仅本机环境模拟）", "dim", wrap=True, max_chars=64)
+        right.pack_start(self.lbl_egress, False, False, 0)
+        erow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_egress_up = Gtk.Button(label="▶ 启动真实出口")
+        self.btn_egress_up.get_style_context().add_class("pill")
+        self.btn_egress_up.connect("clicked", lambda *_: self.on_egress_up())
+        erow.pack_start(self.btn_egress_up, True, True, 0)
+        self.btn_egress_down = Gtk.Button(label="■ 停止")
+        self.btn_egress_down.get_style_context().add_class("pill")
+        self.btn_egress_down.connect("clicked", lambda *_: self.on_egress_down())
+        erow.pack_start(self.btn_egress_down, True, True, 0)
+        self.btn_egress_verify = Gtk.Button(label="校验出口")
+        self.btn_egress_verify.get_style_context().add_class("pill")
+        self.btn_egress_verify.connect("clicked", lambda *_: self.on_egress_verify())
+        erow.pack_start(self.btn_egress_verify, True, True, 0)
+        right.pack_start(erow, False, False, 0)
+        self.lbl_egress_note = _label("配置命令示例：augus-region egress set ssh user@us-host --country US --up", "dim", wrap=True, max_chars=64)
+        right.pack_start(self.lbl_egress_note, False, False, 0)
+
         right.pack_start(_label("本机定位服务接口（127.0.0.1）", "side-title"), False, False, 0)
         self.lbl_endpoints = _label("GET /geo · /geolocate · /v1/geolocate · /json · /ip · /health", "mono", wrap=True, max_chars=64)
         right.pack_start(self.lbl_endpoints, False, False, 0)
@@ -281,9 +302,10 @@ class RegionWindow(Gtk.Window):
         right.pack_start(sw, True, True, 0)
 
         boundary = _label(
-            "诚实边界：本功能只能模拟系统与软件层面的地区环境（时区、语言/区域格式、货币、坐标、浏览器 Geolocation API 与一个仅本机可见的 RFC 5737 文档模拟 IP 画像）。"
-            "它不能更改公网出口 IP，任何远端网站按真实 TCP 源地址判断的地区仍是你的真实网络所在地；若要让远端看到真实异地 IP，必须通过代理、VPN 或节点中继。",
-            "dim", wrap=True, max_chars=72)
+            "诚实边界：未配置真实出口时，本功能只模拟本机地区环境（时区、语言、坐标、浏览器 Geolocation API 与仅本机可见的 RFC 5737 模拟 IP 画像），不改变公网出口 IP。"
+            "配置真实出口后，SOCKS5/HTTP/SSH 仅对 augus-region run 与模拟 Firefox 生效（按应用代理，非全局 VPN）；WireGuard/OpenVPN 为系统级隧道。"
+            "启动前必须通过出口 IP 公网性与归属国校验，否则自动回滚关闭；仍需真实外部节点，且部分网站还会按 IP 信誉、账号地区、支付方式与指纹判定。",
+            "dim", wrap=True, max_chars=78)
         right.pack_start(boundary, False, False, 0)
         body.pack_start(right, True, True, 0)
 
@@ -338,6 +360,29 @@ class RegionWindow(Gtk.Window):
             self.lbl_server.set_text("本机定位服务：运行中  http://127.0.0.1:%d/" % st["port"])
         else:
             self.lbl_server.set_text("本机定位服务：未启动")
+        eg = st.get("egress") or {}
+        if eg.get("configured"):
+            if eg.get("active"):
+                lv = eg.get("last_verify") or {}
+                flag = "● 运行中" if eg.get("verified") else "▲ 运行中（未通过校验）"
+                self.lbl_egress.set_text("真实出口：%s · %s · 目标 %s · 出口 IP %s（%s）" % (
+                    flag, eg.get("kind"), eg.get("expect_country") or "-", lv.get("ip") or "-", lv.get("country") or "-"))
+            else:
+                self.lbl_egress.set_text("真实出口：○ 已配置 %s · 目标 %s · 未运行" % (
+                    eg.get("kind"), eg.get("expect_country") or "-"))
+            self.lbl_egress_note.set_text(eg.get("note") or "")
+            self.btn_egress_up.set_sensitive(bool(eg.get("enabled", True)) and not eg.get("active"))
+            self.btn_egress_down.set_sensitive(bool(eg.get("active")))
+            self.btn_egress_verify.set_sensitive(True)
+        else:
+            self.lbl_egress.set_text("真实出口：未配置（当前仅本机环境模拟，不改变公网出口 IP）")
+            if eg.get("error"):
+                self.lbl_egress_note.set_text("真实出口配置错误：%s" % eg["error"])
+            else:
+                self.lbl_egress_note.set_text("配置命令示例：augus-region egress set ssh user@us-host --country US --up")
+            self.btn_egress_up.set_sensitive(False)
+            self.btn_egress_down.set_sensitive(False)
+            self.btn_egress_verify.set_sensitive(False)
         # 目标地区默认值
         if self.region_combo.get_active_id() is None:
             preferred = "us"
@@ -467,7 +512,13 @@ class RegionWindow(Gtk.Window):
                 self._log("检测到端口 %d 已有定位服务在运行，直接复用（后台服务会动态读取最新状态）" % port)
         self._log("已启用区域模拟：%s · %s（%s, %s）模拟 IP 画像 %s" % (
             prof["region_name"], prof["city_name"], prof["lat"], prof["lng"], prof["simulated_ip"]))
-        self._log("注意：公网出口 IP 未改变；模拟 IP 为 RFC 5737 文档地址。")
+        eg = re_.egress_status()
+        if eg.get("active"):
+            lv = eg.get("last_verify") or {}
+            self._log("真实出口已启用（%s）：网站看到出口节点 IP %s（%s）。" % (
+                eg.get("kind"), lv.get("ip", "-"), lv.get("country", "-")))
+        else:
+            self._log("注意：未启用真实出口，公网出口 IP 未改变；模拟 IP 为 RFC 5737 文档地址。")
         self.refresh_all()
 
     def on_stop(self):
@@ -479,7 +530,7 @@ class RegionWindow(Gtk.Window):
             self._log("停止失败: %s" % exc)
             return
         self._stop_local_server()
-        self._log("已停止区域模拟，公网网络环境未被修改。")
+        self._log("已停止区域模拟并停止真实出口（如有），公网网络环境已恢复直连。")
         self.refresh_all()
 
     def on_browser(self):
@@ -516,7 +567,82 @@ class RegionWindow(Gtk.Window):
             self._log("启动模拟浏览器失败: %s" % err)
         else:
             self._log("已启动模拟定位 Firefox（PID %s），定位端点 %s" % (res.get("pid"), res.get("geo_url")))
-            self._log("提示：该 Firefox 仅覆盖 Geolocation API；按公网 IP 判定的网站仍看到真实 IP。")
+            eg = re_.egress_status()
+            if eg.get("active"):
+                self._log("提示：该 Firefox 流量走真实出口（%s），网站看到出口节点 IP；Geolocation API 仍为本机模拟。" % eg.get("kind"))
+            else:
+                self._log("提示：未启用真实出口；该 Firefox 仅覆盖 Geolocation API，按公网 IP 判定的网站仍看到真实 IP。")
+        return False
+
+    # ------------------------------------------------------------------ real egress actions
+    def on_egress_up(self):
+        if self._busy:
+            return
+        self._busy = True
+        self._log("正在启动真实出口并在线校验出口 IP 归属…")
+
+        def worker():
+            try:
+                re_.start_egress()
+                GLib.idle_add(self._egress_done, "up", None)
+            except Exception as exc:  # noqa: BLE001
+                GLib.idle_add(self._egress_done, "up", str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_egress_down(self):
+        if self._busy:
+            return
+        try:
+            res = re_.stop_egress()
+        except Exception as exc:  # noqa: BLE001
+            self._log("停止真实出口失败: %s" % exc)
+            self.refresh_all()
+            return
+        self._log("已停止真实出口。" if res.get("stopped") else "真实出口当前未运行。")
+        self.refresh_all()
+
+    def on_egress_verify(self):
+        if self._busy:
+            return
+        self._busy = True
+        self._log("正在通过真实出口做在线校验…")
+
+        def worker():
+            try:
+                res = re_.verify_egress()
+                rt = re_.load_egress_runtime()
+                if rt.get("active"):
+                    rt["verify"] = res
+                    re_.save_egress_runtime(rt)
+                GLib.idle_add(self._egress_verify_done, res, None)
+            except Exception as exc:  # noqa: BLE001
+                GLib.idle_add(self._egress_verify_done, None, str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _egress_done(self, action, err):
+        self._busy = False
+        if err:
+            self._log("真实出口启动失败（已自动回滚关闭）: %s" % err)
+        else:
+            eg = re_.egress_status()
+            lv = eg.get("last_verify") or {}
+            self._log("真实出口已启动并通过校验：%s，出口 IP %s（%s）。" % (
+                eg.get("kind"), lv.get("ip", "-"), lv.get("country", "-")))
+        self.refresh_all()
+        return False
+
+    def _egress_verify_done(self, res, err):
+        self._busy = False
+        if err:
+            self._log("真实出口校验异常: %s" % err)
+        elif res and res.get("ok"):
+            self._log("真实出口校验通过：出口 IP %s 归属 %s，与目标 %s 一致。" % (
+                res.get("ip"), res.get("country"), res.get("expected_country")))
+        else:
+            self._log("真实出口校验失败：%s" % ((res or {}).get("error") or "未知错误"))
+        self.refresh_all()
         return False
 
 

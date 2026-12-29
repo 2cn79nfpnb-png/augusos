@@ -1,4 +1,4 @@
-Augus OS 27 January · V1.0.0 区域模拟增强与全应用修复说明
+Augus OS 27 January · V1.0.0 区域模拟（本机 + 真实出口）增强与全应用修复说明
 ================================================================================
 日期：2026-12-29
 版本策略：版本号永久固定为 V1.0.0，不升级。
@@ -11,7 +11,83 @@ Augus OS 27 January · V1.0.0 区域模拟增强与全应用修复说明
 本机软件只能改变本机能读到的地区画像（时区、语言、区域格式、货币、坐标、
 本机定位 API、Firefox Geolocation 配置与本机可见的模拟 IP 画像）。
 若要让远端判定为真实异地，必须使用代理、VPN 或节点；任何“不借助节点/代理
-就能伪装公网 IP”的说法都不成立。本功能不伪造、不宣称具备该能力。
+就能伪装公网 IP”的说法都不成立。默认的本机模拟不伪造、也不宣称具备该能力。
+
+【本轮增补前提】用户已确认接受“必须有外部节点”，并要求把真实出口真正做出来。
+因此新增可选「真实出口模式」：节点由用户提供（SOCKS5 / HTTP / SSH / WireGuard /
+OpenVPN），启动前在线校验出口公网 IP 与国别，失败自动回滚；没有节点时仍然只能做
+本机画像模拟。它不内置任何免费代理/Tor/第三方节点，也不把自己宣传成“纯本机伪造 IP”。
+
+一之二、真实出口模式（本轮新增，真实出口子系统）
+--------------------------------------------------------------------------------
+1. 核心能力（usr/local/lib/augusos/region_engine.py）
+   · 五类外部出口：
+     - socks5：纯标准库 SOCKS5 客户端（无认证 / 用户名密码认证），HTTP 请求走
+       origin-form，可选 TLS；env 使用 socks5h:// 远程 DNS
+     - http：HTTP 代理（绝对 URI；HTTPS 经 CONNECT 隧道 + TLS，Basic 认证）
+     - ssh：ssh -N -D 127.0.0.1:<local_port> 动态 SOCKS5 隧道，支持 --ssh-port /
+       --identity / --local-port，等待本地端口就绪，启动失败杀进程并回滚
+     - wireguard：wg-quick up/down <绝对路径 conf>（需 root；测试钩子
+       AUGUS_REGION_TEST_ALLOW_NONROOT=1 仅隔离测试）
+     - openvpn：openvpn --config ... --daemon --writepid（需 root），停止按 pid 杀
+   · 配置文件：~/.config/augusos/region/egress.json（600）；运行态
+     egress-runtime.json（600）；日志 egress.log；OpenVPN pid egress-openvpn.pid；
+     env.sh 在启用时改为 600（可能含代理认证）。状态/JSON 只暴露 credentials_saved，
+     绝不回显密码；egress clear 在运行时拒绝。
+   · 启动前校验与自动回滚：start_egress 清理旧运行态 → 拉起代理/隧道 → 经该出口请求
+     公网 IP/国别接口（默认 ipinfo.io / ifconfig.co / ipapi.co / ipwho.is，可用
+     AUGUS_REGION_EGRESS_CHECK_URL 覆盖）→ ipaddress 校验必须是公网 IP 且国家代码/
+     英文国名匹配目标国 → 成功才写 active 运行态并刷新 env/Firefox 配置；失败即停止
+     进程/隧道并清除运行态。若清理本身失败（如 wg-quick down 失败），保留标记
+     verify.ok=false 的运行态供手动 egress down，run/browser 仍被门禁拦住。
+     未传 --country 默认取当前模拟档案地区，否则 US。
+   · 失败关闭（不静默直连）：
+     - simulate() 检测到 egress 配置 enabled 时先 start_egress，失败/国别不符则不写
+       模拟状态（退出码 2）；augus-region off 同时停止真实出口并恢复直连配置。
+     - augus-region run 与 launch_browser 在已配置并启用真实出口时调用
+       _require_egress_ready：检查进程/隧道健康、last_verify.ok、出口国别与模拟地区
+       一致，否则拒绝启动（run rc=2），绝不回退直连。
+     - env.sh 启用时导出 ALL_PROXY/HTTP_PROXY/HTTPS_PROXY/NO_PROXY（含小写）与
+       AUGUS_REGION_EGRESS* 标记，停止时写 unset；child_env() 给 run 注入。
+     - Firefox（模拟独立 profile）写入代理设置（SOCKS5 socks_remote_dns / HTTP
+       http+ssl 端口）、network.proxy.failover_direct=false、关闭 WebRTC、DNS 预取/
+       预测；停止时 network.proxy.type=0。verify --online 在配置真实出口后改为经
+       真实出口重新校验并更新运行态。
+2. CLI / GUI
+   · CLI 新增 `egress`：status / set <socks5|http|ssh|wireguard|openvpn> <endpoint>
+     [--country] [--username] [--password|--password-file] [--ssh-port] [--identity]
+     [--local-port] [--up] [--json] / up / down / verify / clear；use/whereami/env/
+     verify/browser/off 同步展示真实出口状态。
+   · GUI（augus-region-gui，1160×840 / 最小 980×700）右侧新增真实出口区：状态标签、
+     出口 IP 与目标国、▶ 启动真实出口 / ■ 停止 / 校验出口 三按钮、配置示例与边界
+     说明；未通过校验标“未通过校验”；线程回调更新日志并刷新状态。
+3. 镜像依赖：profile/packages.jammy 与 profile/packages.ubuntu 增加 wireguard-tools、
+   openvpn（openssh-client 原本已有）。
+4. 新增测试（10 项，全部 PASS）：
+   - tests/region/mock_net.py：本地 Geo HTTP/HTTPS 服务、SOCKS5（含认证）、HTTP 代理
+     （含认证与 CONNECT），以及 fake ssh CLI
+   - tests/region/test_egress.py：无出口配置旧行为；SOCKS5 认证全链路 + env/Firefox/
+     verify --online/stop 回滚；错误国家失败关闭且无残留运行态；HTTP 代理认证；fake
+     SSH 隧道启动/校验/杀进程；WireGuard root 门禁 + fake wg-quick 上下线 +
+     system-tunnel scope；fake OpenVPN daemon；CLI set/use/run/down/clear 全流程与
+     egress 停掉后 run 失败关闭（rc=2）；本地自签 TLS（SSL_CERT_FILE 信任）HTTPS Geo
+     经 SOCKS5 与 HTTP CONNECT 校验；GTK stub 真实出口控件初始化。
+   - tests/gtk_stub/gi/repository.py 补齐 TextBuffer/TextView 的 _log 所需方法；旧
+     Breathe 测试回归通过（36 项，见下方验证记录）。
+5. 诚实边界（必须保留）：
+   · SOCKS5/HTTP/SSH 是按应用代理，不是全局 VPN：只影响 augus-region run 启动的程序、
+     模拟 Firefox 等遵循代理设置的程序；其他程序仍直连。
+   · WireGuard/OpenVPN 是系统级隧道，但这里只用 fake 命令测试，真实 root 路由、DNS、
+     网卡与真实节点未实测。
+   · 未实现系统级 nftables 防火墙 kill-switch：启动前校验失败会回滚、run/browser 有
+     门禁、Firefox 不回退直连；但系统级隧道运行中断开时，内核路由可能回退物理网卡
+     导致原 IP 泄漏，需要节点/防火墙侧另行配置 kill-switch 与 DNS 策略。
+   · Firefox 代理认证不自动注入（HTTP/SOCKS 需要认证时浏览器可能弹框）；egress.json
+     中凭据为本地 600 文件明文保存；网站仍可能按账号地区、支付、Cookie、浏览器指纹与
+     节点信誉风控；不保证绕过流媒体/账号限制或访问任何受限内容。
+   · 没有接入真实美国节点、未调用真实公网 ipinfo/ifconfig 接口、未在真实 Xfce/X11
+     与最终 ISO 中实测；所有测试基于本机 mock/假命令。系统不内置任何免费代理/Tor/
+     第三方节点；请使用合法节点并遵守当地法律法规与网站服务条款。
 
 二、区域模拟增强（模块：augus-region / augus-region-gui / region_engine.py）
 --------------------------------------------------------------------------------
@@ -108,7 +184,11 @@ Augus OS 27 January · V1.0.0 区域模拟增强与全应用修复说明
     - augus-hub、augusos-welcome、augus-spotlight、augus-shortcuts-gui、
       augus-quickuse-gui、augus-region-gui、augus-island 全部导入或实例化通过
     - Spotlight search_system 可命中区域模拟/快捷指令/快速使用；计算器 2+3*4=14
-· 尚未验证：真实 Xfce/X11 会话渲染与人工点验、真实 Firefox 实机访问、ISO 重新构建
+· 本轮真实出口测试：tests/region/test_egress.py 10 项 PASS（本地 mock HTTP/HTTPS Geo、
+  mock SOCKS5/HTTP 代理、fake ssh/wg-quick/openvpn、CLI 与 GTK stub）；旧 Breathe
+  测试 tests/breathe/run_all.sh 回归 36 项 PASS（补 GTK stub TextBuffer 方法后）。
+· 尚未验证：真实 Xfce/X11 会话渲染与人工点验、真实 Firefox 实机访问、真实美国出口
+  节点与真实公网 IP 校验接口、真实 root WireGuard/OpenVPN 路由与 DNS、ISO 重新构建
   （旧构建进程仍卡在 papirus-icon-theme dpkg 解包，out/ 暂无 ISO）
 
 五、首次启动设置向导与 AI 助手配置（本轮新增）
@@ -172,9 +252,11 @@ Augus OS 27 January · V1.0.0 区域模拟增强与全应用修复说明
 六、打包说明
 --------------------------------------------------------------------------------
 本 tar 包为 V1.0.0 文本源码包（文件数以打包结果为准）：包含 profile/airootfs 下脚本、
-库、配置、desktop/dock 与区域目录/引擎/GUI、packages.jammy、构建脚本、README.md、
-AugusOS_开发目标_四模式与灵动岛.txt 与本说明；按此前惯例不含 206MB 的 opencode
-二进制、壁纸与大尺寸图标（仍保留在 augusos/profile/airootfs 中）。
+库、配置、desktop/dock 与区域目录/引擎/GUI（含本轮真实出口代码与 GUI）、
+packages.jammy/packages.ubuntu、构建脚本、README.md、AugusOS_开发目标_四模式与灵动岛.txt、
+AugusOS_安装后设置教程.txt、V1.0.0_新增与验证说明.txt 及 tests（含 tests/region 真实出口
+mock 服务与测试）；按此前惯例不含 206MB 的 opencode 二进制、壁纸与大尺寸图标（仍保留在
+augusos/profile/airootfs 中）。
 解包合入时请保持 augus-region / augus-region-gui 的 755 执行权限。
 版本号固定 V1.0.0，不再升级。
 
@@ -182,6 +264,11 @@ AugusOS_开发目标_四模式与灵动岛.txt 与本说明；按此前惯例不
 --------------------------------------------------------------------------------
 · 2026-12-29 创建 GitHub 公开仓库 https://github.com/2cn79nfpnb-png/augusos 并推送
   V1.0.0 源码；根 LICENSE 为 GPL-2.0（项目自有脚本/主题/配置）。
+· 2026-12-29 追加提交（真实出口模式，仍 V1.0.0）：region_engine 真实出口子系统（SOCKS5/
+  HTTP/SSH/WireGuard/OpenVPN、启动前在线校验与失败回滚、run/browser 失败关闭、env 与
+  Firefox 代理配置）、augus-region `egress` 子命令、augus-region-gui 真实出口区、系统
+  应用边界文案更新、packages.jammy 增补 wireguard-tools/openvpn、tests/region mock 网络
+  与 10 项测试、README/教程/目标书/本说明同步；旧 Breathe 36 项回归通过。
 · 公开仓库仅含文本源码、README、目标书、教程、V1.0.0 说明与 LICENSE；明确排除
   206MB opencode 二进制、壁纸、大图标、含 API Key 的 etc/skel/.config/opencode/opencode.json。
 · about.json / 教程 / 完成页统一显示该地址。

@@ -110,7 +110,7 @@ class LingoWindow(Gtk.Window):
         tip = Gtk.Label(
             label="本地规则中文指令，不联网、不调用 API；未匹配到内置动作会明确拒绝，不会假装执行。\n"
                   "可撤销：主题、模式、帧生成、区域模拟、冰封（解冻即撤销）；不可撤销：应用启动、Shift 负载、解冻。\n"
-                  "区域模拟是软件级地区画像，不改变真实公网出口 IP，不能替代 VPN。",
+                  "区域模拟默认只改本机画像，不改变公网出口 IP；真实出口需另配外部节点（SOCKS5/HTTP/SSH 按应用代理非全局 VPN，WireGuard/OpenVPN 需 root，无防火墙 kill-switch）。",
             xalign=0, wrap=True)
         tip.get_style_context().add_class("hint")
         root.pack_end(tip, False, False, 0)

@@ -60,7 +60,7 @@ augus clean             # 清 APT 缓存、缩略图缓存、journal
 augus apps              # 列出内置应用
 augus mode game         # 五模式（work|game|studio|root|server；power powersave|performance）
 augus framegen on       # 系统级帧生成（on|off|toggle|status）
-augus region status     # 软件级区域模拟（不改变真实公网 IP）
+augus region status     # 区域模拟（本机画像；可选真实出口需外部节点）
 augus frost status      # ❄️ 冰封窗口（freeze/thaw/list/gui）
 augus shift bench       # ⚡ 异构任务调度（analyze/run/bench/gui）
 augus lingo "打开深色模式，然后开启帧生成"   # 🗣️ 中文语令：预览 → confirm → undo
@@ -119,18 +119,40 @@ augus version           # 版本与构建信息
 - **入口与集成**：新增桌面入口 `augusos-shortcuts.desktop` / `augusos-quickuse.desktop`、Plank Dock 第 13/14 项；全尺寸 `augusos-shortcuts` / `augusos-quickuse` 图标从主徽标派生；Xfce 骨架快捷键新增 `Super+Shift+K` 打开快捷指令、`Super+Shift+U` 打开 AUGUS 快速使用；`augus help` 与子命令已接入 `shortcuts` / `quickuse`。
 - **验证**：`shortcuts_engine` 真实执行测试（input → setvar → shell → notify、嵌套快捷指令、dry-run、绑定/清除热点、删除后 reseed）通过；`keymap_engine` 在隔离目录下验证三方案切换与 XML 清理/写入通过；`augus-quickuse-helper` 以伪造的 `xdotool/xprop/wmctrl/fcitx5-remote/xfce4-screenshooter` 逐项验证 16 个动作调用通过；两个 GTK 界面在无头 GTK stub 下验证列表/搜索/新建/编辑/排序/删除/运行/导出导入/绑定快捷键/方案切换/动作回调通过；`py_compile` 与 `bash -n` 通过。真实 Xfce/X11 会话中的渲染与 xfconf 即时生效仍待 ISO 实机验证。
 
-### 1.5.5 V1.0.0 区域模拟（软件级地区环境模拟）
+### 1.5.5 V1.0.0 区域模拟（本机环境模拟 + 可选真实出口模式）
 
-- **定位与规则**：新增 `augus-region` CLI、`augus-region-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-Region`）、`region_engine.py` 与 `etc/augusos/region/regions.json`。基础地区（`origin`）为中国大陆时不启用区域模拟；基础地区改为中国香港或其他非中国大陆地区后，可选择目标地区与详细城市启用模拟（例如基础地区选中国香港 → 模拟美国洛杉矶）。**它不是 VPN**：只模拟本机软件环境，不代理网络流量，不能让远端网站看到异地源 IP。
+- **定位与规则**：新增 `augus-region` CLI、`augus-region-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-Region`）、`region_engine.py` 与 `etc/augusos/region/regions.json`。基础地区（`origin`）为中国大陆时不启用区域模拟；基础地区改为中国香港或其他非中国大陆地区后，可选择目标地区与详细城市启用模拟（例如基础地区选中国香港 → 模拟美国洛杉矶）。分两层能力：**本机环境模拟**（默认，不代理流量）与**真实出口模式**（可选，需外部节点，改变出口 IP）。详见下文“真实出口模式”。
 - **可选地区与城市**：内置 **44 个可选地区、121 个城市**（另有 `overseas` 基础地区标记）：中国大陆 4（北京/上海/深圳/广州）、中国香港 5（中环/尖沙咀/旺角/沙田/荃湾）、美国 10（纽约/洛杉矶/旧金山/芝加哥/西雅图/迈阿密/达拉斯/波士顿/华盛顿特区/檀香山）、日本 5（东京/大阪/京都/札幌/福冈）、英国 3、德国 4、法国 3、加拿大 3、澳大利亚 4、韩国 3、中国台湾 3、新加坡 1，以及荷兰、意大利、西班牙、俄罗斯、印度、巴西、墨西哥、土耳其、阿联酋、泰国、越南、马来西亚、印度尼西亚、菲律宾、新西兰、爱尔兰、瑞士、瑞典、挪威、波兰、南非、阿根廷、智利、埃及、以色列、葡萄牙、希腊、捷克、奥地利、比利时、丹麦、芬兰等 32 个地区（各 2~3 个主要城市）。支持常见别名：`uk`→`gb`、`usa`→`us`、`nyc`/`la`/`sf`、`bangalore`→`bengaluru`、`hcmc`→`ho-chi-minh-city` 等；所有城市 IP 均为 RFC 5737 文档保留地址且互不重复。
-- **模拟内容**：按所选城市/地区生成并应用画像——时区 `TZ`、语言与区域格式（`LANG` / `LC_TIME` / `LC_NUMERIC` / `LC_MONETARY` / `LC_MEASUREMENT`，本机未生成对应 locale 时仅写入提示环境变量而不破坏原语言）、货币与货币符号、日期格式、度量制、精确经纬度，并生成 `~/.config/augusos/region/env.sh`、`geo.json` 与独立 Firefox 模拟配置（`geo.provider.network.url` 指向本机 `http://127.0.0.1:8756/v1/geolocate`）。
+- **本机模拟内容**：按所选城市/地区生成并应用画像——时区 `TZ`、语言与区域格式（`LANG` / `LC_TIME` / `LC_NUMERIC` / `LC_MONETARY` / `LC_MEASUREMENT`，本机未生成对应 locale 时仅写入提示环境变量而不破坏原语言）、货币与货币符号、日期格式、度量制、精确经纬度，并生成 `~/.config/augusos/region/env.sh`、`geo.json` 与独立 Firefox 模拟配置（`geo.provider.network.url` 指向本机 `http://127.0.0.1:8756/v1/geolocate`）。
 - **本机定位模拟服务**：`augus-region serve` 在 `127.0.0.1:8756` 提供 `GET /geo`、`/geolocate`、`/v1/geolocate`、`/json`、`/ip`、`/health`，支持 Mozilla / Google Geolocation 返回格式与通用地理 JSON；后台服务**动态读取最新状态**，切换城市无需重启端口；`augus-region browser` 自动确保服务运行并用独立 Firefox profile 打开模拟坐标地图；`augus-region use` 自动拉起后台服务。
-- **CLI**：`augus-region status | regions | cities <地区> | origin [地区|auto] | use <地区> [城市] [--system] [--no-server] | off [--stop-server] | whereami | env [--json] | geo | verify [--online] [--json] | run -- <命令> | serve [--port] | browser [--url] | gui`；命令中心入口 `augus region ...`。`run` 只给单个子进程注入 `TZ` / locale / `AUGUS_*` 环境变量，适合 `augus-region run -- bash`、`python3` 等；`verify` 检查环境文件、geo.json、Firefox 配置、Mock 服务实际返回；加 `--online` 会对比真实公网出口 IP，并明确提示“与模拟文档地址不同是预期结果”。
-- **系统时区安全回滚**：`--system` 以 root 尝试 `timedatectl set-timezone`（失败时回退 `/etc/localtime` 软链），在 `state.json` 记录 `original_timezone`；切换目标若继续 `--system` 不覆盖原始时区，不带 `--system` 切换或 `off`/停止模拟时自动恢复原时区；非 root 或失败时明确标注未修改系统时区。
-- **图形应用**：顶部基础地区选择（改回中国大陆会自动禁用并停止模拟），目标地区/城市联动并支持恢复时同步当前生效档案，实时画像预览（时区、语言、坐标、货币、模拟 IP），开始/停止（运行中切换城市会同步更新本机定位服务返回的经纬度）、启动模拟 Firefox、运行本机验证、运行日志与接口说明。
+- **真实出口模式（Genuine Egress，V1.0.0 新增）**：通过**外部节点**真正改变程序/系统出口 IP，支持五类：
+  - `socks5 <host:port>`（无认证或用户名/密码）、`http <host:port>`（HTTP 代理；HTTPS 走 CONNECT 隧道，可选 Basic 认证）；
+  - `ssh <user@host>`（启动 `ssh -N -D 127.0.0.1:<local_port>` 动态 SOCKS5 隧道；可选 `--ssh-port`、`--identity`、`--local-port`）；
+  - `wireguard /绝对路径/wg.conf`、`openvpn /绝对路径/client.ovpn`（系统级隧道，**需要 root 权限**；WireGuard 调 `wg-quick up/down`，OpenVPN 以守护进程启动并写 pid 文件）。镜像包列表已加入 `wireguard-tools`、`openvpn`（`openssh-client` 原本已在）。
+  - 配置命令示例：
+    ```bash
+    augus-region egress set socks5 127.0.0.1:1080 --country US --username u --password-file ~/.proxy.pass --up
+    augus-region egress set http 127.0.0.1:8080 --country US --up
+    augus-region egress set ssh user@us-host --country US --ssh-port 22 --up
+    augus-region egress set wireguard /etc/wireguard/us.conf --country US --up   # sudo
+    augus-region egress set openvpn /etc/openvpn/us.ovpn --country US --up       # sudo
+    augus-region egress status | verify | down | clear
+    ```
+    `egress` 目标国别未传 `--country` 时默认取当前模拟档案地区，否则默认 `US`；配置保存到 `~/.config/augusos/region/egress.json`（chmod 600），运行态 `egress-runtime.json`（600）、日志 `egress.log`，状态输出只显示 `credentials_saved` 布尔值、不回显密码。`egress clear` 在运行中会拒绝，须先 `down`。
+  - **启动前在线校验与自动回滚**：`egress up` 启动前清理旧运行态，拉起代理/隧道后经该出口请求公网 IP/归属国校验接口（默认 `ipinfo.io` / `ifconfig.co` / `ipapi.co` / `ipwho.is`，可用 `AUGUS_REGION_EGRESS_CHECK_URL` 覆盖），要求返回**公网 IP** 且国家代码/英文国名匹配目标国；任一失败立即停止进程/隧道（以及 `wg-quick down`）并清除运行态，不会留下“看似生效”的状态；若连清理也失败，保留标记为未通过校验的运行态并提示手动 `egress down`。模拟切换（`use`）时若已配置并启用真实出口，会自动先启动并校验，目标国别不一致则失败关闭且不写模拟状态。
+  - **失败关闭（不静默回退直连）**：`augus-region run -- <命令>` 与 `augus-region browser` 在已配置并启用真实出口时，会先检查出口进程健康、最近校验通过且国别与当前模拟地区一致，否则拒绝启动（`run` 退出码 2），不会偷偷走直连；运行中 `egress verify` 不通过会写入运行态，后续 `run`/`browser` 同样拒绝。启用期间 `env.sh`（600）导出 `ALL_PROXY/HTTP_PROXY/HTTPS_PROXY/NO_PROXY`（含小写）与 `AUGUS_REGION_EGRESS*` 标记（SOCKS5 用 `socks5h://` 远程 DNS）；模拟 Firefox 自动写入对应代理设置、`network.proxy.failover_direct=false`、关闭 WebRTC、DNS 预取/预测，停止时重置 `network.proxy.type=0`；`augus-region env` / `run` 同步注入；`status` / `verify` 展示真实出口状态与最近校验结果。非 root 用户使用 WireGuard/OpenVPN 会明确报错，不会篡改系统网络（测试钩子 `AUGUS_REGION_TEST_ALLOW_NONROOT=1` 仅用于隔离测试）。
+  - **GUI**：右侧新增“真实出口模式”区，显示配置/运行/校验状态、出口 IP 与国别，提供「▶ 启动真实出口」「■ 停止」「校验出口」按钮；节点参数通过 CLI `egress set` 或编辑 `egress.json` 配置。运行中未通过校验会标注“未通过校验”。
+- **CLI 总览**：`augus-region status | regions | cities <地区> | origin [地区|auto] | use <地区> [城市] [--system] [--no-server] | off [--stop-server] | whereami | env [--json] | geo | verify [--online] [--json] | run -- <命令> | serve [--port] | browser [--url] | egress <status|set|up|down|verify|clear> | gui`；命令中心入口 `augus region ...`。未启用真实出口时，`run` 只给单个子进程注入 `TZ` / locale / `AUGUS_*` 环境变量；`verify --online` 在无真实出口配置时对比真实公网出口 IP 并提示“与模拟文档地址不同是预期结果”，配置真实出口后改为经真实出口重新校验目标国别。
+- **系统时区安全回滚**：`--system` 以 root 尝试 `timedatectl set-timezone`（失败时回退 `/etc/localtime` 软链），在 `state.json` 记录 `original_timezone`；切换目标若继续 `--system` 不覆盖原始时区，不带 `--system` 切换或 `off`/停止模拟时自动恢复原时区；非 root 或失败时明确标注未修改系统时区。`off` 会同时停止真实出口并撤销代理环境文件与 Firefox 代理设置。
+- **图形应用**：顶部基础地区选择（改回中国大陆会自动禁用并停止模拟），目标地区/城市联动并支持恢复时同步当前生效档案，实时画像预览（时区、语言、坐标、货币、模拟 IP），开始/停止（运行中切换城市会同步更新本机定位服务返回的经纬度）、启动模拟 Firefox、运行本机验证、真实出口启停/校验、运行日志与接口说明。
 - **集成**：Augus Hub 新增「Augus 区域模拟 / 快捷指令 / 快速使用 / Spotlight」快速入口；Spotlight 系统动作可搜索并打开区域模拟、快捷指令、快速使用；欢迎中心新增对应卡片；`augus` 命令中心 `region` 子命令接入 `run` / `verify`。
-- **诚实边界（不能替代 VPN）**：本功能只模拟系统/软件层面的地区环境与本机定位 API，**不能改变公网出口 IP**；`simulated_ip` 是 RFC 5737 文档地址，仅本机可见；任何按真实 TCP 源地址判断地区的网站/流媒体/账号风控仍会看到真实公网 IP。若要让远端看到真实异地 IP，必须通过代理、VPN 或节点中继——纯本机软件无法让远端服务器把其他 IP 视为你的来源，任何“不借助节点/代理就能伪装公网 IP”的说法都不成立。
-- **验证**：`region_engine` / CLI 实测通过：中国大陆基础地区拒绝模拟（退出码 2）、中国香港基础地区模拟美国洛杉矶/日本东京成功、**运行中直接切换日本→美国后 `/v1/geolocate` 返回新城市坐标**、`env.sh`/`geo.json`/`user.js` 正确生成、`verify` 全项通过、`verify --online` 正确显示真实出口 IP 与模拟地址不同、`run --no-server -- python3 -c ...` 正确注入 `TZ`/`AUGUS_REGION_CITY`/`AUGUS_SIMULATED_IP`、`off` 后 HTTPS/geo 端点返回 404、Firefox user.js 关闭地理定位、`--stop-server` 后端口关闭；时区应用/切换/停止/失败路径用 mock 验证通过；GTK3 界面在无头 stub 下验证门禁切换、城市联动、预览更新、运行中改城市同步服务端点、新窗口恢复生效档案、验证按钮与停止清理全部通过。真实 Xfce/X11 渲染与 Firefox 实机访问仍待 ISO 实机验证。
+- **诚实边界（必须保留）**：
+  1. **没有外部节点就不可能改变公网出口 IP**：默认本机模拟只改变时区/语言/坐标/定位 API，`simulated_ip` 是 RFC 5737 文档地址（不可路由）；远端按真实 TCP 源地址判断时仍看到你的真实运营商 IP。真实出口模式必须由你提供合法可用的代理/SSH/WireGuard/OpenVPN 节点；本系统不内置任何免费节点/Tor/第三方代理服务。
+  2. **SOCKS5 / HTTP / SSH 是按应用代理，不是全局 VPN**：只对 `augus-region run` 启动的程序、模拟 Firefox（以及主动读取代理环境变量的程序）生效；没走 `run`、未配代理的终端/其他浏览器/系统服务仍会直连。需要全系统流量走节点时使用 WireGuard/OpenVPN（需 root）。
+  3. **没有实现系统级 nftables 防火墙 Kill-Switch**：目前的“失败关闭”是启动前在线校验 + 校验失败不回退直连 + `run`/`browser` 启动前门禁 + Firefox `failover_direct=false`；如果系统级 WireGuard/OpenVPN 隧道在运行中断开，内核路由可能回退物理网卡导致原 IP 泄漏，需要节点/防火墙侧另行配置 kill-switch 与 DNS 策略。代理模式只能防应用内直连回退，不能防系统其他程序直连。
+  4. 浏览器指纹、Cookie、登录账号地区、支付方式、时区/语言与节点信誉仍可能被网站用于地区判定；真实出口不保证绕过流媒体/账号风控，也不保证访问任何受限内容；请遵守当地法律法规与网站服务条款，风险与账号责任由使用者承担。
+  5. **未接入真实美国节点实测**：本轮全部 10 项测试基于本机 mock HTTP/HTTPS Geo 服务、mock SOCKS5/HTTP 代理、fake `ssh`/`wg-quick`/`openvpn` 命令，验证了完整链路与失败关闭；真实公网节点、真实 `ipinfo/ifconfig` 接口、真实 root WireGuard/OpenVPN 路由与 DNS、真实 Xfce/X11 渲染与最终 ISO 均未实测。Firefox 代理认证不自动注入凭据（遇认证代理会弹框）；`egress.json` 中凭据为本地 600 文件明文保存，请保护账户权限。
+- **验证**：旧本机模拟实测通过：中国大陆基础地区拒绝模拟（退出码 2）、中国香港基础地区模拟美国洛杉矶/日本东京成功、**运行中直接切换日本→美国后 `/v1/geolocate` 返回新城市坐标**、`env.sh`/`geo.json`/`user.js` 正确生成、`verify` 全项通过、`verify --online` 正确显示真实出口 IP 与模拟地址不同、`run --no-server -- python3 -c ...` 正确注入 `TZ`/`AUGUS_REGION_CITY`/`AUGUS_SIMULATED_IP`、`off` 后 HTTPS/geo 端点返回 404、Firefox user.js 关闭地理定位、`--stop-server` 后端口关闭；时区应用/切换/停止/失败路径用 mock 验证通过；GTK3 界面在无头 stub 下验证门禁切换、城市联动、预览更新、运行中改城市同步服务端点、新窗口恢复生效档案、验证按钮与停止清理全部通过。**真实出口 10 项隔离测试通过**（`tests/region/test_egress.py`）：无出口配置的旧行为、SOCKS5 认证全链路+env/Firefox/verify/stop 回滚、错误国家失败关闭、HTTP 代理认证、fake SSH 隧道、WireGuard root 门禁+fake 上下线+system-tunnel scope、fake OpenVPN daemon、CLI 全流程与失败关闭 `run`、本地 TLS HTTPS Geo 经 SOCKS5 与 HTTP CONNECT 校验、GTK stub 界面初始化。真实 Xfce/X11 渲染、真实节点与 Firefox 实机访问仍待 ISO 实机验证。
 
 ### 1.5.6 V1.0.0 全应用质量修复
 
@@ -144,7 +166,7 @@ augus version           # 版本与构建信息
 
 - **六步设置向导 `augus-setup`**（GTK3，WMClass `AugusOS-Setup`，1040×740）：首次登录约 3 秒后自动弹出（`augusos-session-init` 检测无 `first-run-done`/`setup-complete` 时启动 `augus-setup --first-run`），左侧 6 步进度 + 右侧 Stack 页面：
   1. **语言**：简体中文 `zh_CN` / English `en_US`，写入 `~/.config/augusos/locale.conf`；root 下调用 `update-locale`，普通用户完成页提示 `sudo update-locale LANG=…`。
-  2. **国家与地区**：列出 `region_engine` 的 44 个可选地区（代表城市/时区/locale/货币/城市数），调用 `region_engine.set_origin()`；中国大陆不启用区域模拟，非大陆可后续在「Augus 区域模拟」里选目标城市；界面明确“不改变公网出口 IP、不能替代 VPN”。
+  2. **国家与地区**：列出 `region_engine` 的 44 个可选地区（代表城市/时区/locale/货币/城市数），调用 `region_engine.set_origin()`；中国大陆不启用区域模拟，非大陆可后续在「Augus 区域模拟」里选目标城市；界面明确“默认仅本机环境模拟，不改变公网出口 IP；真实出口需在区域模拟中配置外部节点”。
   3. **AI 智能助手（可选）**：开关默认关闭；打开后填 API Key（隐藏输入）、Base URL（默认 `https://api.openai.com/v1`）、模型（默认 `gpt-4o-mini`）；启用时无 Key 阻止下一步并提示；已启用后重跑向导可留空 Key 沿用旧密钥；关闭开关会恢复启用前 OpenCode 配置。
   4. **默认模式**：Work / Game / Studio / Root / Server 五项及说明，调用 `augus-mode default <模式>`（失败尝试 `pkexec`，仍失败给出 sudo 命令）。
   5. **用户许可**：滚动展示《Augus OS 27 January 用户许可协议（V1.0.0）》全文，必须打开同意开关才能继续；写入 `license-accepted.json`（含 `accepted_at`/`license_sha256`）与 `setup.json`。
@@ -158,7 +180,7 @@ augus version           # 版本与构建信息
 
 - **❄️ Augus Frost 冰封窗口**（`frost_engine.py` + `augus-frost` + `augus-frost-gui`，WMClass `AugusOS-Frost`）：把目标进程及其整棵子进程树放进 cgroup v2 `augus-freeze/<id>`，写 `cgroup.freeze=1`，再尝试通过 `memory.reclaim` 把匿名内存换出到 swap；状态文件记录 `memory.current` / `memory.swap.current` 前后差值与真实 `freed_bytes`。**没有可写 cgroup/swap 时自动回退为 SIGSTOP/SIGCONT**，并在界面与 `notes` 中明确标注“仅暂停，未释放 RAM”，绝不把暂停宣传成释放内存。X11 下通过 `xdotool` 查找窗口、取消映射原窗口并弹出灰色占位 `GhostWindow`（点击「🔥 解冻并恢复窗口」调用 `thaw`）；`augus-frost freeze --pid/--title --json`、`list`、`thaw`、`status`、`gui --ghost <id>`。保护 PID≤1、自身/祖先进程、其他用户进程（非 root）与 systemd/Xorg/WM/桌面等关键进程。**边界**：共享库、GPU 显存、共享内存不会随进程匿名页一起释放；无 swap 时无法释放 RAM；网络/音频/文件锁在冻结期间可能超时或断开；不使用 CRIU 等对任意图形程序不可靠的硬序列化。
 - **⚡ Augus Shift 异构任务调度**（`shift_engine.py` + `augus-shift` + `augus-shift-gui`，WMClass `AugusOS-Shift`）：先对任务做画像（数据规模、并行度、分支规则度、算术强度、传输代价），再决定 CPU/GPU 后端。内置 3 个**真实执行**的负载：`hash`（SHA-256 批处理，仅 CPU 后端 → 长而规则任务留在 CPU）、`matmul`（规则并行矩阵，仅在检测到 PyTorch + CUDA 时尝试 GPU；小矩阵或无 GPU 回退 CPU）、`textindex`（分支/随机访问文本索引 → CPU 更合适）。支持 `augus-shift analyze|run|bench|status|list|gui`，每次运行记录真实耗时、决策理由与 GPU 可用性（`~/.config/augusos/shift/state.json`）。**不做**“GPU 模拟 CPU”的通用指令翻译：SIMT 线程模型、分支发散、PCIe 搬运与解释器开销会让它极慢且不通用；本模块只对具备双后端的负载做 CPU↔GPU 调度，GPU 不可用时如实回退并写明原因。
-- **🗣️ Augus 语令**（`lingo_engine.py` + `augus-lingo` + `augus-lingo-gui`，WMClass `AugusOS-Lingo`）：本地规则解析中文系统指令（不联网、不调用 API），**先生成预览动作卡，确认后才执行**，并保存执行前快照形成**撤销栈**。支持单动作与多动作（“打开深色模式，然后开启帧生成”）：🎨 主题（浅/深/夜间/自动）、⚙️ 五模式（work/game/studio/root/server 及退出回 work）、🎞️ 帧生成（on/off/toggle）、🌍 区域模拟（地区别名 + 城市匹配，如“模拟日本东京”）、❄️ Frost 冻结/解冻、⚡ Shift 负载与基准、🚀 打开应用。`augus-lingo "指令"` 预览并保存 pending 计划；`confirm [计划ID]` 执行；`cancel` 取消；`run "指令"` 一步预览并执行；`undo [计划ID]` 按相反顺序撤回可撤销动作；`undo-list` / `history` / `status` / `gui`。可撤销：主题、模式、帧生成、区域模拟、冰封（解冻即撤销）；不可撤销：应用启动、Shift 负载、解冻（如实提示）。执行中途失败会停止后续动作，并保留前面已生效动作的撤销记录；重复执行已执行计划会被拒绝。**边界**：它是内置动作的规则解析器，不是任意自然语言理解；模式切换需要管理员权限；区域模拟不能改变真实公网 IP/替代 VPN。
+- **🗣️ Augus 语令**（`lingo_engine.py` + `augus-lingo` + `augus-lingo-gui`，WMClass `AugusOS-Lingo`）：本地规则解析中文系统指令（不联网、不调用 API），**先生成预览动作卡，确认后才执行**，并保存执行前快照形成**撤销栈**。支持单动作与多动作（“打开深色模式，然后开启帧生成”）：🎨 主题（浅/深/夜间/自动）、⚙️ 五模式（work/game/studio/root/server 及退出回 work）、🎞️ 帧生成（on/off/toggle）、🌍 区域模拟（地区别名 + 城市匹配，如“模拟日本东京”）、❄️ Frost 冻结/解冻、⚡ Shift 负载与基准、🚀 打开应用。`augus-lingo "指令"` 预览并保存 pending 计划；`confirm [计划ID]` 执行；`cancel` 取消；`run "指令"` 一步预览并执行；`undo [计划ID]` 按相反顺序撤回可撤销动作；`undo-list` / `history` / `status` / `gui`。可撤销：主题、模式、帧生成、区域模拟、冰封（解冻即撤销）；不可撤销：应用启动、Shift 负载、解冻（如实提示）。执行中途失败会停止后续动作，并保留前面已生效动作的撤销记录；重复执行已执行计划会被拒绝。**边界**：它是内置动作的规则解析器，不是任意自然语言理解；模式切换需要管理员权限；区域模拟默认只改本机画像，只有另行配置并启动真实出口节点后才会改变出口 IP。
 - **⚙️ Augus 设置中心**（`augus-settings`，WMClass `AugusOS-Settings`）：统一 9 个分区——🎨 外观（浅/深/自动/夜间）、🚀 性能（五模式按钮与当前状态、Shift 基准、Shift 面板、Frost 管理器）、🎞️ 帧生成与 🏝️ 灵动岛开关、🤖 AI 智能助手状态（只显示是否启用/模型/接口，不读取或回显 API Key）、🌍 区域模拟状态与入口、🗣️ 语令/撤销/快捷指令/快速使用/Spotlight、🧩 应用库与设置向导、ℹ️ 关于/开源地址/教程、🛠️ 系统体检。模式切换在图形会话优先走 `pkexec augus-mode set <mode>`（无 polkit/无 DISPLAY 时回退 `augus mode <mode>`）；其余按钮调用对应组件真实命令。`augus settings` 可打开。
 - **Emoji 简化标志**：所有桌面入口、Plank Dock、Hub 应用库、欢迎中心、设置向导、Spotlight、灵动岛、AUGUS 快速使用均使用简单表情作标志：🚀 应用库/控制中心 · ⚙️ 设置 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🌍 区域模拟 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ 快速使用 · 🎨 外观 · 🤖 AI · 🧭 设置向导 · 🩺 体检 · 🛡️ 防火墙 · 🔄 更新 · 👋 欢迎中心。`fonts-noto-color-emoji` 已在包列表中。
 - **集成**：`augus` 命令中心新增 `frost` / `shift` / `lingo` / `settings` 子命令与帮助；新增桌面入口 `augusos-frost.desktop`、`augusos-shift.desktop`、`augusos-lingo.desktop`、`augusos-settings.desktop`；Dock 新增 16–19 项；Spotlight 新增语令/Frost/Shift/设置/应用库动作；灵动岛快捷按钮与右键菜单、欢迎中心 12 张卡片、Hub 第二排应用入口、AUGUS 快速使用（`Super+Shift+Y` 打开语令）与设置向导内置清单同步更新。
@@ -220,7 +242,7 @@ augus version           # 版本与构建信息
 | 自动化 | Augus 快捷指令（`augus-shortcuts-gui` / `augus-shortcuts`）：类 macOS 快捷指令，19 种动作块、变量、嵌套、全局快捷键、导入导出 |
 | AI 自适应 | Augus Breathe 呼吸引擎（`augus-breathe` / `augus-breathe-gui`）：用户可编辑白盒 AI 自适应；普通模式只诊断/提案，🔓 Root 模式才允许执行修改；快照+验证+自动/手动回滚；配置/提示词/规则/画像/提案均为真实文件 |
 | 快捷键 | AUGUS 快速使用（`augus-quickuse-gui` / `augus-quickuse`）：Windows / macOS / Augus 三套系统级键位方案 + 22 个带 emoji 的快速动作 |
-| 区域模拟 | Augus 区域模拟（`augus-region-gui` / `augus-region`）：非中国大陆基础地区下模拟海外地区与城市（时区/语言/定位 API/模拟 IP 画像，不改变公网出口 IP） |
+| 区域模拟 | Augus 区域模拟（`augus-region-gui` / `augus-region`）：非中国大陆基础地区下模拟海外地区与城市（时区/语言/定位 API/模拟 IP 画像）；可选真实出口模式（SOCKS5/HTTP/SSH/WireGuard/OpenVPN 外部节点），启动前在线校验国别、失败自动回滚、应用级失败关闭 |
 | 初始设置 | Augus 初始设置（`augus-setup`）：语言 → 国家与地区 → AI 智能助手（API 可选）→ 默认模式 → 用户许可 → 完成页（开源地址 + 内置软件清单） |
 | 安装 | Calamares 图形安装器（中文向导，支持 alongside / erase / manual 分区） |
 | AI 编程 | OpenCode 1.19.6（预配置 NVIDIA Nemotron 3.5 Lightning 30B A3B，Dock「OpenCode AI 编程助手」，命令 `opencode` / `oc` / `augus-code`）；`augus-ai` 可写入自己的 OpenAI 兼容 API，或停用恢复预置配置 |
@@ -332,8 +354,8 @@ sudo dd if=out/augusos-V1.0.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=f
 - ✅ 可构建：`build-ubuntu.sh` 全流程在本仓库完成（jammy rootfs → squashfs → BIOS/UEFI 双引导 ISO）。
 - ✅ 已落地：6.8 HWE 内核、Liquid Glass 暗/亮主题、四时段壁纸与主题引擎、欢迎中心、Augus Hub、`augus` CLI、Plank Dock、picom 毛玻璃、fcitx5 中文输入法、Calamares 中文安装器、367 包应用集。
 - ✅ V1.0.0 版本号冻结：系统版本统一为 **V1.0.0**（`augus` / `augus-island` / `augus-mode` / `augus-shortcuts` / `augus-quickuse` / `augusos-welcome` / `os-release` / `lsb-release` / Calamares 品牌 / ISO 文件名 `augusos-V1.0.0-amd64.iso` / 文档），后续只做功能完善，不再升级版本号。
-- ✅ V1.0.0 核心功能（源码已入 airootfs，待重打 ISO 实机验证）：五模式引擎 `augus-mode` + `augus-mode-guard`（Work / Game / Studio / Root / Server，Root 可切省电/性能档）、灵动岛 `augus-island`（含帧生成开关与 Root 性能档）、多 Wi-Fi 聚合 `augus-netd`/`augus-net`、系统级帧生成 `augus-framegen` + 守护进程；**Augus 快捷指令**（`augus-shortcuts` + GUI）与 **AUGUS 快速使用**（`augus-quickuse` + GUI + helper，Windows / macOS 系统级快捷键兼容）；**Augus 区域模拟**（`augus-region` + GUI + 本机模拟定位服务）；开发目标书已更新到 V1.0.0（`../AugusOS_开发目标_四模式与灵动岛.txt`）。
-- ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 7 项，Augus 原生新增语令快捷键）与 22 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
+- ✅ V1.0.0 核心功能（源码已入 airootfs，待重打 ISO 实机验证）：五模式引擎 `augus-mode` + `augus-mode-guard`（Work / Game / Studio / Root / Server，Root 可切省电/性能档）、灵动岛 `augus-island`（含帧生成开关与 Root 性能档）、多 Wi-Fi 聚合 `augus-netd`/`augus-net`、系统级帧生成 `augus-framegen` + 守护进程；**Augus 快捷指令**（`augus-shortcuts` + GUI）与 **AUGUS 快速使用**（`augus-quickuse` + GUI + helper，Windows / macOS 系统级快捷键兼容）；**Augus 区域模拟**（`augus-region` + GUI + 本机模拟定位服务 + 可选真实出口模式）；开发目标书已更新到 V1.0.0（`../AugusOS_开发目标_四模式与灵动岛.txt`）。
+- ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 7 项，Augus 原生新增语令快捷键）与 22 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；真实出口模式（SOCKS5/HTTP/SSH/WireGuard/OpenVPN）10 项本地 mock 隔离测试通过（尚未接入真实美国节点实测）；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
 - ✅ V1.0.0 首次设置向导：`augus-setup`（6 步向导 + 许可 + 完成页）、`augus-ai`（OpenAI 兼容 API 启用/停用恢复/状态/测试，密钥 600 且不回显）、`augus setup` / `augus ai` 子命令、`augusos-setup.desktop`、session-init 首启接入、`/etc/augusos/about.json` 与完整教程 `../AugusOS_安装后设置教程.txt`；GTK stub 逻辑测试与 augus-ai 隔离测试通过，真实 Xfce 会话与 ISO 待验证；开源仓库已发布：**<https://github.com/2cn79nfpnb-png/augusos>**（GPL-2.0）。
 - ✅ V1.0.0 新主轴源码已并入 airootfs 但**尚未重打 ISO**：`frost_engine.py`/`augus-frost`/`augus-frost-gui`、`shift_engine.py`/`augus-shift`/`augus-shift-gui`、`lingo_engine.py`/`augus-lingo`/`augus-lingo-gui`、`augus-settings`、4 个新桌面入口与 4 个 Dock 项、全应用 Emoji 标志。隔离测试通过；真实 root cgroup+swap、真实 Xfce 窗口灰卡、CUDA GPU 与 ISO 实机未验证（详见 1.5.8）。
 - ✅ V1.0.0 Augus Breathe 呼吸引擎源码已并入 airootfs（`breathe_engine.py` / `augus-breathe` / `augus-breathe-gui`、`etc/augusos/breathe/` 默认可编辑配置、第 16 个桌面入口与第 21 个 Dock 项、Settings 第 10 分区、Welcome 第 13 张卡片、Hub/Spotlight/Setup/Lingo 集成），**尚未重打 ISO**。隔离引擎/CLI 17 项、GUI stub 6 项、集成 8 项、mock AI 5 项均通过；真实 root/系统服务/图形会话与最终 ISO 待真机验证（详见 1.5.9）。

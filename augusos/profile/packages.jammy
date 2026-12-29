@@ -108,6 +108,8 @@ wireless-tools
 iw
 rfkill
 openssh-client
+wireguard-tools
+openvpn
 openssh-server
 remmina
 remmina-plugin-rdp

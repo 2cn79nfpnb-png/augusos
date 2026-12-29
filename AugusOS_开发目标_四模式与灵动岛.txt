@@ -2,7 +2,7 @@
 　　　　　　　　　　Augus OS 27 January
 　　　　　　　开发目标说明书 —— 五模式引擎 · Root 性能档 · Server 纯命令行 · 灵动岛 · 多 Wi-Fi 聚合 · 体验可靠性 · 帧生成 · OpenCode AI · 快捷指令 · 快速使用 · 区域模拟
 ================================================================================
-版本：V1.0.0（永久冻结，不升级；新增「Augus 区域模拟」软件级地区环境模拟，并统一版本号、品牌名、构建产物与文档为 V1.0.0）
+版本：V1.0.0（永久冻结，不升级；「Augus 区域模拟」含软件级地区环境模拟与可选真实出口模式，并统一版本号、品牌名、构建产物与文档为 V1.0.0）
 日期：2026-12-29
 适用项目：Augus OS 27 January（Ubuntu 22.04 jammy 用户态 + Linux 6.8 HWE 内核）
 
@@ -236,16 +236,19 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
     （AUGUS 快速使用）；Dock 第 13/14 项；icons hicolor 全尺寸 augusos-shortcuts /
     augusos-quickuse；skel Xfce 快捷键额外写入 Super+Shift+K/U 指向 helper
 
-2.10 目标 I：Augus 区域模拟（V1.0.0 新增，软件级地区环境模拟）
+2.10 目标 I：Augus 区域模拟（V1.0.0 新增，软件级地区环境模拟 + 可选真实出口模式）
   · 用户诉求（升级）：希望把它做成可替代 VPN 的软件，让用户可以正常访问其他国家或受限网站；
     但明确要求「不要用 VPN，是纯软件模拟」。
   · 诚实边界（必须先讲清且不可妥协）：纯本机软件无法改变公网出口 IP，也无法让远端网站/
     流媒体看到异地源地址——TCP 回程不可路由，伪造公网源 IP 在协议层不成立；任何声称不借助
-    代理/VPN/节点就能用纯本机软件伪装公网 IP 的说法都是假的。因此本功能只能落地为「软件级
-    地区环境模拟」：改变系统与软件能读到的地区画像（时区/语言/区域格式/货币/度量/坐标/
+    代理/VPN/节点就能用纯本机软件伪装公网 IP 的说法都是假的。因此默认能力是「软件级地区
+    环境模拟」：改变系统与软件能读到的地区画像（时区/语言/区域格式/货币/度量/坐标/
     本机定位 API/浏览器 Geolocation 配置），并生成一个仅本机可见的 RFC 5737 文档保留地址作为
-    「模拟 IP 画像」，明确标记 simulated=true；若需真实异地出口访问受限网站，必须使用代理、
-    VPN 或节点，UI/README/目标书/CLI 必须如实提示，不得以本地画像冒充真实 IP。
+    「模拟 IP 画像」，明确标记 simulated=true，不改变公网出口 IP。
+  · 升级（用户接受“必须有外部节点”前提后实现）：新增可选「真实出口模式」——通过用户自行
+    提供的合法 SOCKS5 / HTTP 代理、SSH 动态隧道、WireGuard 或 OpenVPN 外部节点，真正让
+    经代理的程序/系统流量从节点出口访问远端网站；启动前强制在线校验出口公网 IP 与国别，
+    失败自动回滚关闭；未启用/校验失败时如实提示，绝不以本机模拟画像冒充真实公网 IP。
   · 入口门禁：基础地区 origin 为中国大陆（cn-mainland）时禁止启用模拟，返回说明与退出码 2；
     基础地区可设为目录内任意地区（44 个可选地区）或 auto（按系统时区自动推断）；
     origin 改为中国大陆时若模拟运行中自动停止并停止后台 Mock 服务。示例：基础地区选
@@ -288,7 +291,10 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
     write_env_file / child_env / write_geo_file / write_browser_prefs / geo_payload /
     make_server / serve_forever / start_thread_server / server_running /
     ensure_server / stop_background_server / find_firefox / browser_command / launch_browser /
-    real_egress_ip / verify。
+    real_egress_ip / verify；真实出口子系统：configure_egress / load_egress_config /
+    egress_config_file / start_egress / stop_egress / egress_status / verify_egress /
+    load_egress_runtime / save_egress_runtime / _egress_fetch_json（纯标准库 SOCKS5/HTTP
+    CONNECT/绝对 URI 客户端与 TLS 包裹）/ _require_egress_ready / _refresh_region_files_if_active。
   · 系统时区安全回滚：_try_apply_system_timezone 优先 timedatectl set-timezone，失败且为 root
     时回退 /etc/localtime → /usr/share/zoneinfo/<tz> 软链并写 /etc/timezone；simulate 在首次
     --system 成功时把原始时区写入 state.original_timezone，继续 --system 切换不覆盖原始值；
@@ -315,7 +321,8 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
     cities <地区> [--json] | origin [地区|auto] [--json] | use <地区> [城市]
     [--system] [--no-server] [--json] | off [--stop-server] [--json] | whereami [--json] |
     env [--json] | geo | verify|check [--online] [--json] | run|exec [--no-server] -- <命令> |
-    serve [--port] [--host] | browser [--url] | gui | --version；
+    serve [--port] [--host] | browser [--url] | egress <status|set|up|down|verify|clear> |
+    gui | --version；
     use 返回码 2 表示门禁拒绝；use 自动拉起后台服务；off --stop-server 停止后台服务；
     origin 改回中国大陆自动 stop 并停后台服务，--json 在门禁停止分支也输出 JSON（修复）；
     run 使用 child_env 注入环境后 os.execvpe，找不到命令返回 127；verify 检查 active/env_file/
@@ -329,6 +336,38 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
     模拟运行中 + 停止服务按钮）与运行日志；底部诚实边界说明；refresh_all 在已有生效档案时
     同步目标/城市下拉（修复重启后下拉与真实状态不一致）；on_start 在运行中切换城市时更新
     线程服务 self._server.profile（修复端点仍返回旧城市坐标）；停止/切换中国大陆清理服务。
+  · 真实出口模式实现（V1.0.0 增补，usr/local/lib/augusos/region_engine.py）：
+    - 支持类型：socks5（无认证或用户名/密码，env 用 socks5h:// 远程 DNS）、http（HTTP 代理，
+      HTTPS 经 CONNECT 隧道，Basic 认证）、ssh（`ssh -N -D 127.0.0.1:<local_port>` 动态 SOCKS5，
+      支持 --ssh-port/--identity/--local-port，等待本地端口就绪）、wireguard（wg-quick up/down
+      绝对路径配置，需 root）、openvpn（--daemon + --writepid，需 root）。
+    - 配置与状态：~/.config/augusos/region/egress.json（600）、egress-runtime.json（600）、
+      egress.log、egress-openvpn.pid；密码用 --password/--password-file 传入，状态/JSON 只暴露
+      credentials_saved，不回显密码；egress clear 运行中拒绝；测试钩子
+      AUGUS_REGION_TEST_ALLOW_NONROOT=1 仅用于隔离测试，不削弱正常 root 门禁。
+    - 启动/校验/回滚：start_egress 清理旧状态 → 拉起进程/隧道 → verify_egress 经真实出口请求
+      公网 IP/国别接口（默认 ipinfo.io/ifconfig.co/ipapi.co/ipwho.is，AUGUS_REGION_EGRESS_CHECK_URL
+      可覆盖），用 ipaddress 确认公网 IP 并匹配国家代码/英文国名；失败即停进程/隧道（含
+      wg-quick down）并清运行态；若清理也失败则保留标记未通过校验的运行态供手动 down，同时
+      run/browser 仍被门禁拦住。未传 --country 时默认取当前模拟档案，否则 US。
+    - 失败关闭：simulate() 在 egress 配置 enabled 时先 start_egress，国别不符/失败则不写模拟
+      状态；run 与 browser 在已配置并启用真实出口时调用 _require_egress_ready 检查进程健康、
+      last_verify.ok 与国别一致，否则拒绝启动（run 退出码 2），绝不静默回退直连；verify --online
+      在配置真实出口后改为经该出口在线复核并更新运行态。
+    - 代理注入与防泄漏：启用时 write_env_file 导出 ALL_PROXY/HTTP_PROXY/HTTPS_PROXY/NO_PROXY
+      （含小写）及 AUGUS_REGION_EGRESS* 标记，env.sh 权限 600，停止写 unset；child_env() 为
+      run 注入；write_browser_prefs 为 Firefox 写入 SOCKS5/HTTP 代理、socks_remote_dns、
+      network.proxy.failover_direct=false、关闭 WebRTC 与 DNS 预取/预测；停止时 network.proxy.type=0。
+    - GUI：augus-region-gui 默认 1160×840（最小 980×700），右侧新增真实出口区（状态标签、
+      出口 IP/国别、最近校验、▶ 启动真实出口 / ■ 停止 / 校验出口 按钮与说明）；未通过校验
+      显示“未通过校验”；线程回调更新日志；节点参数通过 CLI/egress.json 配置。
+    - 镜像依赖：profile/packages.jammy 与 profile/packages.ubuntu 增加 wireguard-tools、openvpn
+      （openssh-client 原本已有）；不内置任何免费代理/Tor/第三方节点。
+    - 诚实边界：SOCKS5/HTTP/SSH 是按应用代理，不是全局 VPN（只影响 augus-region run 启动的
+      程序、模拟 Firefox 等遵循代理的程序）；WireGuard/OpenVPN 是系统级隧道但只以 fake 命令
+      测试，真实 root 路由/DNS 未实测；未实现系统级 nftables kill-switch（隧道断开可能回退
+      直连泄漏原 IP）；Firefox 代理认证不自动注入；网站仍可能按账号/支付/Cookie/指纹风控；
+      不保证绕过受限内容；真实美国节点与真实公网校验接口均未接入实测。
   · 入口与图标：augusos-region.desktop（Name=Augus 区域模拟，Icon=augusos-region，
     StartupWMClass=AugusOS-Region）；Plank Dock 第 15 项（15-region.dockitem，Dock 共 16 项）；
     hicolor 全尺寸 augusos-region.png/svg。
@@ -344,7 +383,15 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
       快速使用、Spotlight）；页脚版本 V1.0.0。
     - augusos-welcome：新增区域模拟/快捷指令/快速使用三张卡片（3×3），默认窗口扩至 1040×760。
     - augus status：新增「版本 Augus OS 27 January · V1.0.0」行。
-  · 验证标准（本轮已执行）：py_compile 全脚本通过、bash -n 通过；隔离目录实测 origin=cn-mainland
+  · 真实出口验证（本轮已执行）：tests/region/test_egress.py 10 项全通过（本地 mock HTTP/HTTPS
+    Geo 服务、mock SOCKS5（含认证）、mock HTTP 代理（含认证与 CONNECT）、临时 fakebin 的
+    ssh/wg-quick/openvpn）：无出口配置旧行为、SOCKS5 认证全链路+env/Firefox/verify --online/
+    stop 回滚、错误国家失败关闭且无残留运行态、HTTP 代理认证、SSH fake 隧道启停与校验、
+    WireGuard root 门禁+fake 上下线+system-tunnel scope、OpenVPN fake daemon、CLI 全流程与
+    失败关闭 run（退出码 2）、HTTPS Geo 经 SOCKS5 与 HTTP CONNECT 校验（本地自签 CA 经
+    SSL_CERT_FILE 信任）、GTK stub 真实出口控件初始化；同时补齐 tests/gtk_stub 的 TextBuffer/
+    TextView 方法并回归旧 Region/Breathe 测试（见 1.5.5/README）。
+  · 验证标准（历史基线，已执行）：py_compile 全脚本通过、bash -n 通过；隔离目录实测 origin=cn-mainland
     拒绝（rc=2）、origin=hk 后 use us los-angeles / jp tokyo 成功；运行中把美国切换为日本后
     GET /geo 与 /v1/geolocate 立即返回东京坐标（动态服务）；verify 六项全通过；verify --online
     返回真实出口 IP 并判定与模拟地址不同；run --no-server -- python3 -c 注入 TZ/AUGUS_REGION_CITY/
@@ -858,7 +905,7 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
         仅 root 时调用 update-locale，普通用户完成页提示 sudo update-locale LANG=…。
       - 国家与地区页：读取 region_engine 44 个可选地区（排除 overseas），显示代表城市/
         时区/locale/货币/城市数；下一步调用 region_engine.set_origin()；中国大陆说明不启用
-        区域模拟；非大陆说明可在 Augus 区域模拟中选择目标城市且不改变公网出口 IP。
+        区域模拟；非大陆说明可在 Augus 区域模拟中选择目标城市（默认不改变公网出口 IP；真实出口需另配外部节点）。
       - AI 智能助手页：Switch 默认关闭（暂不使用，不改动 OpenCode 配置）；打开后显示
         API Key（Gtk.Entry set_visibility(False)）/Base URL（默认 https://api.openai.com/v1）/
         模型名（默认 gpt-4o-mini）；开关打开且无 Key（且非已启用状态）阻止下一步并提示；
@@ -963,7 +1010,7 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
   · 解析动作（8 类）：🎨 主题（浅/深/夜间/自动，含“关闭深色模式”→浅色）、⚙️ 五模式
     （work/game/studio/root/server，含“退出游戏模式”等回 work）、🎞️ 帧生成（on/off/
     toggle）、🌍 区域模拟（地区名称/别名 + 城市匹配；中国大陆作为目标明确拒绝并说明
-    不改变真实公网 IP）、❄️ Frost（冻结 PID/标题、解冻）、⚡ Shift（run/bench、识别
+    默认不改变公网出口 IP，真实出口需先配置外部节点）、❄️ Frost（冻结 PID/标题、解冻）、⚡ Shift（run/bench、识别
     负载与 size，如“跑 256 矩阵乘法”、强制 GPU/CPU 或 auto）、🚀 打开应用（设置/应用库/
     区域/冰封/调度/语令/快捷指令/Spotlight/终端等）、多动作（逗号/然后/接着/并且/；/再
     拆分，按顺序执行，失败停止）。
@@ -977,7 +1024,7 @@ Augus Hub 图形入口、系统自启动/服务、体检项与 README 文档。
     undo [计划 ID]/undo-list/history/status/gui；默认打印动作卡与可执行命令提示。
     GUI LingoWindow：输入框、预览/执行/撤销按钮、动作卡、结果说明、可撤销记录。
   · 诚实边界：内置动作规则解析器，不是任意自然语言理解；模式/主题等是否权限足够按实际
-    命令返回；区域模拟不能替代 VPN。撤销仅覆盖系统状态类动作，且若中途失败只撤销已生效
+    命令返回；区域模拟默认只改本机画像，真实出口需另配外部节点。撤销仅覆盖系统状态类动作，且若中途失败只撤销已生效
     动作。当前在隔离 fake 系统命令下端到端通过，真实 Xfce/pkexec 授权未人工点验。
   · 融合入口：augus lingo（语令）；desktop 与 Dock；Settings 分区与“撤销上一步”；
     Spotlight/Island 快捷按钮与右键菜单/欢迎中心；QuickUse 与 `Super+Shift+Y`。
@@ -1170,7 +1217,7 @@ M23 区域模拟（V1.0.0 已落文件，增强版）：region_engine + 45 条�
     Welcome 集成 + Island/Spotlight CSS 崩溃修复 + 文档；云主机隔离测试与 GTK stub 测试通过
 M24 区域模拟实机验收：在 ISO 真实 Xfce 会话中验证界面主题、环境变量注入后新开终端
     时区/语言生效、Firefox 使用模拟定位坐标与服务停止清理、运行中切换城市端点即时更新；
-    并明确弹窗/文案告知「不改变公网出口 IP、不能替代 VPN」
+    并明确弹窗/文案告知「默认不改变公网出口 IP；真实出口需自行配置外部节点，按应用代理非全局 VPN」
 M25 首次设置向导与 AI 配置（V1.0.0 已落文件）：augus-setup（语言→国家/地区→AI 助手→
     默认模式→用户许可→完成页开源地址/内置软件清单）、augus-ai（启用/停用恢复/状态/测试）、
     session-init 接入、desktop 与 augus setup/ai 子命令、完整教程与 about.json；
@@ -1286,7 +1333,7 @@ Augus 区域模拟（Region Sim，V1.0.0）
    /geo、/ip、/json、/health 均返回 200 与正确 JSON，IP 为 RFC 5737 文档地址并标记 simulated
  □ GUI 门禁 chip、预览卡、开始/停止、状态栏、日志实时更新；无 GTK 警告；
    GUI 启动的 Mock 线程服务随停止/关闭退出，不留孤儿进程
- □ 文案与文档明确声明：不改变公网出口 IP，纯软件无法伪造远端可见来源地址；
+ □ 文案与文档明确声明：默认不改变公网出口 IP，纯本机软件无法伪造远端可见来源地址；真实出口模式需要外部节点、启动前校验、失败关闭，且不吹嘘为全局 VPN/kill-switch；
    真实异地出口需代理/VPN/节点 —— 不以模拟画像冒充真实 IP
  □ 扩展目录共 45 条目（44 可选地区、121 城市）；所有 timezone 通过 zoneinfo 校验，
    所有城市模拟 IP 互不重复且为 RFC 5737 文档地址；uk→gb、nyc→new-york 等别名可解析
@@ -1308,7 +1355,7 @@ Augus 区域模拟（Region Sim，V1.0.0）
  □ 已启用后重跑向导：API Key 留空可沿用旧密钥并更新 Base URL/模型；关闭开关调用
    augus-ai disable 后 opencode.json 精确恢复为启用前内容，备份文件被删除
  □ 中国大陆基础地区不启用区域模拟并说明原因；非中国大陆基础地区写入 origin 并提示
-   可在 Augus 区域模拟中选择目标城市，明确不改变公网出口 IP、不能替代 VPN
+   可在 Augus 区域模拟中选择目标城市，明确默认不改变公网出口 IP、真实出口需外部节点且按应用代理不是全局 VPN
  □ 未打开许可开关时不能离开许可页；打开并继续后写 setup.json 与
    license-accepted.json（含 accepted_at 与 license_sha256）
  □ 默认模式通过 augus-mode default 写入 mode.conf；权限不足时尝试 pkexec，仍失败给出

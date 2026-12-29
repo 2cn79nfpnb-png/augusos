@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Augus 区域模拟 CLI（V1.0.0）—— 软件级地区环境模拟，不改变公网出口 IP。"""
+"""Augus 区域模拟 CLI（V1.0.0）—— 本机地区环境模拟 + 可选真实出口模式（代理/SSH/WireGuard/OpenVPN）。"""
 
 import argparse
 import json
@@ -121,9 +121,16 @@ def cmd_use(args):
     print("  source %s   # 在当前 shell 载入模拟时区/语言/区域环境" % st["env_file"])
     print("  augus-region run -- <命令>  # 只给这一个命令注入模拟环境（如 bash / firefox / python3）")
     print("  augus-region browser        # 用模拟定位配置启动 Firefox")
-    print("  augus-region verify         # 检查本机模拟是否落地（--online 可对照真实出口 IP）")
+    print("  augus-region verify         # 检查本机模拟是否落地（--online 可对照/校验出口 IP）")
+    print("  augus-region egress status  # 查看真实出口模式状态")
     print("  也可启动图形界面: augus-region gui")
-    print("\n注意：本功能不改变公网出口 IP；任何远端网站看到的源 IP 仍由真实网络决定。")
+    eg = re_.egress_status()
+    if eg.get("active"):
+        print("\n真实出口：● 已启用（%s），网站看到出口节点 IP（%s）。" % (
+            eg.get("kind"), (eg.get("last_verify") or {}).get("ip", "-")))
+    else:
+        print("\n注意：未启用真实出口时不会改变公网出口 IP；要让网站看到目标地区的 IP，")
+        print("      必须配置外部出口节点：augus-region egress set <socks5|http|ssh|wireguard|openvpn> ... --country %s --up" % prof.get("region_code", "US"))
     return 0
 
 
@@ -151,7 +158,12 @@ def cmd_whereami(args):
     print("模拟位置：%s · %s" % (prof["region_name"], prof["city_name"]))
     print("坐标：%s, %s；时区：%s；语言：%s" % (prof["lat"], prof["lng"], prof["timezone"], prof["lang"]))
     print("模拟 IP 画像：%s（RFC 5737 文档地址，本机可见，非公网出口 IP）" % prof["simulated_ip"])
-    print("真实公网出口 IP 未改变。")
+    eg = st.get("egress") or {}
+    if eg.get("active"):
+        lv = eg.get("last_verify") or {}
+        print("真实出口：● 已启用（%s）→ 出口 IP %s（%s）" % (eg.get("kind"), lv.get("ip", "-"), lv.get("country", "-")))
+    else:
+        print("真实出口：未启用；真实公网出口 IP 未改变。")
     return 0
 
 
@@ -177,6 +189,7 @@ def cmd_env(args):
                 "TZ": prof["timezone"],
                 "LANGUAGE": prof["lang"] + ":en_US:en",
             }
+        out["egress"] = re_.egress_status()
         _print_json(out)
         return 0
     if os.path.exists(re_.env_file()):
@@ -216,7 +229,11 @@ def cmd_browser(args):
         print("启动模拟浏览器失败: %s" % exc, file=sys.stderr)
         return 1
     print("已启动模拟定位 Firefox（PID %s），模拟定位端点: %s" % (res["pid"], res["geo_url"]))
-    print("说明：该 Firefox 配置只会向本机模拟服务请求经纬度；网页若按公网 IP 判断地区，仍会看到真实 IP。")
+    eg = re_.egress_status()
+    if eg.get("active"):
+        print("真实出口已启用（%s）：该 Firefox 的网页流量走真实出口，网站看到出口节点 IP；Geolocation API 仍由本机模拟。")
+    else:
+        print("说明：该 Firefox 配置只会向本机模拟服务请求经纬度；网页若按公网 IP 判断地区，仍会看到真实 IP。")
     return 0
 
 
@@ -245,6 +262,12 @@ def cmd_run(args):
     if not prof:
         print("当前没有启用的区域模拟；先运行 augus-region use <地区> <城市>", file=sys.stderr)
         return 1
+    # 失败关闭：配置了真实出口但未运行/未通过校验时拒绝直连
+    try:
+        re_.require_egress_ready(prof)
+    except re_.RegionError as exc:
+        print("拒绝启动（真实出口未就绪）: %s" % exc, file=sys.stderr)
+        return 2
     if not args.no_server:
         re_.ensure_server(prof.get("port") or re_.DEFAULT_PORT, prof)
     env = re_.child_env(prof)
@@ -256,6 +279,139 @@ def cmd_run(args):
     except OSError as exc:
         print("执行命令失败: %s" % exc, file=sys.stderr)
         return 126
+    return 0
+
+
+def _print_egress_status(eg):
+    if not eg.get("configured"):
+        print("真实出口    未配置（当前仅本机环境模拟，不改变公网出口 IP）")
+        if eg.get("error"):
+            print("配置错误    %s" % eg["error"])
+        return
+    if eg.get("active"):
+        lv = eg.get("last_verify") or {}
+        print("真实出口    ● 运行中 · %s · 目标 %s · 出口 IP %s（%s）" % (
+            eg.get("kind"), eg.get("expect_country") or "-", lv.get("ip") or "-", lv.get("country") or "-"))
+    else:
+        print("真实出口    ○ %s · 目标 %s · 未运行" % (eg.get("kind"), eg.get("expect_country") or "-"))
+    print("出口地址    %s" % eg.get("endpoint"))
+    print("作用范围    %s" % ("系统级隧道" if eg.get("scope") == "system-tunnel" else "按应用代理（run / 模拟 Firefox）"))
+    print("说明        %s" % eg.get("note"))
+
+
+def cmd_egress_status(args):
+    eg = re_.egress_status()
+    if getattr(args, "json", False):
+        _print_json(eg)
+    else:
+        print("%s · 真实出口模式" % re_.APP_NAME)
+        _print_egress_status(eg)
+    return 0
+
+
+def cmd_egress_set(args):
+    if args.password and args.password_file:
+        print("--password 与 --password-file 不能同时使用", file=sys.stderr)
+        return 2
+    password = args.password
+    if args.password_file:
+        try:
+            with open(os.path.expanduser(args.password_file), "r", encoding="utf-8") as f:
+                password = f.read().rstrip("\r\n")
+        except OSError as exc:
+            print("读取密码文件失败: %s" % exc, file=sys.stderr)
+            return 2
+    try:
+        cfg = re_.configure_egress(
+            args.kind, endpoint=args.endpoint, expect_country=args.country,
+            username=args.username, password=password, ssh_port=args.ssh_port,
+            identity=args.identity, local_port=args.local_port)
+        if args.up:
+            re_.start_egress(config=cfg)
+    except re_.RegionError as exc:
+        print("真实出口配置/启动失败: %s" % exc, file=sys.stderr)
+        return 2
+    eg = re_.egress_status()
+    if args.json:
+        safe_cfg = {k: v for k, v in cfg.items() if k != "password"}
+        _print_json({"ok": bool(eg.get("active")) if args.up else True,
+                     "config": safe_cfg, "egress": eg})
+        return 0
+    print("已保存真实出口配置：%s → 目标 %s" % (cfg.get("kind"), cfg.get("expect_country")))
+    _print_egress_status(eg)
+    if args.up:
+        print("已启动并通过出口国别在线校验（出口 IP 见上）。")
+    else:
+        print("下一步：运行 augus-region egress up 启动并在线校验；未通过校验前不会生效。")
+    return 0
+
+
+def cmd_egress_up(args):
+    try:
+        rt = re_.start_egress()
+    except re_.RegionError as exc:
+        print("启动真实出口失败: %s" % exc, file=sys.stderr)
+        return 2
+    eg = re_.egress_status()
+    if getattr(args, "json", False):
+        _print_json({"ok": True, "egress": eg})
+        return 0
+    print("真实出口已启动并通过在线校验。")
+    _print_egress_status(eg)
+    return 0
+
+
+def cmd_egress_down(args):
+    try:
+        res = re_.stop_egress()
+    except re_.RegionError as exc:
+        print("停止真实出口失败: %s" % exc, file=sys.stderr)
+        return 2
+    eg = re_.egress_status()
+    if getattr(args, "json", False):
+        _print_json({"ok": True, "stopped": res.get("stopped", False), "egress": eg})
+        return 0
+    if res.get("stopped"):
+        print("已停止真实出口；当前不再代理解释流量，原 IP 直连（如已 source env.sh，请重新 source 或重开终端）。")
+    else:
+        print("真实出口未运行。")
+    _print_egress_status(eg)
+    return 0
+
+
+def cmd_egress_verify(args):
+    res = re_.verify_egress()
+    rt = re_.load_egress_runtime()
+    if rt.get("active"):
+        rt["verify"] = res
+        try:
+            re_.save_egress_runtime(rt)
+        except Exception:  # noqa: BLE001
+            pass
+    if getattr(args, "json", False):
+        _print_json(res)
+    else:
+        print("%s · 真实出口在线校验" % re_.APP_NAME)
+        if res.get("ok"):
+            print("  ✓ 出口 IP %s 归属 %s，与目标 %s 一致（经 %s）" % (
+                res.get("ip"), res.get("country"), res.get("expected_country"), res.get("via")))
+        else:
+            print("  ✗ 校验失败：%s" % (res.get("error") or "未知错误"))
+            print("  说明：只有真实出口 IP 归属目标国家且为公网地址才会显示成功；未通过时不会启用。")
+    return 0 if res.get("ok") else 1
+
+
+def cmd_egress_clear(args):
+    try:
+        eg = re_.clear_egress_config()
+    except re_.RegionError as exc:
+        print("清除真实出口配置失败: %s" % exc, file=sys.stderr)
+        return 2
+    if getattr(args, "json", False):
+        _print_json({"ok": True, "egress": eg})
+    else:
+        print("已清除真实出口配置并停止真实出口（如已 source env.sh，请重新 source 或重开终端）。")
+        _print_egress_status(eg)
     return 0
 
 
@@ -273,13 +429,13 @@ def cmd_verify(args):
             print("  真实公网出口 IP  %s（来源 %s）" % (o["real_ip"], o["source"]))
             print("  判定             %s" % o["verdict"])
         else:
-            print("  真实公网出口 IP  无法检测（%s）" % o.get("error"))
+            print("  真实公网出口 IP  校验失败（%s）" % o.get("error"))
     print("  边界             %s" % res.get("honesty", "纯软件模拟不改变公网出口 IP。"))
     return 0 if res.get("ok") else 1
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="augus-region", description="Augus 区域模拟 · 软件级地区环境模拟（不改变公网 IP）")
+    ap = argparse.ArgumentParser(prog="augus-region", description="Augus 区域模拟 · 本机环境模拟 + 可选真实出口（代理/隧道，需要外部节点）")
     ap.add_argument("--version", action="version", version=re_.APP_NAME + " " + re_.VERSION)
     sub = ap.add_subparsers(dest="cmd")
 
@@ -347,7 +503,41 @@ def main():
     p = sub.add_parser("gui", help="打开 Augus 区域模拟图形应用")
     p.set_defaults(func=cmd_gui)
 
+    pe = sub.add_parser("egress", help="真实出口模式：通过代理/SSH/WireGuard/OpenVPN 节点真正改变网站看到的 IP（需要外部节点）")
+    esub = pe.add_subparsers(dest="egress_cmd")
+    ep = esub.add_parser("status", help="查看真实出口配置与运行状态")
+    ep.add_argument("--json", action="store_true")
+    ep.set_defaults(func=cmd_egress_status)
+    ep = esub.add_parser("set", help="保存真实出口配置（不启动；加 --up 立即启动并校验）")
+    ep.add_argument("kind", choices=list(re_.EGRESS_KINDS))
+    ep.add_argument("endpoint", help="socks5/http: host:port；ssh: user@host；wireguard/openvpn: 配置文件路径")
+    ep.add_argument("--country", default=None, help="出口目标国家/地区（默认取当前模拟地区，否则 US）")
+    ep.add_argument("--username", default=None, help="SOCKS5/HTTP 代理用户名（可选）")
+    ep.add_argument("--password", default=None, help="SOCKS5/HTTP 代理密码（可选；建议用 --password-file）")
+    ep.add_argument("--password-file", default=None, help="从文件读取代理密码（避免出现在命令历史）")
+    ep.add_argument("--ssh-port", type=int, default=22, help="SSH 端口（默认 22）")
+    ep.add_argument("--identity", default=None, help="SSH 私钥文件路径（可选）")
+    ep.add_argument("--local-port", type=int, default=None, help="SSH 本地 SOCKS 端口（默认 1080）")
+    ep.add_argument("--up", action="store_true", help="保存后立即启动并做在线国别校验")
+    ep.add_argument("--json", action="store_true")
+    ep.set_defaults(func=cmd_egress_set)
+    ep = esub.add_parser("up", help="启动真实出口并做在线国别校验（失败自动回滚关闭）")
+    ep.add_argument("--json", action="store_true")
+    ep.set_defaults(func=cmd_egress_up)
+    ep = esub.add_parser("down", help="停止真实出口")
+    ep.add_argument("--json", action="store_true")
+    ep.set_defaults(func=cmd_egress_down)
+    ep = esub.add_parser("verify", help="通过真实出口在线校验出口 IP 与归属国家")
+    ep.add_argument("--json", action="store_true")
+    ep.set_defaults(func=cmd_egress_verify)
+    ep = esub.add_parser("clear", help="清除真实出口配置（需先停止）")
+    ep.add_argument("--json", action="store_true")
+    ep.set_defaults(func=cmd_egress_clear)
+    pe.set_defaults(func=cmd_egress_status)
+
     args = ap.parse_args()
+    if getattr(args, "cmd", None) == "egress" and not getattr(args, "egress_cmd", None):
+        args = ap.parse_args(["egress", "status"])
     if not getattr(args, "func", None):
         args = ap.parse_args(["status"])
     try:

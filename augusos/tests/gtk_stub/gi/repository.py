@@ -140,14 +140,21 @@ class Scale(_Widget):
 
 
 class TextBuffer:
-    def __init__(self, text=''): self._text = text
+    def __init__(self, text=''): self._text = text; self._marks = set()
     def set_text(self, t): self._text = str(t)
     def get_text(self, *a, **k): return self._text
+    def get_end_iter(self): return len(self._text)
+    def get_start_iter(self): return 0
+    def insert(self, where, text, *a, **k): self._text += str(text)
+    def create_mark(self, *a, **k):
+        m = object(); self._marks.add(m); return m
+    def delete_mark(self, mark): self._marks.discard(mark)
 
 
 class TextView(_Widget):
     def __init__(self, *a, **k): super().__init__(*a, **k); self._buffer = TextBuffer()
     def get_buffer(self): return self._buffer
+    def scroll_mark_onscreen(self, *a, **k): pass
 
 
 class Grid(_Widget):

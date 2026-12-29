@@ -422,7 +422,7 @@ def help_text():
         "  🎨 主题：「切换深色主题」「打开浅色模式」「主题设为自动」\n"
         "  ⚙️ 模式：「切换到工作模式」「开启游戏模式」「进入开发者模式」「切到服务器模式」「退出游戏模式」\n"
         "  🎞️ 帧生成：「打开帧生成」「关闭系统级帧生成」「切换帧生成」\n"
-        "  🌍 区域模拟：「把地区切换到美国」「模拟日本东京」——仅基础地区非中国大陆时可用；不改变真实公网 IP\n"
+        "  🌍 区域模拟：「把地区切换到美国」「模拟日本东京」——仅基础地区非中国大陆时可用；默认只改本机画像，真实出口需另配外部节点\n"
         "  ❄️ 冰封：「冻结 1234」「把微信窗口冻结」「解冻微信」\n"
         "  ⚡ 调度：「运行哈希任务」「运行矩阵乘法」「用 GPU 跑 256 矩阵乘法」「跑一下 Shift 基准测试」\n"
         "  🧬 Breathe：「让系统呼吸：优化性能」「打开呼吸引擎」——只生成可编辑提案，执行修改需 Root 模式\n"
@@ -456,7 +456,7 @@ def preview(text):
         return {"ok": False, "error": "没有识别到可执行动作。", "raw": raw}
     has_region = any(x["kind"] in ("region.use",) for x in actions)
     if has_region:
-        notes.append("🌍 区域模拟是软件级地区画像模拟，不能改变真实公网出口 IP，也不能替代 VPN；模拟 IP 为 RFC 5737 文档占位地址。")
+        notes.append("🌍 区域模拟默认只改本机地区画像，不改变真实公网出口 IP（模拟 IP 为 RFC 5737 文档占位地址）；若要真实改变出口 IP，需另行配置并启动真实出口节点。")
     if any(x["kind"] == "mode.set" and x.get("mode") in ("root", "server", "game", "studio") for x in actions):
         notes.append("⚠️ Game/Studio 仅接电源时可用；Root 模式解除安全护栏，Server 模式将关闭桌面进入纯命令行（退出用 sudo augus mode work）。")
     if any(x["kind"] == "frost.freeze" for x in actions):
@@ -728,7 +728,7 @@ def _do_action(action, snapshot):
                              action["region_id"], action["city_id"]], timeout=60)
         if rc != 0:
             return False, err or out or "区域模拟启用失败", None
-        return True, out or ("已启用区域模拟：%s · %s（软件级模拟，不改变真实公网 IP）" % (
+        return True, out or ("已启用区域模拟：%s · %s（未配置真实出口时仅本机画像，不改变公网出口 IP）" % (
             action["region_name"], action["city_name"])), snapshot
     if k == "breathe.request":
         rc, out, err = _run([_bin("augus-breathe"), "request", action["request"], "--json"], timeout=120)

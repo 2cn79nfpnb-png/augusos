@@ -1,0 +1,177 @@
+## AugusOS 27 —— Ubuntu/Debian 软件包列表
+##
+## 用于 live-build 构建，包名为 Ubuntu/Debian 命名。
+## 与 packages.x86_64 (Arch) 对应。
+
+## ===== 1. 内核与基础 =====
+linux-generic
+linux-headers-generic
+base-files
+bash
+bash-completion
+coreutils
+util-linux
+findutils
+grep
+sed
+gawk
+tar
+gzip
+xz-utils
+zstd
+bzip2
+unzip
+
+## ===== 2. 引导与文件系统 =====
+grub-pc-bin
+grub-efi-amd64-bin
+efibootmgr
+systemd
+systemd-sysv
+init
+dosfstools
+ntfs-3g
+exfatprogs
+btrfs-progs
+xfsprogs
+f2fs-tools
+
+## ===== 3. 网络 =====
+network-manager
+network-manager-gnome
+modemmanager
+wireless-tools
+wpasupplicant
+iw
+openssh-client
+wireguard-tools
+openvpn
+openssh-server
+curl
+wget
+rsync
+
+## ===== 4. 显示服务器与图形栈 =====
+wayland
+libwayland-client0
+libwayland-server0
+wayland-protocols
+xwayland
+xserver-xorg
+xserver-xorg-video-all
+mesa-utils
+libgl1-mesa-dri
+libgl1-mesa-glx
+libegl-mesa0
+libgles2-mesa
+vulkan-tools
+libvulkan1
+mesa-vulkan-drivers
+
+## ===== 5. AugusOS 桌面环境编译依赖（macos-de）=====
+rustc
+cargo
+clang
+llvm
+pkg-config
+build-essential
+libssl-dev
+libwayland-dev
+libinput-dev
+libdrm-dev
+libgbm-dev
+libudev-dev
+libegl1-mesa-dev
+libgles2-mesa-dev
+libfontconfig1-dev
+libxkbcommon-dev
+python3
+python3-pip
+
+## ===== 6. Liquid Glass 主题资源 =====
+fonts-dejavu
+fonts-liberation
+fonts-noto
+fonts-noto-cjk
+fonts-noto-color-emoji
+fonts-noto-ui-core
+yaru-theme-icon
+yaru-theme-gtk
+adwaita-icon-theme
+papirus-icon-theme
+hicolor-icon-theme
+
+## ===== 7. 兼容层 =====
+wine
+wine64
+wine32:i386
+winetricks
+waydroid
+lxc
+lxc-templates
+
+## ===== 8. 桌面应用 =====
+nautilus
+gnome-text-editor
+gnome-terminal
+gnome-system-monitor
+gnome-screenshot
+firefox
+gimp
+vlc
+file-roller
+evince
+gedit
+
+## ===== 9. 安装器 =====
+calamares
+calamares-settings-debian
+
+## ===== 10. 开机动画与品牌 =====
+plymouth
+plymouth-themes
+
+## ===== 11. 显示管理器 =====
+lightdm
+lightdm-gtk-greeter
+
+## ===== 12. 音频 =====
+pipewire
+pipewire-pulse
+pipewire-alsa
+pipewire-audio-client-libraries
+pipewire-jack
+wireplumber
+pavucontrol
+
+## ===== 13. 蓝牙 =====
+bluez
+bluez-tools
+bluetooth
+
+## ===== 14. 电源与笔记本 =====
+upower
+acpi
+acpid
+tlp
+
+## ===== 15. 工具 =====
+git
+vim
+nano
+less
+htop
+btop
+neofetch
+fastfetch
+squashfs-tools
+xorriso
+live-build
+debootstrap
+parted
+lsb-release
+polkitd
+policykit-1-gnome
+udisks2
+gvfs
+gvfs-backends

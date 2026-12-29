@@ -135,7 +135,7 @@ class WelcomeWindow(Gtk.Window):
              ["/usr/local/bin/augus-shift-gui"]),
             ("augusos", "🗣️ Augus 语令", "中文指令先预览再执行，可撤销；试试“打开深色模式”",
              ["/usr/local/bin/augus-lingo-gui"]),
-            ("augusos-region", "🌍 区域模拟", "软件级时区 / 语言 / 定位 API 模拟（不改变公网 IP）",
+            ("augusos-region", "🌍 区域模拟", "本机时区/语言/定位 API 模拟；可选真实出口（需外部节点）",
              ["/usr/local/bin/augus-region-gui"]),
             ("augusos-shortcuts", "🧩 快捷指令", "19 种动作块、变量、嵌套与全局快捷键",
              ["/usr/local/bin/augus-shortcuts-gui"]),
