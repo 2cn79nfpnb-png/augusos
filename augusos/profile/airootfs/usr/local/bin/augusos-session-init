@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Augus OS 27 January —— Xfce 会话初始化
+#   · 应用时间感知主题（壁纸 / GTK 主题 / 面板明暗）
+#   · 创建用户目录、统一图标主题
+#   · 首次启动弹出「Augus OS 欢迎中心」
+set -u
+
+STATE_DIR="$HOME/.config/augusos"
+mkdir -p "$STATE_DIR" "$HOME/.cache/augusos"
+mkdir -p "$HOME/Desktop" "$HOME/Documents" "$HOME/Downloads" "$HOME/Music" "$HOME/Pictures" "$HOME/Videos"
+xdg-user-dirs-update >/dev/null 2>&1 || true
+
+# 主题引擎：应用当前阶段（auto 按时间，或用户锁定值）
+/usr/local/bin/augus-theme-engine --apply >/dev/null 2>&1 || true
+
+# 图标主题
+xfconf-query -c xsettings -p /Net/IconThemeName -s "Papirus-Dark" 2>/dev/null || true
+
+# 首次启动：初始设置向导（6 步：语言→国家/地区→AI 助手→默认模式→用户许可→完成）
+# 设置向导完成时会写入 first-run-done / setup-complete 并打开欢迎中心；
+# 如果用户关闭向导未完成，下次登录会再次弹出。若向导缺失则回退到欢迎中心。
+if [ ! -f "$STATE_DIR/first-run-done" ] && [ ! -f "$STATE_DIR/setup-complete" ]; then
+    if [ -x /usr/local/bin/augus-setup ]; then
+        ( sleep 3; /usr/local/bin/augus-setup --first-run >/dev/null 2>&1 & ) &
+    else
+        touch "$STATE_DIR/first-run-done"
+        ( sleep 3; /usr/local/bin/augusos-welcome >/dev/null 2>&1 & ) &
+    fi
+fi
+exit 0

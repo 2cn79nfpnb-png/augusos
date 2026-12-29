@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# Augus OS 27 January —— 灵动岛 Augus Island
+# 桌面顶部正中的黑色玻璃胶囊：状态徽标 / 五模式切换 / Root 性能档 / 系统级帧生成开关 / 音量 / 电量 / 快捷操作
+# 技术: Python3 + PyGObject(GTK3) + Cairo + Gdk input shape；X11 / XFCE 环境。
+
+import fcntl
+import glob
+import json
+import math
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+import cairo
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango
+
+VERSION = "V1.0.0"
+MODE_STATE = "/run/augusos/mode/state.json"
+MODE_CURRENT = "/run/augusos/mode/current"
+MODE_GUARD = "/run/augusos/mode/guard.json"
+MODE_NOTICE = "/run/augusos/mode/notice"
+FRAMEGEN_STATE = "/run/augusos/framegen/state.json"
+FRAMEGEN_ACTIVE = "/run/augusos/framegen/active.json"
+NET_STATUS = "/run/augusos/net/status.json"
+ISLAND_CONF = "/etc/xdg/augusos/island.conf"
+
+COLLAPSED_W, COLLAPSED_H = 208, 38
+EXPANDED_W, EXPANDED_H = 500, 356
+TOP_MARGIN = 2
+
+MODES = [
+    ("work", "W", "Work", "#34d399"),
+    ("game", "G", "Game", "#a78bfa"),
+    ("studio", "S", "Studio", "#fb923c"),
+    ("root", "ROOT", "Root", "#ff3b30"),
+    ("server", "SV", "服务器", "#38bdf8"),
+]
+MODE_COLORS = {m[0]: m[3] for m in MODES}
+ROOT_POWER_PROFILES = [
+    ("powersave", "省电"),
+    ("performance", "性能"),
+]
+POWER_LABELS = dict(ROOT_POWER_PROFILES)
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+            return v if isinstance(v, dict) else default
+    except (OSError, ValueError):
+        return default
+
+
+def read_text(path, default=""):
+    try:
+        return open(path, encoding="utf-8").read().strip()
+    except OSError:
+        return default
+
+
+def load_conf():
+    cfg = {"enabled": "true", "autohide_ms": "7000", "framegen_control": "true"}
+    for path in (ISLAND_CONF, os.path.expanduser("~/.config/augusos/island.conf")):
+        try:
+            for line in open(path, encoding="utf-8"):
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    k, v = line.split("=", 1)
+                    cfg[k.strip()] = v.strip()
+        except OSError:
+            pass
+    return cfg
+
+
+def run_cmd(cmd, timeout=5):
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "").strip()
+    except Exception:
+        return 1, ""
+
+
+def run_privileged(args):
+    """以 root 执行 augus-mode / augus-framegen；优先 sudo -n，其次 pkexec。"""
+    if os.geteuid() == 0:
+        return run_cmd(args)
+    rc, out = run_cmd(["sudo", "-n"] + args)
+    if rc == 0:
+        return rc, out
+    if run_cmd(["which", "pkexec"])[0] == 0:
+        return run_cmd(["pkexec"] + args, timeout=20)
+    return rc, out
+
+
+class AugusIsland:
+    def __init__(self):
+        self.cfg = load_conf()
+        self.expanded = False
+        self.cur_w, self.cur_h = COLLAPSED_W, COLLAPSED_H
+        self.anim = None  # [from_w, from_h, to_w, to_h, start_ts]
+        self.last_interact = time.time()
+        self.last_poll = 0.0
+        self.pulse = 0.0
+        self.dnd = False
+        self.mode = "work"
+        self.mode_title = "工作模式"
+        self.mode_desc = "日常办公上网，安静省电降温"
+        self.root_power = "powersave"
+        self.power_profiles = ["powersave", "performance"]
+        self.ac_online = True
+        self.battery_pct = None
+        self.framegen_on = False
+        self.framegen_mode = "balanced"
+        self.framegen_mult = 2
+        self.volume = 50
+        self.net_links = 1
+        self.cpu_pct = 0
+        self.mem_pct = 0
+        self._last_cpu = None
+        self._vol_debounce = 0
+        self._building = False
+        self._last_slow_poll = 0.0
+        self._last_vol_poll = 0.0
+
+        # 单实例锁
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+        self.lock_path = os.path.join(runtime, "augus-island.lock")
+        self.lock_fd = open(self.lock_path, "w")
+        try:
+            fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("augus-island 已在运行")
+            sys.exit(0)
+        self.lock_fd.write(str(os.getpid()))
+        self.lock_fd.flush()
+
+        self._build_window()
+        self._build_ui()
+        self._install_signals()
+        self.poll_state(force=True)
+        self.position()
+        self.win.show_all()
+        self.box.set_visible(False)
+        self._write_state("collapsed")
+        self._sync_expanded_ui()
+        self.win.connect("destroy", lambda *_: Gtk.main_quit())
+        GLib.timeout_add(1000, self._tick_1s)
+        GLib.timeout_add(80, self._tick_anim)
+
+    # ------------------------------------------------------------------ UI
+    def _build_window(self):
+        self.win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        self.win.set_decorated(False)
+        self.win.set_resizable(False)
+        self.win.set_app_paintable(True)
+        self.win.set_keep_above(True)
+        self.win.set_skip_taskbar_hint(True)
+        self.win.set_skip_pager_hint(True)
+        self.win.set_accept_focus(False)
+        self.win.set_type_hint(Gdk.WindowTypeHint.DOCK)
+        self.win.set_title("Augus Island")
+        self.win.set_wmclass("augus-island", "AugusIsland")
+        screen = self.win.get_screen()
+        vis = screen.get_rgba_visual()
+        if vis is not None:
+            self.win.set_visual(vis)
+        # CSS 让内部控件透明
+        css = Gtk.CssProvider()
+        css.load_from_data(b"""
+            window { background: transparent; }
+            button { border-radius: 10px; padding: 4px 10px; border: 1px solid rgba(255,255,255,0.14);
+                     background: rgba(255,255,255,0.07); color: #f2f4f8; font-weight: 600; }
+            button:hover { background: rgba(255,255,255,0.16); }
+            button.modebtn { padding: 4px 7px; font-size: 12px; }
+            button.active { border-color: rgba(255,255,255,0.65); background: rgba(255,255,255,0.22); }
+            button.danger { background: rgba(255,59,48,0.32); border-color: rgba(255,90,80,0.75); }
+            label { color: #f2f4f8; }
+            scale trough { background: rgba(255,255,255,0.16); border-radius: 4px; min-height: 6px; }
+            scale highlight { background: #e8edf5; border-radius: 4px; }
+            progressbar trough { background: rgba(255,255,255,0.10); border: none; border-radius: 999px; min-height: 6px; }
+            progressbar progress { border: none; border-radius: 999px; min-height: 6px; background-image: linear-gradient(90deg, #34d399, #64D2FF); }
+            progressbar.mem progress { background-image: linear-gradient(90deg, #a78bfa, #f472b6); }
+            label.meter { color: rgba(235,240,250,0.72); font-size: 11px; font-weight: 600; }
+        """)
+        Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        self.overlay = Gtk.Overlay()
+        self.win.add(self.overlay)
+        self.area = Gtk.DrawingArea()
+        self.area.set_size_request(COLLAPSED_W, COLLAPSED_H)
+        self.area.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.ENTER_NOTIFY_MASK)
+        self.area.connect("draw", self._on_draw)
+        self.area.connect("button-press-event", self._on_click)
+        self.overlay.add(self.area)
+
+        self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        self.box.set_margin_start(22)
+        self.box.set_margin_end(22)
+        self.box.set_margin_top(14)
+        self.box.set_margin_bottom(14)
+        self.box.set_halign(Gtk.Align.FILL)
+        self.box.set_valign(Gtk.Align.FILL)
+        self.overlay.add_overlay(self.box)
+
+    def _pill_button(self, text, tooltip=None):
+        b = Gtk.Button(label=text)
+        b.set_relief(Gtk.ReliefStyle.NONE)
+        b.set_focus_on_click(False)
+        b.set_can_focus(False)
+        if tooltip:
+            b.set_tooltip_text(tooltip)
+        return b
+
+    def _build_ui(self):
+        # 顶行：标题 + 帧生成开关 + 收起
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.lbl_title = Gtk.Label()
+        self.lbl_title.set_markup('<span size="large" weight="bold">灵动岛</span>')
+        self.lbl_title.set_xalign(0)
+        head.pack_start(self.lbl_title, True, True, 0)
+
+        self.lbl_fg = Gtk.Label(label="帧生成")
+        head.pack_end(self.lbl_fg, False, False, 0)
+        self.sw_fg = Gtk.Switch()
+        self.sw_fg.set_valign(Gtk.Align.CENTER)
+        self.sw_fg.connect("notify::active", self._on_framegen_switch)
+        head.pack_end(self.sw_fg, False, False, 0)
+        self.btn_collapse = self._pill_button("收起", "收起灵动岛")
+        self.btn_collapse.connect("clicked", lambda *_: self.collapse())
+        head.pack_end(self.btn_collapse, False, False, 0)
+        self.box.pack_start(head, False, False, 0)
+
+        # 模式行
+        mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.mode_buttons = {}
+        for key, badge, name, color in MODES:
+            b = self._pill_button("%s %s" % (badge, name), {
+                "work": "Work 工作模式：安静省电",
+                "game": "Game 游戏模式：强力调度（仅接电源）",
+                "studio": "Studio 工作站模式：性能极限（仅接电源）",
+                "root": "Root 开发者模式：无护栏 · 可执行任何操作",
+                "server": "Server 服务器模式：纯命令行 · 关闭桌面（返回图形: sudo augus mode work）",
+            }[key])
+            b.get_style_context().add_class("modebtn")
+            if key == "root":
+                b.get_style_context().add_class("danger")
+            b.connect("clicked", self._on_mode_click, key)
+            self.mode_buttons[key] = b
+            mode_row.pack_start(b, True, True, 0)
+        self.box.pack_start(mode_row, False, False, 0)
+
+        # Root 专属性能档行：仅 Root 模式可见（省电 / 性能）
+        self.root_power_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        rp_lbl = Gtk.Label()
+        rp_lbl.set_markup('<span foreground="#ff8a80" weight="bold">Root 性能档</span>')
+        rp_lbl.set_xalign(0)
+        self.root_power_row.pack_start(rp_lbl, False, False, 0)
+        self.power_buttons = {}
+        for key, label in ROOT_POWER_PROFILES:
+            b = self._pill_button(label, {
+                "powersave": "Root 省电档：低频 / 低功耗 EPP / 30fps 合成器",
+                "performance": "Root 性能档：满频 / 高性能 EPP / 144fps 合成器",
+            }[key])
+            b.connect("clicked", self._on_root_power_click, key)
+            self.power_buttons[key] = b
+            self.root_power_row.pack_start(b, False, False, 0)
+        rp_hint = Gtk.Label(label="即时生效 · 仅 Root 模式可调")
+        rp_hint.get_style_context().add_class("meter")
+        rp_hint.set_xalign(1)
+        self.root_power_row.pack_end(rp_hint, False, False, 0)
+        self.root_power_row.show_all()
+        self.root_power_row.set_no_show_all(True)
+        self.root_power_row.set_visible(False)
+        self.box.pack_start(self.root_power_row, False, False, 0)
+
+        self.lbl_desc = Gtk.Label(label="")
+        self.lbl_desc.set_xalign(0)
+        self.lbl_desc.set_ellipsize(Pango.EllipsizeMode.END)
+        self.box.pack_start(self.lbl_desc, False, False, 0)
+
+        # 音量行
+        vol_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        vl = Gtk.Label(label="音量")
+        vol_row.pack_start(vl, False, False, 0)
+        self.scale_vol = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.scale_vol.set_draw_value(False)
+        self.scale_vol.set_value(self.volume)
+        self.scale_vol.connect("value-changed", self._on_volume)
+        vol_row.pack_start(self.scale_vol, True, True, 0)
+        self.lbl_vol = Gtk.Label(label="50%")
+        self.lbl_vol.set_width_chars(4)
+        vol_row.pack_end(self.lbl_vol, False, False, 0)
+        self.box.pack_start(vol_row, False, False, 0)
+
+        # 性能仪表：CPU / 内存玻璃进度条
+        meter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        cpu_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+        cpu_lbl = Gtk.Label(label="CPU")
+        cpu_lbl.get_style_context().add_class("meter")
+        cpu_box.pack_start(cpu_lbl, False, False, 0)
+        self.bar_cpu = Gtk.ProgressBar()
+        self.bar_cpu.set_size_request(86, 6)
+        self.bar_cpu.set_valign(Gtk.Align.CENTER)
+        self.bar_cpu.set_fraction(0.0)
+        cpu_box.pack_start(self.bar_cpu, True, True, 0)
+        self.lbl_cpu = Gtk.Label(label="0%")
+        self.lbl_cpu.get_style_context().add_class("meter")
+        cpu_box.pack_end(self.lbl_cpu, False, False, 0)
+        meter_row.pack_start(cpu_box, True, True, 0)
+
+        mem_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=7)
+        mem_lbl = Gtk.Label(label="内存")
+        mem_lbl.get_style_context().add_class("meter")
+        mem_box.pack_start(mem_lbl, False, False, 0)
+        self.bar_mem = Gtk.ProgressBar()
+        self.bar_mem.set_size_request(86, 6)
+        self.bar_mem.set_valign(Gtk.Align.CENTER)
+        self.bar_mem.get_style_context().add_class("mem")
+        self.bar_mem.set_fraction(0.0)
+        mem_box.pack_start(self.bar_mem, True, True, 0)
+        self.lbl_mem = Gtk.Label(label="0%")
+        self.lbl_mem.get_style_context().add_class("meter")
+        mem_box.pack_end(self.lbl_mem, False, False, 0)
+        meter_row.pack_start(mem_box, True, True, 0)
+        self.box.pack_start(meter_row, False, False, 0)
+
+        # 状态 + 快捷操作行
+        foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.lbl_info = Gtk.Label(label="")
+        self.lbl_info.set_xalign(0)
+        self.lbl_info.set_ellipsize(Pango.EllipsizeMode.END)
+        foot.pack_start(self.lbl_info, True, True, 0)
+        for text, cmd, tip in (
+            ("搜索", ["augus-spotlight"], "Augus Spotlight 全局搜索（Super+Space）"),
+            ("截屏", ["xfce4-screenshooter"], "Xfce 截屏工具"),
+            ("控制中心", ["augus-hub"], "打开 Augus Hub"),
+            ("锁屏", ["xflock4"], "锁定屏幕"),
+        ):
+            b = self._pill_button(text, tip)
+            b.connect("clicked", self._run_detached, cmd)
+            foot.pack_end(b, False, False, 0)
+        self.box.pack_start(foot, False, False, 0)
+
+    # ------------------------------------------------------------- drawing
+    @staticmethod
+    def _rounded(cr, x, y, w, h, r):
+        r = min(r, w / 2.0, h / 2.0)
+        cr.new_sub_path()
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+        cr.close_path()
+
+    def _on_draw(self, widget, cr):
+        w = widget.get_allocated_width()
+        h = widget.get_allocated_height()
+        r = h / 2.0 if not self.expanded and h <= 44 else 26.0
+        color = MODE_COLORS.get(self.mode, "#34d399")
+        rgb = tuple(int(color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+
+        # 液态玻璃底：深色底 + 模式色玻璃染色
+        self._rounded(cr, 0.5, 0.5, w - 1, h - 1, r)
+        cr.set_source_rgba(6, 7, 11, 0.93)
+        cr.fill()
+        cr.save()
+        self._rounded(cr, 0.5, 0.5, w - 1, h - 1, r)
+        cr.clip()
+        tint = cairo.LinearGradient(0, 0, w, h)
+        tint.add_color_stop_rgba(0.0, rgb[0], rgb[1], rgb[2], 0.20)
+        tint.add_color_stop_rgba(0.42, rgb[0], rgb[1], rgb[2], 0.035)
+        tint.add_color_stop_rgba(0.72, 1, 1, 1, 0.025)
+        tint.add_color_stop_rgba(1.0, rgb[0], rgb[1], rgb[2], 0.10)
+        cr.set_source(tint)
+        cr.paint()
+        # 顶部玻璃高光
+        sheen = cairo.LinearGradient(0, 0, 0, max(1.0, h * 0.6))
+        sheen.add_color_stop_rgba(0, 1, 1, 1, 0.15)
+        sheen.add_color_stop_rgba(1, 1, 1, 1, 0.0)
+        cr.set_source(sheen)
+        cr.rectangle(0, 0, w, max(1.0, h * 0.6))
+        cr.fill()
+        # 左上柔光
+        glow = cairo.RadialGradient(w * 0.16, 0, 0, w * 0.16, 0, max(w * 0.55, 80))
+        glow.add_color_stop_rgba(0, rgb[0], rgb[1], rgb[2], 0.18)
+        glow.add_color_stop_rgba(1, rgb[0], rgb[1], rgb[2], 0.0)
+        cr.set_source(glow)
+        cr.paint()
+        cr.restore()
+
+        # 外描边
+        self._rounded(cr, 0.8, 0.8, w - 1.6, h - 1.6, r)
+        if self.mode == "root":
+            alpha = 0.62 + 0.38 * math.sin(self.pulse * 4.0)
+            cr.set_source_rgba(rgb[0], rgb[1], rgb[2], alpha)
+            cr.set_line_width(2.1)
+        else:
+            cr.set_source_rgba(rgb[0], rgb[1], rgb[2], 0.86)
+            cr.set_line_width(1.4)
+        cr.stroke()
+
+        # 内圈高光
+        self._rounded(cr, 2.2, 2.2, w - 4.4, h - 4.4, max(1, r - 1.8))
+        inner = cairo.LinearGradient(0, 0, 0, h)
+        inner.add_color_stop_rgba(0, 1, 1, 1, 0.20)
+        inner.add_color_stop_rgba(0.35, 1, 1, 1, 0.05)
+        inner.add_color_stop_rgba(1, 1, 1, 1, 0.02)
+        cr.set_source(inner)
+        cr.set_line_width(0.8)
+        cr.stroke()
+
+        if not self.expanded:
+            self._draw_collapsed(cr, w, h, rgb)
+        return False
+
+    def _draw_collapsed(self, cr, w, h, rgb):
+        cy = h / 2.0
+        badge = {"work": "W", "game": "G", "studio": "S", "root": "ROOT", "server": "SV"}.get(self.mode, "W")
+        label = {"work": "Work", "game": "Game", "studio": "Studio", "root": "UNRESTRICTED", "server": "Server CLI"}.get(self.mode, self.mode)
+        # 徽标（上亮下深的玻璃胶囊）
+        bw = 52 if self.mode == "root" else 26
+        self._rounded(cr, 12, cy - 11, bw, 22, 11)
+        badge_grad = cairo.LinearGradient(0, cy - 11, 0, cy + 11)
+        badge_grad.add_color_stop_rgba(0, min(1.0, rgb[0] * 1.25 + 0.06), min(1.0, rgb[1] * 1.25 + 0.06), min(1.0, rgb[2] * 1.25 + 0.06), 0.96)
+        badge_grad.add_color_stop_rgba(1, rgb[0] * 0.82, rgb[1] * 0.82, rgb[2] * 0.82, 0.92)
+        cr.set_source(badge_grad)
+        cr.fill()
+        cr.set_source_rgba(1, 1, 1, 0.96)
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cr.set_font_size(11 if self.mode == "root" else 12)
+        ext = cr.text_extents(badge)
+        cr.move_to(12 + (bw - ext.width) / 2 - ext.x_bearing, cy + ext.height / 2 - 1)
+        cr.show_text(badge)
+
+        cr.set_source_rgba(0.95, 0.96, 0.98, 0.95)
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(12)
+        cr.move_to(12 + bw + 9, cy + 4)
+        cr.show_text(label)
+
+        # 右侧状态点：帧生成 / 多 Wi-Fi
+        x = w - 16
+        if self.framegen_on:
+            cr.set_source_rgba(0.30, 0.90, 0.55, 0.95)
+            cr.arc(x, cy, 3.2, 0, 2 * math.pi)
+            cr.fill()
+            cr.set_source_rgba(0.30, 0.90, 0.55, 0.95)
+            cr.set_font_size(9)
+            cr.move_to(x - 17, cy + 3)
+            cr.show_text("%dx" % self.framegen_mult)
+            x -= 32
+        if self.net_links >= 2:
+            cr.set_source_rgba(0.45, 0.72, 1.0, 0.95)
+            cr.arc(x, cy, 3.0, 0, 2 * math.pi)
+            cr.fill()
+            cr.set_font_size(9)
+            cr.move_to(x - 16, cy + 3)
+            cr.show_text("%dW" % self.net_links)
+
+    # ------------------------------------------------------------ geometry
+    def position(self):
+        target_w = EXPANDED_W if self.expanded else COLLAPSED_W
+        target_h = EXPANDED_H if self.expanded else COLLAPSED_H
+        x, y = 0, TOP_MARGIN
+        try:
+            display = Gdk.Display.get_default()
+            mon = display.get_primary_monitor() or display.get_monitor(0)
+            if mon:
+                geo = mon.get_geometry()
+                x = geo.x + max(0, (geo.width - target_w) // 2)
+                y = geo.y + TOP_MARGIN
+        except Exception:
+            pass
+        self.win.move(x, y)
+        self.win.resize(target_w, target_h)
+        self.area.set_size_request(target_w, target_h)
+        self._apply_shape(target_w, target_h)
+
+    def _apply_shape(self, w, h, radius=None):
+        gw = self.win.get_window()
+        if not gw:
+            return
+        r = radius if radius is not None else (h / 2.0 if not self.expanded else 26.0)
+        try:
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, int(w), int(h))
+            cr = cairo.Context(surf)
+            self._rounded(cr, 0, 0, w, h, r)
+            cr.set_source_rgba(1, 1, 1, 1)
+            cr.fill()
+            region = Gdk.cairo_region_create_from_surface(surf)
+            gw.input_shape_combine_region(region, 0, 0)
+        except Exception:
+            try:
+                region = cairo.Region(cairo.RectangleInt(0, 0, int(w), int(h)))
+                gw.input_shape_combine_region(region, 0, 0)
+            except Exception:
+                pass
+
+    # ---------------------------------------------------------- expand anim
+    def expand(self):
+        if self.expanded:
+            return
+        self.expanded = True
+        self.last_interact = time.time()
+        self.box.set_visible(True)
+        self._sync_expanded_ui()
+        self._start_anim(EXPANDED_W, EXPANDED_H)
+        self._write_state("expanded")
+
+    def collapse(self):
+        if not self.expanded:
+            return
+        self.expanded = False
+        self.box.set_visible(False)
+        self._start_anim(COLLAPSED_W, COLLAPSED_H)
+        self._write_state("collapsed")
+
+    def _write_state(self, value):
+        try:
+            runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+            with open(os.path.join(runtime, "augus-island.state"), "w") as f:
+                f.write(value + "\n")
+        except OSError:
+            pass
+
+    def toggle(self):
+        self.collapse() if self.expanded else self.expand()
+
+    def _start_anim(self, tw, th):
+        self.anim = [self.cur_w, self.cur_h, tw, th, time.time()]
+
+    def _tick_anim(self):
+        try:
+            dirty = False
+            if self.anim:
+                dirty = True
+                fw, fh, tw, th, t0 = self.anim
+                p = min(1.0, (time.time() - t0) / 0.24)
+                e = 1 - (1 - p) ** 3  # ease-out cubic（弹簧感近似）
+                w = int(fw + (tw - fw) * e)
+                h = int(fh + (th - fh) * e)
+                self.cur_w, self.cur_h = w, h
+                self.win.resize(w, h)
+                self.area.set_size_request(w, h)
+                r = 26.0 if self.expanded or p > 0.4 else h / 2.0
+                self._apply_shape(w, h, r)
+                # 居中跟随
+                try:
+                    display = Gdk.Display.get_default()
+                    mon = display.get_primary_monitor() or display.get_monitor(0)
+                    geo = mon.get_geometry()
+                    self.win.move(geo.x + max(0, (geo.width - w) // 2), geo.y + TOP_MARGIN)
+                except Exception:
+                    pass
+                if p >= 1.0:
+                    self.cur_w, self.cur_h = tw, th
+                    self.anim = None
+            else:
+                self.cur_w, self.cur_h = (EXPANDED_W, EXPANDED_H) if self.expanded else (COLLAPSED_W, COLLAPSED_H)
+            if self.mode == "root":
+                # 仅 Root 无护栏模式保留红色呼吸描边；非 Root 空闲时零重绘
+                self.pulse += 0.09
+                dirty = True
+            if dirty:
+                self.area.queue_draw()
+        except Exception:
+            pass
+        return True
+
+    # ------------------------------------------------------------ handlers
+    def _on_click(self, widget, event):
+        self.last_interact = time.time()
+        if event.button == 1:
+            self.toggle()
+        elif event.button == 3:
+            self._show_menu(event)
+        return True
+
+    def _show_menu(self, event):
+        menu = Gtk.Menu()
+        items = [
+            ("收起 / 展开", self.toggle),
+            ("免打扰: %s" % ("开" if self.dnd else "关"), lambda *_: setattr(self, "dnd", not self.dnd)),
+            ("打开控制中心", lambda *_: self._run_detached(None, ["augus-hub"])),
+            ("设置灵动岛", lambda *_: self._run_detached(None, ["xfce4-terminal", "--", "bash", "-c", "nano ~/.config/augusos/island.conf"])),
+            ("退出灵动岛", lambda *_: Gtk.main_quit()),
+        ]
+        for text, cb in items:
+            mi = Gtk.MenuItem(label=text)
+            mi.connect("activate", cb)
+            menu.append(mi)
+        menu.show_all()
+        menu.popup_at_pointer(event)
+
+    def _run_detached(self, _btn, cmd):
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+        return True
+
+    def _on_mode_click(self, _btn, key):
+        self.last_interact = time.time()
+        if key == self.mode:
+            return
+        if key in ("game", "studio") and not self.ac_online:
+            self._set_desc("电池供电中：%s 模式仅连接电源时可用" % key.capitalize(), "#fb923c")
+            return
+        rc, out = run_privileged(["/usr/local/bin/augus-mode", "set", key])
+        if rc != 0:
+            self._set_desc((out or "切换失败：需要管理员权限（sudo augus mode %s）" % key)[-90:], "#ff6b6b")
+        self.poll_state(force=True)
+
+    def _on_root_power_click(self, _btn, key):
+        self.last_interact = time.time()
+        if self.mode != "root" or key == self.root_power:
+            return
+        if key not in POWER_LABELS:
+            return
+        rc, out = run_privileged(["/usr/local/bin/augus-mode", "power", key])
+        if rc != 0:
+            self._set_desc((out or "性能档切换失败：需要管理员权限（sudo augus mode power %s）" % key)[-90:], "#ff6b6b")
+        self.poll_state(force=True)
+
+    def _on_framegen_switch(self, switch, _pspec):
+        if self._building:
+            return
+        self.last_interact = time.time()
+        want = switch.get_active()
+        if want == self.framegen_on:
+            return
+        rc, out = run_privileged(["/usr/local/bin/augus-framegen", "on" if want else "off"])
+        if rc != 0:
+            self._building = True
+            switch.set_active(not want)
+            self._building = False
+            self._set_desc("帧生成切换失败：需要管理员权限（sudo augus-framegen %s）" % ("on" if want else "off"), "#ff6b6b")
+        self.poll_state(force=True)
+
+    def _on_volume(self, scale):
+        val = int(scale.get_value())
+        self.lbl_vol.set_text("%d%%" % val)
+        now = time.time()
+        if now - self._vol_debounce < 0.12:
+            return
+        self._vol_debounce = now
+        run_cmd(["pactl", "set-sink-volume", "@DEFAULT_SINK@", "%d%%" % val])
+
+    def _set_desc(self, text, color=None):
+        self.lbl_desc.set_text(text)
+        if color:
+            self.lbl_desc.set_markup('<span foreground="%s">%s</span>' % (color, GLib.markup_escape_text(text)))
+
+    # ---------------------------------------------------------- state sync
+    def poll_state(self, force=False):
+        now = time.time()
+        if not force and now - self.last_poll < 0.9:
+            return
+        self.last_poll = now
+
+        st = read_json(MODE_STATE, {}) or {}
+        cur = st.get("mode") or read_text(MODE_CURRENT, "work") or "work"
+        self.mode = cur
+        self.mode_title = st.get("title", cur)
+        self.mode_desc = st.get("description", "")
+        self.ac_online = st.get("ac", True)
+        if st.get("power_profile"):
+            self.root_power = st.get("power_profile")
+        p_list = st.get("power_profiles")
+        if isinstance(p_list, list) and p_list:
+            ids = [p.get("id") for p in p_list if isinstance(p, dict) and p.get("id") in POWER_LABELS]
+            if ids:
+                self.power_profiles = ids
+
+        guard = read_json(MODE_GUARD, {}) or {}
+        if "ac_online" in guard:
+            self.ac_online = bool(guard["ac_online"])
+        # 硬件电源/电池状态每 4 秒才读一次 sysfs（拔电仍由 1 秒门禁守护兜底）
+        if force or now - self._last_slow_poll >= 4.0:
+            self._last_slow_poll = now
+            ac, _ = self._ac_hw()
+            self.ac_online = ac
+            pct, charging = self._battery_hw()
+            self.battery_pct = pct
+
+        fg = read_json(FRAMEGEN_STATE, {}) or {}
+        self.framegen_on = bool(fg.get("enabled"))
+        self.framegen_mode = fg.get("mode", "balanced")
+        self.framegen_mult = int(fg.get("multiplier", 2) or 2) if self.framegen_on else 1
+
+        net = read_json(NET_STATUS, {}) or {}
+        self.net_links = len([l for l in net.get("links", []) if l.get("state") == "up"]) if isinstance(net.get("links"), list) else 0
+
+        # 音量轮询：仅在展开时每 3 秒查一次 pactl，收起态完全跳过子进程
+        if self.expanded and (force or now - self._last_vol_poll >= 3.0):
+            self._last_vol_poll = now
+            rc, out = run_cmd(["pactl", "get-sink-volume", "@DEFAULT_SINK@"], timeout=2)
+            if rc == 0 and "%" in out:
+                m = re.search(r"(\d+)%", out)
+                if m and abs(int(m.group(1)) - self.volume) > 1:
+                    self.volume = int(m.group(1))
+
+        notice = read_text(MODE_NOTICE)
+        if notice:
+            parts = notice.split("\t", 1)
+            if len(parts) == 2 and now - float(parts[0] or 0) < 12:
+                self.mode_desc = parts[1]
+                if self.expanded:
+                    self.collapse()
+
+        self._update_metrics()
+        # 收起态只更新胶囊绘制，不触发布局/控件刷新
+        if self.expanded:
+            self._sync_expanded_ui()
+        self.area.queue_draw()
+
+    @staticmethod
+    def _ac_hw():
+        try:
+            bat, acs = [], []
+            for p in glob.glob("/sys/class/power_supply/*"):
+                try:
+                    t = open(os.path.join(p, "type")).read().strip()
+                except OSError:
+                    continue
+                if t == "Battery":
+                    bat.append(p)
+                elif t in ("Mains", "USB", "USB_C", "Wireless"):
+                    try:
+                        acs.append(open(os.path.join(p, "online")).read().strip() == "1")
+                    except OSError:
+                        pass
+            if not bat:
+                return True, "AC"
+            return any(acs), "AC" if any(acs) else "BAT"
+        except Exception:
+            return True, "AC"
+
+    @staticmethod
+    def _battery_hw():
+        try:
+            for p in glob.glob("/sys/class/power_supply/BAT*"):
+                cap = open(os.path.join(p, "capacity")).read().strip()
+                st = open(os.path.join(p, "status")).read().strip()
+                return int(cap), st == "Charging"
+        except Exception:
+            pass
+        return None, False
+
+    def _update_metrics(self):
+        try:
+            vals = list(map(int, open("/proc/stat").readline().split()[1:]))
+            idle = vals[3] + vals[4]
+            total = sum(vals)
+            if self._last_cpu:
+                dt = total - self._last_cpu[0]
+                di = idle - self._last_cpu[1]
+                self.cpu_pct = int(max(0, min(100, (1 - di / dt) * 100))) if dt > 0 else 0
+            self._last_cpu = (total, idle)
+            mi = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo").read().splitlines()[:5]}
+            total_m = mi.get("MemTotal", 1)
+            avail = mi.get("MemAvailable", 0)
+            self.mem_pct = int((1 - avail / total_m) * 100)
+        except Exception:
+            pass
+
+    def _sync_expanded_ui(self):
+        if not hasattr(self, "mode_buttons"):
+            return
+        self._building = True
+        try:
+            for key, btn in self.mode_buttons.items():
+                sc = btn.get_style_context()
+                if key == self.mode:
+                    sc.add_class("active")
+                else:
+                    sc.remove_class("active")
+                # 电池时 Game/Studio 置灰
+                btn.set_sensitive(not (key in ("game", "studio") and not self.ac_online))
+            is_root = self.mode == "root"
+            self.root_power_row.set_visible(is_root)
+            if is_root:
+                for key, btn in self.power_buttons.items():
+                    sc = btn.get_style_context()
+                    if key == self.root_power:
+                        sc.add_class("active")
+                    else:
+                        sc.remove_class("active")
+            self.lbl_title.set_markup('<span size="large" weight="bold">灵动岛</span>  <span foreground="#9aa3b2">%s</span>' % GLib.markup_escape_text(self.mode_title))
+            desc = self.mode_desc or "点击下方按钮切换模式"
+            if is_root:
+                desc = "%s · 性能档：%s" % (desc, POWER_LABELS.get(self.root_power, self.root_power))
+            self._set_desc(desc, "#ff6b6b" if is_root else "#b8c0cc")
+            self.sw_fg.set_active(self.framegen_on)
+            self.lbl_fg.set_text("帧生成 %s" % (("%dx" % self.framegen_mult) if self.framegen_on else "关"))
+            if abs(self.scale_vol.get_value() - self.volume) > 1:
+                self.scale_vol.set_value(self.volume)
+            self.lbl_vol.set_text("%d%%" % self.volume)
+            # 性能仪表条
+            self.bar_cpu.set_fraction(max(0.0, min(1.0, self.cpu_pct / 100.0)))
+            self.lbl_cpu.set_text("%d%%" % self.cpu_pct)
+            self.bar_mem.set_fraction(max(0.0, min(1.0, self.mem_pct / 100.0)))
+            self.lbl_mem.set_text("%d%%" % self.mem_pct)
+            bat = "—" if self.battery_pct is None else "%d%%" % self.battery_pct
+            info = "电量 %s · 网络 %d 链路" % (bat, self.net_links)
+            if self.dnd:
+                info += " · 免打扰"
+            self.lbl_info.set_text(info)
+        finally:
+            self._building = False
+
+    def _tick_1s(self):
+        self.poll_state()
+        # 鼠标离开且超过 autohide_ms 自动收起（Root 模式常显红色但允许收起为胶囊）
+        try:
+            autohide = int(self.cfg.get("autohide_ms", "7000"))
+        except ValueError:
+            autohide = 7000
+        if self.expanded and (time.time() - self.last_interact) * 1000 > autohide:
+            ptr = self.win.get_pointer()
+            if ptr is None:
+                self.collapse()
+        return True
+
+    def _install_signals(self):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self._sig_expand)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR2, self._sig_collapse)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self._sig_quit)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self._sig_quit)
+
+    def _sig_expand(self):
+        self.expand()
+        return True
+
+    def _sig_collapse(self):
+        self.collapse()
+        return True
+
+    def _sig_quit(self):
+        Gtk.main_quit()
+        return False
+
+    def run(self):
+        Gtk.main()
+
+
+def main():
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        print("augus-island: 需要图形会话 (DISPLAY)", file=sys.stderr)
+        return 1
+    if load_conf().get("enabled", "true") != "true":
+        print("augus-island: 已在配置中禁用（enabled=false）")
+        return 0
+    try:
+        app = AugusIsland()
+        app.run()
+    except Exception as e:
+        print("augus-island 启动失败: %s" % e, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

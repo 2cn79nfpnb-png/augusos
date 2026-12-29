@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+# Augus OS 27 January —— 多 Wi-Fi 并发链路聚合守护进程 augus-netd
+# 自动发现所有网卡（Wi-Fi / 有线 / USB 共享），每 3 秒采集状态写入 /run/augusos/net/status.json
+# 同时生成路由计划 /run/augusos/net/plan.json（不会自动改动当前网络，除非显式设置 AUGUS_NET_APPLY=1）
+# 能力边界：单块无线网卡同一时刻只能连接一个 AP；真正的多 Wi-Fi 同时在线需要 >=2 块独立无线网卡。
+
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+CONF = os.environ.get("AUGUS_NET_CONF", "/etc/augusos/net/net.conf")
+RUN_DIR = os.environ.get("AUGUS_NET_RUN", "/run/augusos/net")
+STATUS = os.path.join(RUN_DIR, "status.json")
+PLAN = os.path.join(RUN_DIR, "plan.json")
+MODE_FILE = os.path.join(RUN_DIR, "mode")
+MODE_STATE = "/run/augusos/mode/current"
+VALID_MODES = ("smart", "balance", "mptcp", "failover", "turbo")
+DEFAULT_PORT_DEFAULT = "weighted"
+
+
+def load_conf():
+    conf = {"general": {"mode": "smart"}, "health": {"targets": "223.5.5.5 1.1.1.1", "interval": "10"},
+            "links": {}, "policies": {}}
+    sec = "general"
+    try:
+        for raw in open(CONF, encoding="utf-8"):
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                sec = line[1:-1].strip()
+                conf.setdefault(sec, {})
+                continue
+            if "=" in line:
+                k, v = line.split("=", 1)
+                conf.setdefault(sec, {})[k.strip()] = v.strip()
+    except OSError:
+        pass
+    return conf
+
+
+def run(cmd, timeout=4):
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "").strip()
+    except Exception:
+        return 1, ""
+
+
+def read_file(path, default=""):
+    try:
+        return open(path, encoding="utf-8").read().strip()
+    except OSError:
+        return default
+
+
+def current_mode():
+    m = read_file(MODE_FILE) or load_conf().get("general", {}).get("mode", "smart")
+    return m if m in VALID_MODES else "smart"
+
+
+def effective_mode(mode, desk_mode):
+    if mode == "turbo" and desk_mode != "studio":
+        return "balance", "turbo 仅 Studio 工作站模式可用，已降级为 balance"
+    if desk_mode == "work" and mode in ("balance", "mptcp", "turbo"):
+        # Work 模式默认只保留主链路聚合关闭，但用户手动在灵动岛/CLI 选定的策略仍生效
+        return mode, "Work 模式：默认省电，仅手动策略生效"
+    return mode, ""
+
+
+def parse_nmcli():
+    info = {}
+    rc, out = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])
+    if rc != 0:
+        return info
+    for line in out.splitlines():
+        parts = line.split(":")
+        if len(parts) < 4:
+            continue
+        dev, typ, state, conn = parts[0], parts[1], parts[2], ":".join(parts[3:])
+        info[dev] = {"nm_type": typ, "nm_state": state, "connection": conn}
+    return info
+
+
+def wifi_info(iface):
+    d = {"ssid": "", "channel": "", "freq_mhz": None, "signal_dbm": None, "band": ""}
+    rc, out = run(["iw", "dev", iface, "link"])
+    if rc == 0:
+        m = re.search(r"SSID:\s*(.+)", out)
+        if m:
+            d["ssid"] = m.group(1).strip()
+        m = re.search(r"freq:\s*(\d+)", out)
+        if m:
+            d["freq_mhz"] = int(m.group(1))
+            d["band"] = "6GHz" if d["freq_mhz"] >= 5925 else ("5GHz" if d["freq_mhz"] >= 4900 else "2.4GHz")
+        m = re.search(r"signal:\s*(-?\d+)", out)
+        if m:
+            d["signal_dbm"] = int(m.group(1))
+        m = re.search(r"channel:\s*(\d+)", out)
+        if m:
+            d["channel"] = m.group(1)
+    if not d["ssid"]:
+        rc, out = run(["nmcli", "-t", "-f", "GENERAL.CONNECTION", "device", "show", iface])
+    return d
+
+
+def ipv4_addr(iface):
+    rc, out = run(["ip", "-o", "-4", "addr", "show", "dev", iface])
+    if rc == 0:
+        m = re.search(r"inet\s+([0-9.]+/\d+)", out)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def gateway(iface):
+    rc, out = run(["ip", "route", "show", "default", "dev", iface])
+    if rc == 0:
+        m = re.search(r"via\s+([0-9.]+)", out)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def link_stats(iface):
+    rx = read_file("/sys/class/net/%s/statistics/rx_bytes" % iface, "0")
+    tx = read_file("/sys/class/net/%s/statistics/tx_bytes" % iface, "0")
+    try:
+        return int(rx), int(tx)
+    except ValueError:
+        return 0, 0
+
+
+def discover_links(conf):
+    nm = parse_nmcli()
+    links = []
+    try:
+        names = sorted(os.listdir("/sys/class/net"))
+    except OSError:
+        names = []
+    link_conf = conf.get("links", {}) or {}
+    for name in names:
+        if name == "lo":
+            continue
+        base = "/sys/class/net/" + name
+        if not os.path.isdir(base):
+            continue
+        oper = read_file(base + "/operstate", "unknown")
+        wireless = os.path.isdir(base + "/wireless")
+        if wireless:
+            typ = "wifi"
+        elif os.path.exists(base + "/device"):
+            typ = "ethernet"
+        else:
+            typ = "virtual"
+        # 跳过 docker/veth 等虚拟网桥（无 device 且非无线）
+        if typ == "virtual" and name not in ("eth0", "ens33", "enp0s3"):
+            continue
+        weight, role = 1, "lb"
+        spec = link_conf.get(name)
+        if spec:
+            for kv in spec.split(","):
+                if ":" in kv:
+                    k, v = kv.split(":", 1)
+                    if k.strip() == "weight":
+                        try:
+                            weight = max(1, int(v))
+                        except ValueError:
+                            pass
+                    elif k.strip() == "role":
+                        role = v.strip()
+        l = {
+            "interface": name,
+            "type": typ,
+            "state": "up" if oper == "up" else "down",
+            "operstate": oper,
+            "ipv4": ipv4_addr(name),
+            "gateway": gateway(name),
+            "weight": weight,
+            "role": role,
+            "rx_bytes": link_stats(name)[0],
+            "tx_bytes": link_stats(name)[1],
+        }
+        if typ == "wifi":
+            l.update(wifi_info(name))
+        if name in nm:
+            l.update(nm[name])
+        links.append(l)
+    return links
+
+
+def ping_rtt(iface, target):
+    rc, out = run(["ping", "-n", "-c", "1", "-W", "1", "-I", iface, target], timeout=2)
+    if rc == 0:
+        m = re.search(r"time=([0-9.]+)", out)
+        if m:
+            return float(m.group(1))
+    return None
+
+
+def build_plan(links, mode):
+    """生成 iproute2 计划（nexthop 加权 ECMP / 主备）。不直接执行。"""
+    up = [l for l in links if l["state"] == "up" and l["gateway"]]
+    cmds = []
+    if len(up) >= 2 and mode in ("balance", "smart", "mptcp", "turbo"):
+        ids = []
+        for i, l in enumerate(up, 1):
+            cmds.append("ip nexthop replace id %d via %s dev %s weight %d" % (
+                i, l["gateway"], l["interface"], l["weight"]))
+            ids.append("%d weight %d" % (i, l["weight"]))
+        cmds.append("ip nexthop replace id 100 group %s" % " ".join(ids))
+        cmds.append("ip route replace default nexthop group 100")
+        if mode == "mptcp":
+            cmds.append("mptcpize run <app>   # 或 mptcpd endpoints 为各链路建子流")
+    elif len(up) >= 2 and mode == "failover":
+        primary = sorted(up, key=lambda x: (0 if x["role"] == "primary" else 1, -x["weight"]))[0]
+        for l in up:
+            if l is not primary:
+                cmds.append("ip route replace default via %s dev %s metric 200" % (l["gateway"], l["interface"]))
+        cmds.append("ip route replace default via %s dev %s metric 100   # 主链路" % (primary["gateway"], primary["interface"]))
+    elif len(up) == 1:
+        cmds.append("# 仅有 1 条可用链路（%s）：无需聚合，按单链路出网" % up[0]["interface"])
+    else:
+        cmds.append("# 无可用默认网关链路")
+    return {"mode": mode, "links": [l["interface"] for l in up], "commands": cmds,
+            "apply_hint": "由 root 执行 augus net apply 可下发；或设置 AUGUS_NET_APPLY=1 让守护进程自动下发"}
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def snapshot(conf):
+    desk = read_file(MODE_STATE, "work") or "work"
+    mode = current_mode()
+    eff, note = effective_mode(mode, desk)
+    links = discover_links(conf)
+    up = [l for l in links if l["state"] == "up"]
+    wifi_up = [l for l in up if l["type"] == "wifi"]
+    health = conf.get("health", {})
+    targets = health.get("targets", "223.5.5.5").split()
+    if targets and up:
+        # 对第一条有网关的链路测一次 RTT（轻量，每轮只测一个目标）
+        for l in up:
+            if l.get("gateway"):
+                l["rtt_ms"] = ping_rtt(l["interface"], targets[0])
+                break
+    status = {
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "mode": mode,
+        "effective_mode": eff,
+        "note": note,
+        "desktop_mode": desk,
+        "total_links": len(links),
+        "up_links": len(up),
+        "wifi_up": len(wifi_up),
+        "can_multi_wifi": len([l for l in links if l["type"] == "wifi"]) >= 2,
+        "mesh_ready": False,
+        "links": links,
+        "policies": conf.get("policies", {}),
+    }
+    plan = build_plan(links, eff)
+    write_json(STATUS, status)
+    write_json(PLAN, plan)
+    if os.environ.get("AUGUS_NET_APPLY") == "1" and os.geteuid() == 0:
+        log = []
+        for c in plan["commands"]:
+            if c.strip().startswith("#") or "<app>" in c:
+                log.append("skip: " + c)
+                continue
+            rc, out = run(c.split(), timeout=5)
+            log.append("%s -> rc=%d %s" % (c, rc, out[:120]))
+        write_json(os.path.join(RUN_DIR, "apply-log.json"),
+                   {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "log": log})
+    return status
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--once", action="store_true")
+    args = ap.parse_args()
+    running = {"stop": False}
+
+    def _stop(*_):
+        running["stop"] = True
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGHUP, lambda *_: None)
+    while not running["stop"]:
+        try:
+            conf = load_conf()
+            st = snapshot(conf)
+            try:
+                interval = max(2, int(conf.get("health", {}).get("interval", "10")))
+            except ValueError:
+                interval = 10
+        except Exception as e:
+            os.makedirs(RUN_DIR, exist_ok=True)
+            write_json(os.path.join(RUN_DIR, "error.json"),
+                       {"at": time.time(), "error": str(e)})
+            interval = 3
+        if args.once:
+            break
+        # 可被 SIGHUP 打断的睡眠
+        for _ in range(interval):
+            if running["stop"]:
+                break
+            time.sleep(1)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

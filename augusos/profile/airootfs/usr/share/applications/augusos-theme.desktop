@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=切换 Liquid Glass 外观
+Name[en]=Toggle Liquid Glass Theme
+Comment=在暗色与亮色 Liquid Glass 壁纸之间切换
+Exec=/usr/local/bin/augusos-theme-toggle
+Icon=preferences-desktop-theme
+Terminal=false
+Type=Application
+Categories=Settings;DesktopSettings;

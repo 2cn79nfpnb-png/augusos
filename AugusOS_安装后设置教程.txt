@@ -1,0 +1,355 @@
+Augus OS 27 January · 安装后完整设置教程（V1.0.0）
+================================================================================
+适用版本：V1.0.0（版本号永久固定，不升级）
+覆盖范围：安装完成后的首次登录 → 6 步设置向导 → 进入桌面后的基础配置
+配套程序：augus-setup（设置向导）、augus-ai（AI 助手配置）、augus-mode（五模式）、
+          region_engine / augus-region（区域模拟）、augusos-welcome（欢迎中心）
+
+一、首次登录会看到什么
+--------------------------------------------------------------------------------
+1. 安装完成重启后，LightDM 自动登录（Live 镜像默认用户 augus；安装到硬盘后使用
+   Calamares 中创建的账户）。
+2. 桌面出来约 3 秒后，会自动弹出「Augus OS 初始设置」向导（窗口标题
+   “Augus OS 初始设置 · V1.0.0”，WMClass：AugusOS-Setup）。
+3. 向导左侧是 6 步进度栏，右侧是当前步骤页面，底部是「上一步 / 下一步」：
+       ① 语言 → ② 国家与地区 → ③ AI 智能助手 → ④ 默认模式 → ⑤ 用户许可 → ⑥ 完成
+4. 中途关闭窗口不会丢失已完成的设置；只要没有走到最后一步「完成」，下次登录会再次
+   弹出向导（标记文件为 ~/.config/augusos/first-run-done 与 setup-complete）。
+5. 如果不想等向导，也可以从终端运行：
+        augus-setup              # 手动打开设置向导
+        augus setup --show-state # 查看当前设置状态（JSON）
+        augus setup --reset      # 清理向导完成标记，下次重新进入向导
+
+二、第 1 步：选择语言
+--------------------------------------------------------------------------------
+【界面位置】向导第 1 页「选择语言」。
+【可选值】
+  · 简体中文（zh_CN / zh_CN.UTF-8）——默认，推荐
+  · English（en_US / en_US.UTF-8）
+【操作】
+  1. 在“系统语言”下拉框选择需要的语言。
+  2. 点击「下一步」。
+【实际写入】
+  · 写入 ~/.config/augusos/locale.conf：
+        LANG=zh_CN.UTF-8
+        LANGUAGE=zh_CN:zh
+        LC_ALL=
+  · 如果以 root 运行向导，会顺带执行 update-locale 更新系统级配置；普通用户不会弹
+    提权框，只在完成页提示需要执行的命令。
+【如何生效】
+  · 当前会话通过注销重新登录后，新会话读取语言偏好。
+  · 永久修改系统级默认语言（在终端执行，需要管理员密码）：
+        sudo update-locale LANG=zh_CN.UTF-8 LANGUAGE=zh_CN:zh
+    English：
+        sudo update-locale LANG=en_US.UTF-8 LANGUAGE=en_US:en
+  · 需要中文输入法时：桌面右下角 fcitx5 图标 → 配置 → 确认“拼音”已启用；
+    按 Ctrl+Space 切换中英文。未安装语言包时可在「系统设置 → 语言支持」安装。
+【说明】
+  · 当前设置向导本身的界面固定为中文；English 主要影响系统与会话语言。
+  · 之后想改语言：重新运行 augus-setup，或直接执行上面的 update-locale 命令。
+
+三、第 2 步：选择国家与地区
+--------------------------------------------------------------------------------
+【界面位置】向导第 2 页「选择国家与地区」。
+【它是什么】
+  · 这是 Augus 区域画像的“基础地区”（region engine 中叫 origin）。
+  · 下拉框列出 44 个可选地区（另有 1 个 overseas 基础地区标记不计入可选项），
+    每个条目显示“地区名 · 首个代表城市 · 该城市时区”，例如：
+        中国大陆 · 北京 · Asia/Shanghai
+        中国香港 · 中环 · Asia/Hong_Kong
+        美国 · 纽约 · America/New_York
+        日本 · 东京 · Asia/Tokyo
+    其余还包括：新加坡、英国、德国、法国、加拿大、澳大利亚、韩国、中国台湾，以及荷兰、
+    意大利、西班牙、俄罗斯、印度、巴西、墨西哥、土耳其、阿联酋、泰国、越南、马来西亚、
+    印度尼西亚、菲律宾、新西兰、爱尔兰、瑞士、瑞典、挪威、波兰、南非、阿根廷、智利、
+    埃及、以色列、葡萄牙、希腊、捷克、奥地利、比利时、丹麦、芬兰等。
+  · 选中后，下方会显示该地区的代表城市、时区、locale、货币与可选城市数量。
+【操作】
+  1. 选择你实际所在（或想作为基础环境）的国家与地区。
+  2. 点击「下一步」。
+【写入与生效】
+  · 向导调用 region_engine.set_origin(<地区 id>)，写入
+    ~/.config/augusos/region/state.json 的 origin 字段。
+  · 选择中国大陆（cn-mainland）：按设计不启用区域模拟，其他功能不受影响。
+  · 选择非中国大陆地区：设置了允许启用区域模拟的“基础地区”；之后可在
+    「Augus 区域模拟」中选择目标城市（如基础地区选中国香港 → 模拟美国洛杉矶），
+    模拟时区、locale/区域格式、货币、坐标、本机定位 API 与仅本机可见的
+    RFC 5737 文档地址模拟 IP 画像。
+【必须知道的边界】
+  · 纯本机软件不能改变公网出口 IP，不能替代 VPN 或代理；远端网站/流媒体仍会看到你的
+    真实网络来源。区域模拟只是系统/软件层面的地区环境模拟，不伪造公网 IP，也不跳过
+    任何网站的访问限制或登录要求。
+  · 如果你需要真实异地出口，必须自行使用合法的代理/VPN/节点；请遵守当地法律法规与
+    网站服务条款。
+
+四、第 3 步：启用 AI 智能助手（填写 API，或选择不使用）
+--------------------------------------------------------------------------------
+【界面位置】向导第 3 页「启用 AI 智能助手」。
+【它是什么】
+  · Augus OS 预装 OpenCode 1.19.6（命令 opencode / oc / augus-code），用于终端里的
+    AI 编程与问答。
+  · 本页让你选择：启用 AI 智能助手并接入你自己的 OpenAI 兼容 API，或者暂不使用。
+【选择 A：暂不使用（默认）】
+  · 保持顶部开关为关闭状态（灰色），页面显示“暂不使用 AI 智能助手”。
+  · 点击「下一步」即可。向导不会修改 ~/.config/opencode/opencode.json；系统不会把任何
+    API Key 发给第三方。OpenCode 与预置配置仍留在系统中，之后可随时在向导或命令行启用。
+【选择 B：启用并填写 API】
+  1. 打开顶部开关（变成蓝色），下方三个输入框变为可编辑：
+       - API Key（必填，输入时以圆点隐藏，不会显示在界面与日志中）
+       - Base URL（OpenAI 兼容端点，默认 https://api.openai.com/v1，必须以 http:// 或 https:// 开头）
+       - 模型名（默认 gpt-4o-mini；必须是服务商提供的模型 ID）
+  2. 填入你的 API 信息。常见 OpenAI 兼容服务示例（以服务商最新文档为准）：
+       服务商           Base URL 示例                                   模型名示例
+       OpenAI           https://api.openai.com/v1                        gpt-4o-mini
+       DeepSeek         https://api.deepseek.com/v1                      deepseek-chat
+       OpenRouter       https://openrouter.ai/api/v1                     openai/gpt-4o-mini
+       阿里云百炼       https://dashscope.aliyuncs.com/compatible-mode/v1 qwen-plus
+       SiliconFlow      https://api.siliconflow.cn/v1                    Qwen/Qwen2.5-7B-Instruct
+     （以上仅为格式示例，不构成推荐；请按你购买/申请的服务填写。）
+  3. 点击「下一步」。如果开关打开但 API Key 为空（且此前未启用过），向导会留在本页并
+     提示“请填写 API Key，或关闭开关选择暂不使用”。
+【向导实际做了什么】
+  · 调用 augus-ai enable（API Key 通过环境变量传递，不放进命令行参数）：
+      - 首次启用前把原 ~/.config/opencode/opencode.json 备份为
+        ~/.config/opencode/opencode.json.pre-augus-ai.bak（权限 600）；
+      - 在原配置中增加 provider "augus"（@ai-sdk/openai-compatible，name “Augus AI 助手”），
+        写入 baseURL、apiKey 与模型列表；把顶层 model 改为 augus/<模型名>；
+      - 写入 ~/.config/augusos/ai.json（只记录开关、provider、base_url、model 等，
+        不保存明文密钥）；OpenCode 配置权限强制为 600。
+  · 选择“不使用”时调用 augus-ai disable：若之前启用过并存在备份，会恢复启用前的
+    OpenCode 配置并删除备份；不会删除系统 /etc/skel 下的预置文件。
+【之后如何修改或验证】
+        augus-ai status            # 查看是否启用、provider、模型、Base URL、密钥是否已配置
+        augus-ai status --json     # 机器可读
+        augus-ai enable --api-key 'sk-...' --base-url 'https://api.example.com/v1' --model 'model-id'
+        augus-ai test              # 检查配置结构
+        augus-ai test --online     # 联网请求 <Base URL>/models 验证（会用到已保存的 Key）
+        augus-ai disable           # 停用并恢复启用前配置
+  · 也可以重新运行 augus-setup；如果之前已启用，API Key 输入框留空表示沿用旧密钥，
+    只更新 Base URL / 模型。
+【安全与隐私】
+  · API Key 只保存在当前用户 600 权限的配置文件中；augus-ai 的状态输出只显示“已配置”，
+    测试输出的掩码也只显示首 3 位与末 4 位。
+  · 启用后，你在 OpenCode 中的请求会发送给你填写的 API 服务商；费用、日志与隐私规则由
+    你与服务商约定。不要把含密钥的 opencode.json 提交到公开仓库或发给他人。
+
+五、第 4 步：选择默认模式
+--------------------------------------------------------------------------------
+【界面位置】向导第 4 页「选择默认模式」。
+【五种模式】
+  模式      含义                                                         限制与风险
+  work      工作模式：日常办公/浏览/学习，尽可能降低 CPU/GPU 开销省电       默认推荐，无特殊限制
+  game      游戏模式：强调度，把 CPU/GPU 与 I/O 资源优先给游戏，减少后台开销 仅连接电源时可用
+  studio    工作站模式：CPU/GPU 拉满、减少省电限制，适合重负载创作/编译     仅连接电源时可用
+  root      开发者/Root 模式：解除多项限制，默认可执行系统级操作             默认可删系统文件，安全性下降
+  server    服务器模式：纯命令行，无图形桌面                                 重启后生效；控制台可切回 work
+【操作】
+  1. 在下拉框选择默认启动模式；下方会显示该模式的说明。首次建议选「工作模式」。
+  2. 点击「下一步」。
+【写入与生效】
+  · 向导调用 augus-mode default <模式>，把默认模式写入 /etc/augusos/mode.conf。
+  · 该文件需要管理员权限：Live 镜像的 augus 用户有免密 sudo；安装到硬盘后如果当前用户
+    没有权限，向导会尝试通过 pkexec 弹出授权框；仍失败时会在完成页提示手动执行：
+        sudo augus-mode default work
+    （可把 work 换成 game / studio / root / server）
+  · 立即切换当前会话的模式（不是只设默认值）：
+        sudo augus-mode work|game|studio|root|server
+        sudo augus-mode status
+        sudo augus-mode power powersave|performance   # 仅 root 模式可用
+  · Game / Studio 若启动时未连接电源，会被 augus-mode-guard 拒绝并回退到安全模式；
+    Server 模式重启后进入纯命令行，可在控制台运行 sudo augus mode work 恢复图形。
+  · 平时也可以从灵动岛或命令中心切换模式；Root 模式可在灵动岛中切换省电/性能档。
+
+六、第 5 步：同意用户许可协议
+--------------------------------------------------------------------------------
+【界面位置】向导第 5 页「用户许可协议」。
+【操作】
+  1. 用鼠标滚动阅读中间文本框里的《Augus OS 27 January 用户许可协议（V1.0.0）》。
+  2. 打开底部开关“我已阅读并同意《Augus OS 27 January 用户许可协议》”，状态文字会从
+     红色的“尚未同意”变成绿色的“已同意”。
+  3. 点击「同意并继续」。如果没有打开开关，向导会停留在本页且不会保存设置。
+【协议要点（完整文本见向导内与下方附录）】
+  · 软件按“现状”提供，不附带明示或暗示担保；安装/使用前请备份重要数据。
+  · Root 模式会解除系统限制、默认可执行任意操作（包括删除系统文件）；Game/Studio 仅接
+    电源可用；这些模式造成的数据丢失或安全风险由用户自行承担。
+  · AI 智能助手是可选项；启用时 API Key 由用户提供并保存在本地 600 权限文件，请求内容
+    发送给用户选择的服务商，费用与隐私由用户与服务商约定。
+  · 区域模拟不改变公网出口 IP，不能替代 VPN/代理；使用联网服务须遵守法律法规与条款。
+  · 本项目为个人/社区项目，不提供商业 SLA；第三方软件遵循各自开源许可证；Linux、Ubuntu、
+    Firefox、LibreOffice 等商标归各自权利人所有。
+【记录】
+  · 同意后写入 ~/.config/augusos/license-accepted.json：
+        {"version": "V1.0.0", "accepted": true, "accepted_at": "…", "license_sha256": "…"}
+  · 同时写入 setup.json 的 license_accepted / license_accepted_at / license_sha256。
+  · 每次重新打开向导都需要再次明确同意（不预勾选）。
+【如果不同意】关闭向导即可停止设置；请不要继续使用本系统，或卸载/删除系统镜像。
+
+七、第 6 步：完成页——开源地址与内置软件
+--------------------------------------------------------------------------------
+【界面位置】向导第 6 页「设置完成」。页面顶部是设置摘要，中间是应用结果，下面是开源地址
+与内置软件清单，可滚动查看。
+【开源地址】
+  · GitHub 公开仓库：https://github.com/2cn79nfpnb-png/augusos
+  · 克隆源码：git clone https://github.com/2cn79nfpnb-png/augusos.git
+  · 镜像/账号：GitHub 2cn79nfpnb-png · Gitee augus_sheng
+  · 许可证：项目自有脚本、主题与配置按 GPL-2.0 发布（仓库根目录 LICENSE）；第三方软件
+    （Ubuntu 组件、Firefox、LibreOffice、OpenCode 等）各自遵循其原许可证。
+  · 向导与系统通过 /etc/augusos/about.json 的 open_source_url 字段（或环境变量
+    AUGUS_OPEN_SOURCE_URL）显示该地址；如果仓库地址变化，请修改 about.json 中该字段。
+  · 仓库内容：V1.0.0 文本源码（profile/airootfs 下脚本/库/配置/desktop/dock、packages.jammy、
+    构建脚本、README.md、开发目标书、本教程与 V1.0.0 新增说明、LICENSE）；按惯例不包含
+    206MB 的 opencode 二进制、壁纸与大尺寸图标，也不包含任何 API Key。
+【内置软件清单】（按类别）
+  1) 系统与桌面
+     Linux 6.8 HWE 内核 · Ubuntu 22.04 LTS 用户态 · Xfce 4.16 · picom 毛玻璃 ·
+     Plank Dock · LightDM · fcitx5 + 拼音输入法 · Liquid Glass 时间感知主题
+  2) Augus 自研应用
+     augus 命令中心 · Augus Hub 控制中心 · 欢迎中心 · 灵动岛（含帧生成开关）·
+     Augus 快捷指令（19 种动作块/变量/嵌套/全局快捷键）· AUGUS 快速使用（Windows/macOS/
+     Augus 三套快捷键方案 + 19 个快速动作）· Augus 区域模拟 · 主题引擎 ·
+     五模式引擎（Work/Game/Studio/Root/Server）· 多 Wi-Fi 聚合 · 系统级帧生成 ·
+     OpenCode 集成
+  3) 浏览器与网络
+     Firefox（Mozilla 官方 zh-CN 版，安装在 /opt/firefox，非 snap）· FileZilla ·
+     Remmina（RDP/VNC）· Transmission · Deluge · yt-dlp
+  4) 办公与文本
+     LibreOffice Writer / Calc / Impress / Draw / Math / Base（中文界面、Colibre 图标）·
+     GNOME Text Editor · Mousepad · Vim · Nano
+  5) 图形与影音
+     GIMP（含插件）· Inkscape · Drawing · ImageMagick · Shotwell · eog / Ristretto ·
+     Cheese · VLC · mpv · SMPlayer · Rhythmbox · Parole · Audacious · QuodLibet ·
+     ffmpeg + GStreamer 全编解码
+  6) 文件与终端
+     Thunar（归档插件、卷管理、Tumbler 缩略图）· Engrampa · Xarchiver ·
+     Xfce Terminal（半透明玻璃皮肤）· xterm · Tmux
+  7) 系统工具
+     Synaptic · GDebi · Timeshift · GParted · GNOME Disks · Baobab · GNOME Usage ·
+     Deja Dup · Seahorse · btop · htop · neofetch · nmtui · gnome-system-monitor ·
+     Calamares 图形安装器
+  8) 日历与工具
+     GNOME Calendar · Clocks · Weather · Calculator · Characters · Font Viewer ·
+     Logs · Maps
+  9) AI 编程助手
+     OpenCode 1.19.6（augus-code / oc）：预置 NVIDIA Nemotron 3.5 Lightning 30B A3B，
+     也可在设置向导或 augus-ai 中换成自己的 OpenAI 兼容 API
+【Plank Dock 默认 16 项】
+  控制中心 · 欢迎中心 · Thunar · Firefox · 终端 · 文本编辑器 · 计算器 · VLC · GIMP ·
+  LibreOffice Writer · 软件商店 · 安装 Augus OS · OpenCode AI 编程助手 ·
+  Augus 快捷指令 · AUGUS 快速使用 · Augus 区域模拟
+【完成操作】
+  · 点击「完成」：写入 first-run-done 与 setup-complete 标记，关闭向导并自动打开
+    「Augus OS 欢迎中心」；以后登录不再自动弹出向导。
+
+八、进入桌面后的基础设置（建议顺序）
+--------------------------------------------------------------------------------
+1. 欢迎中心（Augus OS 欢迎中心）：安装到硬盘、控制中心、切换外观、系统更新、系统设置、
+   终端、区域模拟、快捷指令、快速使用等卡片入口。
+2. 安装到硬盘：点击“安装到硬盘”启动 Calamares（中文向导），可选 alongside / erase /
+   manual 分区；安装前确认备份数据。
+3. 网络：右上角网络图标连接 Wi-Fi/有线；需要多 Wi-Fi 聚合时运行 augus net status 或
+   在控制中心查看（augus-netd）。
+4. 主题：默认按时间自动切换（晨曦/晴昼/暮光/深夜）；手动锁定：
+        augus theme night        # auto|dawn|day|dusk|night|light|dark|next
+5. 输入法：fcitx5 托盘图标 → 配置 → 确认“拼音”启用，Ctrl+Space 切换。
+6. 显示与音频：设置 → 显示/声音；NVIDIA 等专有驱动按需在“附加驱动”安装。
+7. 安全与更新：
+        augus doctor             # 10 项体检 + 健康评分
+        sudo augus fix           # 自动修复可修复项
+        sudo augus update        # 刷新 APT 并升级
+        sudo ufw status          # 默认拒绝入站
+8. 开发者模式与 AI：需要时在灵动岛/终端切换到 root；终端运行 opencode 或 oc 使用 AI 助手。
+9. 区域模拟（仅非中国大陆基础地区）：
+        augus-region status
+        augus-region use us los-angeles
+        augus-region verify
+        augus-region off
+   或运行 augus-region-gui 图形界面；再次强调：不改变公网出口 IP，不能替代 VPN。
+10. 快捷指令与快速使用：
+        augus shortcuts list      # 列出快捷指令
+        augus shortcuts gui
+        augus quickuse status     # 当前快捷键方案（windows/macos/augus）
+        augus quickuse use macos
+        augus quickuse gui
+
+九、设置文件与重置
+--------------------------------------------------------------------------------
+| 文件                                              | 用途                                   |
+| ~/.config/augusos/setup.json                      | 向导结果（语言/地区/AI/默认模式/许可） |
+| ~/.config/augusos/locale.conf                     | 用户语言偏好                           |
+| ~/.config/augusos/license-accepted.json           | 用户许可同意记录与 SHA-256             |
+| ~/.config/augusos/ai.json                         | AI 助手开关/provider/model（不含明文 Key） |
+| ~/.config/opencode/opencode.json                  | OpenCode 配置（600；启用 AI 时写入 provider augus） |
+| ~/.config/opencode/opencode.json.pre-augus-ai.bak | 启用 AI 前的原配置备份（停用时恢复并删除） |
+| ~/.config/augusos/region/state.json               | 区域基础地区 origin 与模拟状态         |
+| /etc/augusos/mode.conf                            | 开机默认模式（需要管理员写入）         |
+| ~/.config/augusos/first-run-done、setup-complete  | 首次向导完成标记                       |
+重跑向导：augus-setup；清理完成标记：augus setup --reset（不会删除上述实际配置）。
+
+十、常见问题
+--------------------------------------------------------------------------------
+Q1：向导没有自动弹出来？
+  A：检查 ~/.config/augusos/first-run-done 是否存在（存在则视为已完成）；手动运行
+     augus-setup。也可检查会话自启 /etc/xdg/autostart/92-augusos-session-init.desktop 与
+     augusos-session-init 是否可执行。
+Q2：AI 启用失败怎么办？
+  A：确认 API Key 非空、Base URL 以 http(s):// 开头、模型名正确；运行 augus-ai test，
+     再用 augus-ai test --online 检查网络与密钥权限；详见服务商文档。
+Q3：不想用 AI，会不会影响系统？
+  A：不会。选择“暂不使用”不会改动 OpenCode 配置；OpenCode 仍作为内置编程助手保留。
+Q4：默认模式写入失败？
+  A：手动执行 sudo augus-mode default work（或你选的模式）；再运行
+     sudo augus-mode status 确认。
+Q5：语言选了 English 但界面还是中文？
+  A：注销并重新登录；设置向导本身固定中文。若系统未安装对应语言包，请在“语言支持”中安装。
+Q6：区域模拟能访问海外网站吗？
+  A：不能。它只改变本机可读的地区画像与定位 API，不改变公网出口 IP，不代理流量。
+
+十一、诚实边界与验证状态
+--------------------------------------------------------------------------------
+· 本教程描述的是 V1.0.0 源码中实际实现的设置向导（usr/local/bin/augus-setup）、
+  AI 配置助手（usr/local/bin/augus-ai）、会话自启（augusos-session-init）、
+  桌面入口（augusos-setup.desktop）与命令入口（augus setup / augus ai）。
+· 已在云主机用扩展 GTK stub 对向导 7 个页面、校验分支、AI 启用/保留密钥/停用恢复、
+  地区切换、默认模式写入、许可记录、完成标记与完成页内容做逻辑测试；并用隔离目录测试
+  augus-ai 的启用/停用/状态/测试命令。
+· 尚未在真实 Xfce/X11 会话与最终 ISO 中做人工点验；旧 ISO 构建仍卡在 papirus 图标包，
+  out/ 暂无新 ISO。不能把 stub 测试等同于真机验收。
+· 开源地址：https://github.com/2cn79nfpnb-png/augusos （2026-12-29 创建并推送 V1.0.0 源码；LICENSE 为 GPL-2.0）。
+
+十二、附录：《Augus OS 27 January 用户许可协议（V1.0.0）》全文
+--------------------------------------------------------------------------------
+Augus OS 27 January · 用户许可协议（V1.0.0）
+====================================================================
+请在使用本系统前阅读以下条款。继续使用或点击“我已阅读并同意”即表示你理解并接受本协议。
+
+一、软件性质
+1. Augus OS 27 January（版本 V1.0.0）是基于 Ubuntu 22.04 LTS 用户态与开源组件构建的社区
+   Linux 发行版，包含项目自研脚本、主题、配置，以及大量第三方开源软件。
+2. 第三方软件各自遵循其原许可证（GPL、LGPL、MIT、Apache-2.0、MPL 等）；项目自有脚本与
+   主题的许可证以公开发布源码仓库中的 LICENSE 文件为准（未发布前随源码包说明）。
+3. 本系统按“现状”提供，不附带任何明示或暗示的担保；作者不对数据丢失、系统损坏、
+   业务中断或第三方索赔承担责任。请在安装前备份重要数据。
+
+二、高阶模式与数据风险
+1. Root 模式会解除多项系统限制，默认可执行包括删除系统文件在内的任意操作；Server 模式
+   会关闭图形桌面；Game / Studio 模式仅在连接电源时可用。启用这些模式造成的一切后果由
+   用户自行承担。
+2. 系统默认启用防火墙（ufw）、AppArmor 等安全机制；切换到 Root 模式或修改策略后安全性
+   可能下降。请勿在不可信网络或生产设备上随意启用 Root 模式。
+
+三、AI 智能助手与 API
+1. 启用 AI 智能助手为可选功能，不会自动启用。启用时由用户自行填写第三方 OpenAI 兼容
+   服务的 API Key、Base URL 与模型名；API Key 仅保存在当前用户权限 600 的本地配置文件中。
+2. AI 对话/代码请求会发送给用户选择的 API 服务商；网络费用、数据处理与隐私规则由用户与
+   服务商约定，与本系统无关。可选择“暂不使用”，不影响其他功能。
+
+四、地区与区域模拟
+1. 区域模拟仅改变本机软件可读取的地区画像（时区、语言、区域格式、本机定位 API 与仅本机
+   可见的 RFC 5737 文档模拟 IP 画像）。
+2. 纯本机软件不能改变公网出口 IP，不能替代 VPN/代理，也不能让远端网站判定为用户位于异地。
+3. 使用区域模拟及联网服务时，用户应遵守所在地区法律法规、运营商规则与网站服务条款。
+
+五、开源与无官方支持声明
+1. 本系统为个人/社区项目，不提供商业 SLA 或官方售后；问题反馈与源码获取以公开仓库为准。
+2. 文中提及的 Linux、Ubuntu、Firefox、LibreOffice 等名称与商标归各自权利人所有。
+3. 如不同意本协议任何条款，请不要继续使用；可选择关闭本向导并卸载/停止使用系统。

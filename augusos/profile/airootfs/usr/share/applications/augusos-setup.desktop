@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=Augus 初始设置
+Name[en]=Augus Setup
+Comment=首次启动设置向导：语言、国家与地区、AI 智能助手、默认模式、用户许可
+Comment[en]=First-run setup wizard: language, region, AI assistant, default mode, license
+Exec=/usr/local/bin/augus-setup
+Icon=augusos
+Terminal=false
+Type=Application
+Categories=Settings;System;
+Keywords=Setup;Onboarding;Language;Region;AI;License;Initial;初始设置;向导;语言;地区;AI;许可;
+StartupNotify=true
+StartupWMClass=AugusOS-Setup

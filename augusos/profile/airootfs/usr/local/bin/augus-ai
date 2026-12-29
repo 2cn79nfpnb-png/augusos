@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus OS 27 January —— AI 助手配置助手（V1.0.0）。
+
+管理首次设置向导里的「启用 AI 智能助手」：
+  · enable  ：把用户填写的 OpenAI 兼容 API（api_key / base_url / model）写入 OpenCode 配置；
+  · disable ：恢复启用前的 OpenCode 配置快照（不改动系统预置文件本身）；
+  · status  ：显示是否启用、当前 provider/model/baseURL 与是否已配置密钥（绝不回显密钥）；
+  · test    ：校验配置文件结构，可选 --online 联网检查 /models。
+
+边界：只写当前用户的 ~/.config/opencode/opencode.json（权限 600），不修改 /etc/skel 源文件；
+api_key 仅通过文件或环境变量 AUGUS_AI_API_KEY 传入，不出现在日志、状态文件与标准输出中。
+"""
+import argparse
+import datetime
+import json
+import os
+import stat
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+VERSION = "V1.0.0"
+PROVIDER_ID = "augus"
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_MODEL = "gpt-4o-mini"
+
+
+def state_path():
+    return os.environ.get("AUGUS_AI_STATE") or os.path.expanduser("~/.config/augusos/ai.json")
+
+
+def opencode_path():
+    return os.environ.get("AUGUS_OPENCODE_CONFIG") or os.path.expanduser("~/.config/opencode/opencode.json")
+
+
+def backup_path():
+    p = opencode_path()
+    return p + ".pre-augus-ai.bak"
+
+
+def _now():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _write_private(path, data):
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+    tmp = path + ".tmp.%d" % os.getpid()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def load_state():
+    return _read_json(state_path()) or {"enabled": False}
+
+
+def save_state(st):
+    _write_private(state_path(), st)
+
+
+def _normalise_base_url(url):
+    url = (url or "").strip().rstrip("/")
+    if not (url.startswith("https://") or url.startswith("http://")):
+        raise ValueError("Base URL 必须以 https:// 或 http:// 开头")
+    if len(url) > 500:
+        raise ValueError("Base URL 过长")
+    return url
+
+
+def _normalise_model(model):
+    model = (model or "").strip()
+    if not model or len(model) > 120 or any(c.isspace() for c in model):
+        raise ValueError("模型名不能为空、不能含空格且长度不超过 120")
+    return model
+
+
+def cmd_enable(args):
+    key = (getattr(args, "api_key", None) or os.environ.get("AUGUS_AI_API_KEY") or "").strip()
+    if not key and getattr(args, "keep_existing_key", False):
+        # 重新运行设置向导且已启用时，允许留空 API Key：沿用之前写入的密钥。
+        old_cfg = _read_json(opencode_path()) or {}
+        old_p = ((old_cfg.get("provider") or {}).get(PROVIDER_ID) or {})
+        old_opts = old_p.get("options") if isinstance(old_p.get("options"), dict) else {}
+        key = str(old_opts.get("apiKey") or "").strip()
+    if not key:
+        print("错误：启用 AI 智能助手必须提供 API Key（或选择暂不使用）。", file=sys.stderr)
+        return 2
+    if len(key) > 400 or any(c in key for c in "\r\n\t"):
+        print("错误：API Key 格式无效。", file=sys.stderr)
+        return 2
+    try:
+        base = _normalise_base_url(args.base_url)
+        model = _normalise_model(args.model)
+    except ValueError as exc:
+        print("错误：%s" % exc, file=sys.stderr)
+        return 2
+
+    path = opencode_path()
+    bak = backup_path()
+    # 第一次启用时备份原配置（含预置 NVIDIA 配置），停用时原样恢复。
+    if os.path.exists(path) and not os.path.exists(bak):
+        try:
+            os.makedirs(os.path.dirname(bak), mode=0o700, exist_ok=True)
+            fd = os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                with open(path, "r", encoding="utf-8") as src:
+                    f.write(src.read())
+            os.chmod(bak, 0o600)
+        except OSError as exc:
+            print("错误：无法备份现有 OpenCode 配置：%s" % exc, file=sys.stderr)
+            return 1
+
+    cfg = _read_json(path)
+    if cfg is None:
+        if os.path.exists(path):
+            # 原配置不是合法 JSON：不覆盖，先备份为 .invalid 供排查。
+            try:
+                os.replace(path, path + ".invalid")
+            except OSError:
+                pass
+        cfg = {
+            "$schema": "https://opencode.ai/config.json",
+            "model": "augus/" + model,
+            "provider": {},
+        }
+    cfg.setdefault("provider", {})
+    if not isinstance(cfg.get("provider"), dict):
+        cfg["provider"] = {}
+    cfg["provider"][PROVIDER_ID] = {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "Augus AI 助手",
+        "options": {"baseURL": base, "apiKey": key},
+        "models": {model: {"name": model}},
+    }
+    cfg["model"] = "%s/%s" % (PROVIDER_ID, model)
+    if "small_model" in cfg:
+        cfg["small_model"] = cfg["model"]
+    try:
+        _write_private(path, cfg)
+    except OSError as exc:
+        print("错误：写入 OpenCode 配置失败：%s" % exc, file=sys.stderr)
+        return 1
+
+    st = {
+        "enabled": True,
+        "provider": PROVIDER_ID,
+        "base_url": base,
+        "model": model,
+        "api_key_configured": True,
+        "opencode_config": path,
+        "backup": bak if os.path.exists(bak) else "",
+        "updated_at": _now(),
+    }
+    save_state(st)
+    print("AI 智能助手已启用：provider=%s, model=%s, baseURL=%s" % (PROVIDER_ID, model, base))
+    print("API Key 已写入 %s（权限 600，不在界面与日志中回显）。" % path)
+    return 0
+
+
+def cmd_disable(args):
+    path = opencode_path()
+    bak = backup_path()
+    restored = False
+    if os.path.exists(bak):
+        try:
+            os.replace(bak, path)
+            os.chmod(path, 0o600)
+            restored = True
+        except OSError as exc:
+            print("警告：恢复原 OpenCode 配置失败：%s" % exc, file=sys.stderr)
+    st = load_state()
+    st.update({"enabled": False, "api_key_configured": False, "updated_at": _now()})
+    st.pop("backup", None)
+    save_state(st)
+    if restored:
+        print("AI 智能助手已停用，已恢复启用前的 OpenCode 配置。")
+    else:
+        print("AI 智能助手已停用（未修改 OpenCode 配置文件）。")
+    return 0
+
+
+def _mask_key(key):
+    if not key:
+        return "未配置"
+    if len(key) <= 8:
+        return "已配置（已隐藏）"
+    return key[:3] + "…" + key[-4:]
+
+
+def _find_provider_config(cfg, st):
+    providers = (cfg or {}).get("provider") or {}
+    pid = st.get("provider") if st.get("enabled") else None
+    if pid and isinstance(providers.get(pid), dict):
+        return pid, providers[pid]
+    model_ref = (cfg or {}).get("model", "")
+    if isinstance(model_ref, str) and "/" in model_ref:
+        pid = model_ref.split("/", 1)[0]
+        if isinstance(providers.get(pid), dict):
+            return pid, providers[pid]
+    if isinstance(providers.get("nvidia"), dict):
+        return "nvidia", providers["nvidia"]
+    for pid, pcfg in providers.items():
+        if isinstance(pcfg, dict):
+            return pid, pcfg
+    return "", {}
+
+
+def collect_status():
+    st = load_state()
+    cfg = _read_json(opencode_path())
+    pid, pcfg = _find_provider_config(cfg, st)
+    opts = pcfg.get("options") if isinstance(pcfg.get("options"), dict) else {}
+    return {
+        "enabled": bool(st.get("enabled")),
+        "setup_enabled": bool(st.get("enabled")),
+        "provider": pid,
+        "model": st.get("model") if st.get("enabled") else (cfg or {}).get("model", ""),
+        "base_url": st.get("base_url") if st.get("enabled") else opts.get("baseURL", ""),
+        "api_key_configured": bool(opts.get("apiKey")) if cfg else False,
+        "opencode_config": opencode_path(),
+        "opencode_config_exists": os.path.exists(opencode_path()),
+        "opencode_config_mode": oct(stat.S_IMODE(os.stat(opencode_path()).st_mode)) if os.path.exists(opencode_path()) else "",
+        "updated_at": st.get("updated_at", ""),
+    }
+
+
+def cmd_status(args):
+    s = collect_status()
+    if args.json:
+        print(json.dumps(s, ensure_ascii=False, indent=2))
+        return 0
+    print("Augus AI 智能助手 · %s" % VERSION)
+    print("  设置向导选择   %s" % ("已启用（自定义 API）" if s["enabled"] else "暂不使用 / 未在向导中启用"))
+    print("  OpenCode 配置  %s%s" % (s["opencode_config"], "" if s["opencode_config_exists"] else "（不存在）"))
+    print("  当前 provider  %s" % (s["provider"] or "无"))
+    print("  当前模型       %s" % (s["model"] or "无"))
+    print("  Base URL       %s" % (s["base_url"] or "无"))
+    print("  API Key        %s" % ("已配置" if s["api_key_configured"] else "未配置"))
+    if not s["enabled"]:
+        print("  提示           未在设置向导中启用；可运行 augus-setup 重新设置，或 augus-ai enable 配置。")
+    return 0
+
+
+def cmd_test(args):
+    s = collect_status()
+    if not s["enabled"]:
+        print("AI 智能助手未启用（请在 augus-setup 或 augus-ai enable 中配置）。", file=sys.stderr)
+        return 2
+    cfg = _read_json(opencode_path())
+    if not cfg or not isinstance(cfg.get("provider"), dict) or s["provider"] not in cfg["provider"]:
+        print("配置文件结构无效：缺少 provider.%s。" % s["provider"], file=sys.stderr)
+        return 1
+    opts = cfg["provider"][s["provider"]].get("options") or {}
+    if not opts.get("apiKey") or not opts.get("baseURL"):
+        print("配置不完整：缺少 apiKey 或 baseURL。", file=sys.stderr)
+        return 1
+    if args.online:
+        url = str(opts.get("baseURL", "")).rstrip("/") + "/models"
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer " + str(opts.get("apiKey", ""))})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                body = resp.read(2048).decode("utf-8", "replace")
+            ok = resp.status == 200
+            print("联网检查 %s：HTTP %s %s" % (url, resp.status, "通过" if ok else "异常"))
+            if not ok:
+                return 1
+        except urllib.error.HTTPError as exc:
+            print("联网检查失败：HTTP %s（请检查 API Key、Base URL 与模型权限）" % exc.code, file=sys.stderr)
+            return 1
+        except Exception as exc:  # noqa: BLE001
+            print("联网检查失败：%s" % exc, file=sys.stderr)
+            return 1
+    print("AI 配置结构检查通过：provider=%s, model=%s, apiKey=%s" % (s["provider"], s["model"], _mask_key(opts.get("apiKey", ""))))
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="augus-ai", description="Augus OS AI 智能助手配置（OpenCode）")
+    sub = ap.add_subparsers(dest="cmd")
+    p = sub.add_parser("enable", help="启用 AI 助手并写入 OpenAI 兼容 API 配置")
+    p.add_argument("--api-key", help="API Key（建议用环境变量 AUGUS_AI_API_KEY 传入，避免出现在命令行历史）")
+    p.add_argument("--base-url", default=DEFAULT_BASE_URL, help="OpenAI 兼容 Base URL（默认 %s）" % DEFAULT_BASE_URL)
+    p.add_argument("--model", default=DEFAULT_MODEL, help="模型名（默认 %s）" % DEFAULT_MODEL)
+    p.add_argument("--keep-existing-key", action="store_true",
+                   help="未提供 API Key 时沿用当前 provider.%s 已保存的密钥（仅用于重新运行向导）" % PROVIDER_ID)
+    p = sub.add_parser("disable", help="停用 AI 助手并恢复启用前的 OpenCode 配置")
+    p = sub.add_parser("status", help="查看 AI 助手配置状态")
+    p.add_argument("--json", action="store_true")
+    p = sub.add_parser("test", help="检查 AI 配置结构（--online 可联网验证 /models）")
+    p.add_argument("--online", action="store_true")
+    ap.add_argument("--version", action="version", version="Augus AI %s" % VERSION)
+    args = ap.parse_args()
+    if args.cmd == "enable":
+        return cmd_enable(args)
+    if args.cmd == "disable":
+        return cmd_disable(args)
+    if args.cmd == "status":
+        return cmd_status(args)
+    if args.cmd == "test":
+        return cmd_test(args)
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

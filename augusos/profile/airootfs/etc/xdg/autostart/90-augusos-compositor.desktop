@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Augus OS Liquid Glass Compositor
+Comment=picom dual-kawase 毛玻璃合成器
+Exec=/usr/local/bin/augusos-picom-start
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-Phase=WindowManager

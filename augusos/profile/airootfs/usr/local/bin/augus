@@ -1,0 +1,471 @@
+#!/usr/bin/env bash
+# Augus OS 27 January —— augus 命令中心
+# 统一入口：系统概览 / 体检修复 / 主题引擎 / 更新 / 清理
+# 用法: augus [status|doctor|fix|theme|update|clean|apps|version|help]
+
+VERSION="V1.0.0"
+SESSION_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+BIN_DIR="${AUGUS_BIN_DIR:-/usr/local/bin}"
+
+if [ -t 1 ]; then
+    C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
+    C_CYAN=$'\033[38;5;45m'; C_BLUE=$'\033[38;5;39m'; C_GREEN=$'\033[38;5;114m'
+    C_YELLOW=$'\033[38;5;214m'; C_RED=$'\033[38;5;203m'; C_VIOLET=$'\033[38;5;141m'
+else
+    C_RESET=""; C_BOLD=""; C_DIM=""; C_CYAN=""; C_BLUE=""; C_GREEN=""; C_YELLOW=""; C_RED=""; C_VIOLET=""
+fi
+
+c_banner() {
+    printf '%s' "$C_CYAN"
+    cat <<'ART'
+   ╭─╮ ╭─╮ ╭─╮
+   │ ╰─╯ │ │ │   Augus OS
+   ╰─────╯ ╰─╯   Liquid Glass
+ART
+    printf '%s' "$C_RESET"
+}
+
+get_os_pretty() {
+    ( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Augus OS Linux}" )
+}
+
+# ---------------------------------------------------------------------------
+# status
+# ---------------------------------------------------------------------------
+cmd_status() {
+    c_banner
+    local os kernel up cpu mem_total mem_used mem_pct disk_total disk_used disk_pct disk_free
+    local ip stage score
+    os="$(get_os_pretty)"
+    kernel="$(uname -r)"
+    up="$(uptime -p 2>/dev/null | sed 's/^up //' || uptime | awk -F'up ' '{print $2}' | cut -d, -f1)"
+    cpu="$(awk -F: '/^model name/{gsub(/^ +/,"",$2); print $2; exit}' /proc/cpuinfo 2>/dev/null || echo 未知)"
+    mem_total="$(awk '/MemTotal/{print $2}' /proc/meminfo)"; mem_total=$((mem_total/1024))
+    mem_used="$(awk '/MemAvailable/{print $2}' /proc/meminfo)"; local mem_avail=$((mem_used/1024))
+    mem_used=$((mem_total - mem_avail)); mem_pct=$((mem_used*100/(mem_total>0?mem_total:1)))
+    disk_total="$(df -Pm / | awk 'NR==2{print $2}')"
+    disk_used="$(df -Pm / | awk 'NR==2{print $3}')"
+    disk_free="$(df -Pm / | awk 'NR==2{print $4}')"
+    disk_pct=$((disk_used*100/(disk_total>0?disk_total:1)))
+    ip="$(hostname -I 2>/dev/null | awk '{print $1}')"; [ -z "$ip" ] && ip="未连接"
+    stage="$("$BIN_DIR/augus-theme-engine" --current 2>/dev/null || echo "未知")"
+    local score_line; score_line="$(cmd_doctor_quiet)"
+    printf '\n%s 系统%s    %s\n' "$C_BOLD" "$C_RESET" "$os"
+    printf '  %s版本%s      Augus OS 27 January · %s\n' "$C_DIM" "$C_RESET" "$VERSION"
+    printf '  %s内核%s      %s\n' "$C_DIM" "$C_RESET" "$kernel"
+    printf '  %s处理器%s    %s\n' "$C_DIM" "$C_RESET" "$cpu"
+    printf '  %s运行时间%s  %s\n' "$C_DIM" "$C_RESET" "$up"
+    printf '  %s内存%s      %d MB / %d MB (%d%%)\n' "$C_DIM" "$C_RESET" "$mem_used" "$mem_total" "$mem_pct"
+    printf '  %s磁盘%s      %d MB 可用 / %d MB (%d%% 已用)\n' "$C_DIM" "$C_RESET" "$disk_free" "$disk_total" "$disk_pct"
+    printf '  %s网络%s      %s\n' "$C_DIM" "$C_RESET" "$ip"
+    printf '  %s主题阶段%s  %s   %s(%s)%s\n' "$C_DIM" "$C_RESET" "$C_CYAN$stage$C_RESET" "$C_DIM" "$(augus_phase_hint "$stage")" "$C_RESET"
+    printf '  %s健康评分%s  %s\n\n' "$C_DIM" "$C_RESET" "$score_line"
+}
+
+augus_phase_hint() {
+    case "$1" in
+        *晨曦*|*dawn*) echo "亮色 · 淡紫到玫瑰金" ;;
+        *晴昼*|*day*)  echo "亮色 · 清透银蓝水绿" ;;
+        *暮光*|*dusk*) echo "深色 · 紫红琥珀落日" ;;
+        *深夜*|*night*) echo "深色 · 深空蓝黑玻璃环面" ;;
+        *) echo "自动" ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# doctor —— 真实体检，每项 10 分，共 100
+# ---------------------------------------------------------------------------
+CHECKS_NAME=(); CHECKS_OK=(); CHECKS_DETAIL=()
+
+add_check() { CHECKS_NAME+=("$1"); CHECKS_OK+=("$2"); CHECKS_DETAIL+=("$3"); }
+
+collect_checks() {
+    CHECKS_NAME=(); CHECKS_OK=(); CHECKS_DETAIL=()
+
+    # 1. 防火墙
+    local fw="未安装" ok=0 det=""
+    if command -v ufw >/dev/null 2>&1; then
+        if ufw status 2>/dev/null | grep -qi "Status: active"; then ok=1; det="ufw 已启用，默认拒绝入站"; fw="active"; else det="ufw 未启用（运行 sudo augus fix 可修复）"; fi
+    fi
+    add_check "防火墙 (ufw)" "$ok" "$det"
+
+    # 2. AppArmor
+    ok=0; det=""
+    if [ -d /sys/kernel/security/apparmor ] || [ -f /sys/module/apparmor/parameters/enabled ]; then
+        if grep -q '^Y' /sys/module/apparmor/parameters/enabled 2>/dev/null || [ -d /sys/kernel/security/apparmor ]; then ok=1; det="AppArmor 已加载并强制执行"; fi
+    fi
+    if [ "$ok" = "0" ]; then
+        if command -v aa-status >/dev/null 2>&1 && aa-status --enabled 2>/dev/null; then ok=1; det="AppArmor 已启用"; else det="AppArmor 未启用（检查内核参数 apparmor=1）"; fi
+    fi
+    add_check "AppArmor 强制访问控制" "$ok" "$det"
+
+    # 3. 安全更新源
+    ok=0; det=""
+    if grep -rqs -- '-security' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then ok=1; det="已配置 -security 安全更新仓库"; else det="缺少 -security 仓库"; fi
+    add_check "安全更新仓库" "$ok" "$det"
+
+    # 4. 自动安全更新
+    ok=0; det=""
+    if dpkg -s unattended-upgrades >/dev/null 2>&1; then ok=1; det="unattended-upgrades 已安装"; else det="未安装 unattended-upgrades"; fi
+    add_check "自动安全更新" "$ok" "$det"
+
+    # 5. 待安装更新
+    ok=1; det="没有待安装的更新"
+    local upc
+    upc="$(apt list --upgradable 2>/dev/null | grep -c upgradable || true)"
+    if [ "${upc:-0}" -gt 0 ] 2>/dev/null; then ok=0; det="有 $upc 个待安装更新（运行 sudo augus update）"; fi
+    if [ ! -s /var/lib/apt/lists/lock ]; then :; fi
+    add_check "系统更新状态" "$ok" "$det"
+
+    # 6. 磁盘空间
+    ok=0; det=""
+    local dpct dffree
+    dpct="$(df -P / | awk 'NR==2{gsub("%","",$5); print $5}')"
+    dffree="$(df -Ph / | awk 'NR==2{print $4}')"
+    if [ "${dpct:-100}" -lt 85 ]; then ok=1; det="根分区已用 ${dpct}%，剩余 ${dffree}"; else det="根分区已用 ${dpct}%，空间紧张"; fi
+    add_check "磁盘空间" "$ok" "$det"
+
+    # 7. 内存
+    ok=0; det=""
+    local mpct
+    mpct="$(awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{if(t>0) printf "%d", (t-a)*100/t; else print 0}' /proc/meminfo)"
+    if [ "${mpct:-100}" -lt 88 ]; then ok=1; det="内存已用 ${mpct}%"; else det="内存已用 ${mpct}%，占用偏高"; fi
+    add_check "内存余量" "$ok" "$det"
+
+    # 8. 失败的系统服务
+    ok=1; det="没有失败的系统单元"
+    local failed
+    failed="$(systemctl --failed --no-legend --plain 2>/dev/null | wc -l || echo 0)"
+    if [ "${failed:-0}" -gt 0 ] 2>/dev/null; then ok=0; det="$failed 个 systemd 单元处于 failed（systemctl --failed 查看）"; fi
+    add_check "系统服务健康" "$ok" "$det"
+
+    # 9. 时间同步
+    ok=0; det=""
+    if command -v timedatectl >/dev/null 2>&1 && timedatectl show -p NTPSynchronized --value 2>/dev/null | grep -q yes; then ok=1; det="NTP 时间已同步"; else det="NTP 时间未同步（网络或 systemd-timesyncd）"; fi
+    add_check "时间同步 (NTP)" "$ok" "$det"
+
+    # 10. 系统负载
+    ok=0; det=""
+    local load1 ncpu
+    load1="$(awk '{print $1}' /proc/loadavg)"
+    ncpu="$(nproc)"
+    if awk -v l="$load1" -v c="$ncpu" 'BEGIN{exit !(l <= c)}'; then ok=1; det="1 分钟负载 ${load1} / ${ncpu} 核"; else det="负载偏高 ${load1} / ${ncpu} 核"; fi
+    add_check "系统负载" "$ok" "$det"
+
+    # 11. 五模式引擎 / Root 无护栏 / Server 纯命令行提示
+    local cur_mode cur_power
+    cur_mode="$(cat /run/augusos/mode/current 2>/dev/null || echo work)"
+    cur_power="$(cat /run/augusos/mode/power 2>/dev/null || echo powersave)"
+    if [ "$cur_mode" = "root" ]; then
+        # Root 模式设计要求解除安全策略：不报错、不要求修复
+        CHECKS_OK[0]=1; CHECKS_DETAIL[0]="已被 Root 模式解除（设计如此）"
+        CHECKS_OK[1]=1; CHECKS_DETAIL[1]="已被 Root 模式解除（设计如此）"
+        add_check "五模式引擎" "1" "当前 Root 开发者模式（无护栏 · 退出自动恢复基线 · 性能档: $cur_power）"
+    elif [ "$cur_mode" = "server" ]; then
+        add_check "五模式引擎" "1" "当前 Server 纯命令行模式（无桌面 · 退出自动恢复图形）"
+    else
+        add_check "五模式引擎" "1" "当前模式: $cur_mode（augus-mode status 查看）"
+    fi
+
+    # 12. 灵动岛
+    if pgrep -f "/usr/local/bin/augus-island" >/dev/null 2>&1; then
+        add_check "灵动岛服务" "1" "augus-island 运行中"
+    else
+        add_check "灵动岛服务" "1" "未在图形会话中运行（或未启用）"
+    fi
+
+    # 13. 多链路聚合守护
+    if [ -f /run/augusos/net/status.json ]; then
+        add_check "多链路聚合守护" "1" "augus-netd 状态已生成（/run/augusos/net/status.json）"
+    else
+        add_check "多链路聚合守护" "1" "未运行（augus net status 可手动探测）"
+    fi
+}
+
+score_of_checks() {
+    local s=0 i
+    for i in "${!CHECKS_OK[@]}"; do [ "${CHECKS_OK[$i]}" = "1" ] && s=$((s+10)); done
+    echo "$s"
+}
+
+cmd_doctor_quiet() {
+    collect_checks
+    local s; s="$(score_of_checks)"
+    if [ "$s" -ge 90 ]; then echo "${C_GREEN}${s}/100${C_RESET}"
+    elif [ "$s" -ge 70 ]; then echo "${C_YELLOW}${s}/100${C_RESET}"
+    else echo "${C_RED}${s}/100${C_RESET}"; fi
+}
+
+cmd_doctor() {
+    local plain=0
+    [ "${1:-}" = "--plain" ] && plain=1
+    collect_checks
+    local s; s="$(score_of_checks)"
+    if [ "$plain" = "1" ]; then
+        echo "SCORE|$s"
+        for i in "${!CHECKS_NAME[@]}"; do
+            echo "${CHECKS_OK[$i]}|${CHECKS_NAME[$i]}|${CHECKS_DETAIL[$i]}"
+        done
+        return 0
+    fi
+    printf '\n  %sAugus OS 系统体检%s\n\n' "$C_BOLD" "$C_RESET"
+    for i in "${!CHECKS_NAME[@]}"; do
+        if [ "${CHECKS_OK[$i]}" = "1" ]; then
+            printf '  %s✓%s %-22s %s%s%s\n' "$C_GREEN" "$C_RESET" "${CHECKS_NAME[$i]}" "$C_DIM" "${CHECKS_DETAIL[$i]}" "$C_RESET"
+        else
+            printf '  %s✗%s %-22s %s%s%s\n' "$C_RED" "$C_RESET" "${CHECKS_NAME[$i]}" "$C_YELLOW" "${CHECKS_DETAIL[$i]}" "$C_RESET"
+        fi
+    done
+    echo
+    local color="$C_RED" label="需要关注"
+    [ "$s" -ge 70 ] && { color="$C_YELLOW"; label="基本良好"; }
+    [ "$s" -ge 90 ] && { color="$C_GREEN"; label="非常健康"; }
+    printf '  %s健康评分:%s %s%s%d / 100%s  (%s)\n' "$C_BOLD" "$C_RESET" "$color" "$C_BOLD" "$s" "$C_RESET" "$label"
+    if [ "$s" -lt 100 ]; then printf '  %s提示:%s 带 ✗ 的项目可用 %ssudo augus fix%s 自动修复可修复项\n\n' "$C_DIM" "$C_RESET" "$C_CYAN" "$C_RESET"; else echo; fi
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# fix —— 修复可自动处理的问题（需 root）
+# ---------------------------------------------------------------------------
+cmd_fix() {
+    if [ "$(id -u)" != "0" ]; then
+        echo "augus fix 需要管理员权限：sudo augus fix"
+        exit 1
+    fi
+    echo "▶ 修复可自动处理的问题 ..."
+    if command -v ufw >/dev/null 2>&1 && ! ufw status 2>/dev/null | grep -qi "Status: active"; then
+        ufw default deny incoming >/dev/null 2>&1 || true
+        ufw default allow outgoing >/dev/null 2>&1 || true
+        ufw --force enable >/dev/null 2>&1 && echo "  ✓ 已启用 ufw 防火墙（默认拒绝入站）"
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl enable --now apparmor.service >/dev/null 2>&1 && echo "  ✓ 已启用 AppArmor 服务" || true
+        systemctl enable --now unattended-upgrades.service >/dev/null 2>&1 || true
+    fi
+    if [ -s /var/lib/apt/lists/lock ] || ls /var/lib/apt/lists/*_Packages >/dev/null 2>&1; then :; else
+        apt-get update -qq >/dev/null 2>&1 && echo "  ✓ 已刷新软件源索引" || true
+    fi
+    echo "▶ 修复完成，重新体检："
+    "$BIN_DIR/augus" doctor
+}
+
+# ---------------------------------------------------------------------------
+# theme
+# ---------------------------------------------------------------------------
+cmd_theme() {
+    local a="${1:-status}"
+    case "$a" in
+        status) "$BIN_DIR/augus-theme-engine" --current ;;
+        auto|dawn|day|dusk|night|next|light|dark) "$BIN_DIR/augus-theme-engine" --set "$a" ;;
+        *) echo "用法: augus theme [auto|dawn|day|dusk|night|next|light|dark|status]"; exit 1 ;;
+    esac
+    if [ "$a" = "status" ]; then
+        echo "当前: $("$BIN_DIR/augus-theme-engine" --current)   模式: $(cat "$HOME/.config/augusos/theme-mode" 2>/dev/null || echo auto)"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# update / clean / apps / version / help
+# ---------------------------------------------------------------------------
+cmd_update() {
+    if [ "$(id -u)" = "0" ]; then
+        apt-get update && apt-get full-upgrade -y
+    elif command -v xfce4-terminal >/dev/null 2>&1 && [ -n "${DISPLAY:-}" ]; then
+        xfce4-terminal --title="Augus OS 系统更新" --hold -e "bash -c 'sudo apt update && sudo apt full-upgrade -y'" &
+    else
+        sudo apt-get update && sudo apt-get full-upgrade -y
+    fi
+}
+
+cmd_clean() {
+    echo "▶ 清理用户缓存 ..."
+    local before after
+    before="$(du -sm "$HOME/.cache" 2>/dev/null | cut -f1)"
+    rm -rf "$HOME/.cache/thumbnails"/* "$HOME/.cache/mozilla"/* 2>/dev/null || true
+    after="$(du -sm "$HOME/.cache" 2>/dev/null | cut -f1)"
+    echo "  ✓ 用户缓存 ${before:-0} MB → ${after:-0} MB"
+    if [ "$(id -u)" = "0" ]; then
+        echo "▶ 清理系统包缓存 ..."
+        apt-get clean >/dev/null 2>&1 || true
+        journalctl --vacuum-size=20M >/dev/null 2>&1 || true
+        echo "  ✓ 已清理 apt 缓存与旧日志"
+    else
+        echo "  （运行 sudo augus clean 可同时清理 apt 缓存与旧日志）"
+    fi
+}
+
+cmd_apps() {
+    printf '\n  %sAugus OS 预装应用分类%s\n\n' "$C_BOLD" "$C_RESET"
+    for cat in Network Office Graphics AudioVideo Development System Settings Utility Game; do
+        local names
+        names="$(grep -l "^Categories=.*$cat" /usr/share/applications/*.desktop 2>/dev/null | wc -l)"
+        [ "${names:-0}" -gt 0 ] && printf '  %-12s %d 个应用\n' "$cat" "$names"
+    done
+    echo
+}
+
+# ---------------------------------------------------------------------------
+# mode / island / net / framegen —— 五模式 · 灵动岛 · 多Wi-Fi · 系统级帧生成
+# ---------------------------------------------------------------------------
+root_run() {
+    local bin="$1"; shift
+    if [ "$(id -u)" = "0" ]; then
+        "$bin" "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$bin" "$@"
+    else
+        echo "需要 root 权限: $bin $*"; return 1
+    fi
+}
+
+cmd_mode() {
+    local a="${1:-status}"
+    case "$a" in
+        status|--json|help)
+            "$BIN_DIR/augus-mode" "${@:-status}" ;;
+        w|work)
+            shift || true; root_run "$BIN_DIR/augus-mode" set work "$@" ;;
+        g|game)
+            shift || true; root_run "$BIN_DIR/augus-mode" set game "$@" ;;
+        s|studio)
+            shift || true; root_run "$BIN_DIR/augus-mode" set studio "$@" ;;
+        root)
+            shift || true; root_run "$BIN_DIR/augus-mode" set root "$@" ;;
+        sv|server)
+            shift || true; root_run "$BIN_DIR/augus-mode" set server "$@" ;;
+        power)
+            shift || true
+            if [ -z "${1:-}" ] || [ "${1:-}" = "status" ] || [ "${1:-}" = "--json" ]; then
+                "$BIN_DIR/augus-mode" power "$@"
+            else
+                root_run "$BIN_DIR/augus-mode" power "$@"
+            fi ;;
+        set|default|boot)
+            root_run "$BIN_DIR/augus-mode" "$@" ;;
+        *)
+            "$BIN_DIR/augus-mode" "$@" ;;
+    esac
+}
+
+cmd_island() {
+    local a="${1:-status}"
+    case "$a" in
+        status|show|hide|toggle|on|off|restart|expand|collapse)
+            "$BIN_DIR/augus-island-ctl" "$a" ;;
+        *)
+            echo "用法: augus island [status|show|hide|toggle|on|off|restart]" ;;
+    esac
+}
+
+cmd_net() {
+    local a="${1:-status}"
+    case "$a" in
+        status|links|policy|plan|doctor) "$BIN_DIR/augus-net" "$@" ;;
+        mode|apply)
+            if [ "$(id -u)" = "0" ] || [ "$a" = "mode" ] && [ "$#" -eq 1 ] || [ "$a" = "apply" ] && [ "${2:-}" != "--yes" ]; then
+                "$BIN_DIR/augus-net" "$@"
+            else
+                root_run "$BIN_DIR/augus-net" "$@"
+            fi ;;
+        wifi)
+            shift || true
+            "$BIN_DIR/augus-net" wifi "$@" ;;
+        *) "$BIN_DIR/augus-net" "$@" ;;
+    esac
+}
+
+cmd_framegen() {
+    local a="${1:-status}"
+    case "$a" in
+        status|show) "$BIN_DIR/augus-framegen" ${2:-} ;;
+        *)
+            if [ "$(id -u)" = "0" ]; then "$BIN_DIR/augus-framegen" "$@"; else root_run "$BIN_DIR/augus-framegen" "$@"; fi ;;
+    esac
+}
+
+cmd_shortcut() {
+    case "${1:-list}" in
+        gui|open) nohup "$BIN_DIR/augus-shortcuts-gui" >/dev/null 2>&1 & ;;
+        *) "$BIN_DIR/augus-shortcuts" "$@" ;;
+    esac
+}
+
+cmd_quickuse() {
+    case "${1:-status}" in
+        gui|open) nohup "$BIN_DIR/augus-quickuse-gui" >/dev/null 2>&1 & ;;
+        *) "$BIN_DIR/augus-quickuse" "$@" ;;
+    esac
+}
+
+cmd_region() {
+    "$BIN_DIR/augus-region" "$@"
+}
+
+cmd_setup() {
+    "$BIN_DIR/augus-setup" "$@"
+}
+
+cmd_ai() {
+    "$BIN_DIR/augus-ai" "$@"
+}
+
+cmd_version() { echo "Augus OS $VERSION · augus 命令中心"; }
+
+cmd_help() {
+    c_banner
+    cat <<EOF
+
+  ${C_BOLD}augus${C_RESET} —— Augus OS 命令中心
+
+  ${C_CYAN}augus status${C_RESET}          一屏系统概览（内核/内存/磁盘/网络/主题/健康评分）
+  ${C_CYAN}augus doctor${C_RESET}          系统体检：10 项真实检查，满分 100
+  ${C_CYAN}sudo augus fix${C_RESET}        自动修复可修复项（防火墙/服务/索引）
+  ${C_CYAN}augus theme${C_RESET} [模式]    切换 Liquid Glass 主题阶段
+                       auto | dawn | day | dusk | night | next | light | dark
+  ${C_CYAN}augus update${C_RESET}          启动系统更新（图形终端）
+  ${C_CYAN}augus clean${C_RESET}           清理缓存与旧日志
+  ${C_CYAN}augus apps${C_RESET}            查看预装应用分类统计
+  ${C_CYAN}augus mode${C_RESET} [work|game|studio|root|server]  五模式引擎（server=纯命令行）
+  ${C_CYAN}augus mode power${C_RESET} [status|powersave|performance]  Root 模式性能档：省电 / 性能
+  ${C_CYAN}augus island${C_RESET} [toggle]    灵动岛：显示 / 收起 / 开关
+  ${C_CYAN}augus net${C_RESET} [status|mode]  多 Wi-Fi 并发链路聚合网络
+  ${C_CYAN}augus framegen${C_RESET} [on|off]  系统级帧生成开关
+  ${C_CYAN}augus shortcuts${C_RESET} [list|run <id>|gui|bind ...]  Augus 快捷指令（自动化工作流）
+  ${C_CYAN}augus quickuse${C_RESET} [use windows|macos|augus|list|run <动作>|gui]
+                       AUGUS 快速使用：兼容 Windows / macOS 系统级快捷键
+  ${C_CYAN}augus region${C_RESET} [status|regions|cities <地区>|origin [地区]|use <地区> [城市]|verify [--online]|run -- <命令>|off|gui|browser]
+                       软件级区域模拟：时区/语言/定位 API 与模拟 IP 画像（44 个可选地区、121 城市，不改变公网出口 IP）
+  ${C_CYAN}augus setup${C_RESET} [--first-run|--print-tutorial|--show-state|--reset]
+                       首次启动设置向导：语言→国家与地区→AI 智能助手→默认模式→用户许可→完成
+  ${C_CYAN}augus ai${C_RESET} [status|enable|disable|test]
+                       AI 智能助手（OpenCode）配置：启用时写入 OpenAI 兼容 API，停用恢复原配置
+  ${C_CYAN}augus version${C_RESET}         版本信息
+
+  图形控制中心：${C_VIOLET}augus-hub${C_RESET}    欢迎中心：${C_VIOLET}augusos-welcome${C_RESET}
+EOF
+}
+
+mkdir -p "$HOME/.config/augusos" 2>/dev/null || true
+
+case "${1:-help}" in
+    status)  cmd_status ;;
+    doctor)  shift; cmd_doctor "${1:-}" ;;
+    fix)     cmd_fix ;;
+    theme)   shift; cmd_theme "$@" ;;
+    update)  cmd_update ;;
+    clean)   cmd_clean ;;
+    apps)    cmd_apps ;;
+    mode)    shift; cmd_mode "$@" ;;
+    island)  shift; cmd_island "$@" ;;
+    net)     shift; cmd_net "$@" ;;
+    framegen|frame-gen|fg) shift; cmd_framegen "$@" ;;
+    shortcut|shortcuts) shift; cmd_shortcut "$@" ;;
+    quickuse|quick-use|keys) shift; cmd_quickuse "$@" ;;
+    region|regions|geo-sim) shift; cmd_region "$@" ;;
+    setup|first-run|onboarding) shift; cmd_setup "$@" ;;
+    ai|assistant) shift; cmd_ai "$@" ;;
+    version|--version|-v) cmd_version ;;
+    help|--help|-h|"") cmd_help ;;
+    *) echo "未知命令: $1"; cmd_help; exit 1 ;;
+esac

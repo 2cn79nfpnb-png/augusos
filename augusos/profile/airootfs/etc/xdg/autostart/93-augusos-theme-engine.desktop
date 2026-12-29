@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Augus OS Theme Engine
+Comment=时间感知液态玻璃主题引擎（晨曦/晴昼/暮光/深夜）
+Exec=/usr/local/bin/augus-theme-engine --daemon
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Application

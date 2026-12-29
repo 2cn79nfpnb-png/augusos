@@ -1,0 +1,835 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus 快捷指令 —— 类 macOS 快捷指令的图形化工作流应用（GTK3）。"""
+
+import copy
+import json
+import os
+import sys
+import threading
+
+LIB = os.environ.get("AUGUS_LIB_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "augusos")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+import shortcuts_engine as se  # noqa: E402
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+CSS = b"""
+window.scwin {
+    background-image: linear-gradient(150deg, rgba(13,17,32,0.98), rgba(7,9,19,0.98));
+    color: #F5F5F7;
+    font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif;
+}
+.title { font-size: 26px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.64); }
+.footer { font-size: 12px; color: rgba(235,235,245,0.52); }
+.panel {
+    background-image: linear-gradient(160deg, rgba(255,255,255,0.10), rgba(255,255,255,0.035) 55%, rgba(10,132,255,0.06));
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 22px; padding: 18px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.20);
+}
+.sidepanel { padding: 14px; }
+button.pill {
+    background-color: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 999px; padding: 8px 16px;
+    color: #F5F5F7; font-size: 13px; font-weight: 600;
+}
+button.pill:hover { background-color: rgba(10,132,255,0.32); border-color: rgba(100,210,255,0.7); }
+button.pill.primary { background-color: #0A84FF; border-color: #0A84FF; }
+button.pill.primary:hover { background-color: #3399FF; }
+button.pill.active { background-color: rgba(10,132,255,0.55); border-color: #64D2FF; }
+button.pill.danger { background-color: rgba(255,69,58,0.28); border-color: rgba(255,105,97,0.62); }
+button.pill:disabled { color: rgba(235,235,245,0.3); background-color: rgba(255,255,255,0.035); }
+button.sideitem {
+    background-color: rgba(255,255,255,0.045);
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 16px; padding: 10px 12px;
+}
+button.sideitem:hover { background-color: rgba(255,255,255,0.12); }
+button.sideitem.active { background-color: rgba(10,132,255,0.32); border-color: rgba(100,210,255,0.7); }
+button.stepbtn {
+    background-color: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 9px; padding: 2px 8px; min-height: 0;
+    color: rgba(235,235,245,0.85); font-size: 12px;
+}
+button.stepbtn:hover { background-color: rgba(255,255,255,0.18); }
+entry, combobox button, textview text {
+    background-color: rgba(255,255,255,0.08);
+    color: #F5F5F7;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 10px; padding: 7px 10px;
+    caret-color: #FFFFFF;
+}
+entry:focus { border-color: rgba(100,210,255,0.8); }
+.side-title { font-size: 14px; font-weight: 700; color: rgba(245,245,247,0.92); }
+.card-title { font-size: 16px; font-weight: 700; color: #FFFFFF; }
+.card-desc { font-size: 12px; color: rgba(235,235,245,0.62); }
+.icon-bubble {
+    background-image: linear-gradient(135deg, rgba(10,132,255,0.34), rgba(100,210,255,0.16));
+    border: 1px solid rgba(100,210,255,0.36);
+    border-radius: 16px; padding: 6px 10px; font-size: 24px; font-weight: 800;
+}
+.big-icon {
+    background-image: linear-gradient(135deg, rgba(10,132,255,0.30), rgba(191,90,242,0.18));
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 22px; padding: 8px 14px; font-size: 38px; font-weight: 800;
+}
+.big-title { font-size: 24px; font-weight: 800; color: #FFFFFF; }
+.big-desc { font-size: 13px; color: rgba(235,235,245,0.68); }
+.chip {
+    background-color: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 999px; padding: 4px 11px;
+    font-size: 12px; color: rgba(235,235,245,0.82);
+}
+.chip.hot { color: #D8F1FF; border-color: rgba(100,210,255,0.5); background-color: rgba(10,132,255,0.18); }
+.stepcard {
+    background-color: rgba(255,255,255,0.055);
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 14px; padding: 10px 12px;
+}
+.stepcard.editing { padding: 10px 12px; }
+.step-title { font-size: 13px; font-weight: 700; color: #FFFFFF; }
+.step-sub { font-size: 12px; color: rgba(235,235,245,0.62); }
+.runlog { font-family: "JetBrains Mono", "Hack", "Noto Sans Mono", monospace; font-size: 12px; }
+.dim { font-size: 12px; color: rgba(235,235,245,0.55); }
+"""
+
+
+def _label(text="", cls=None, xalign=0, wrap=False, max_chars=80):
+    lbl = Gtk.Label(label=text)
+    lbl.set_xalign(xalign)
+    if cls:
+        for c in cls.split():
+            lbl.get_style_context().add_class(c)
+    if wrap:
+        lbl.set_line_wrap(True)
+        lbl.set_max_width_chars(max_chars)
+    return lbl
+
+
+def _clear(container):
+    for child in list(container.get_children()):
+        container.remove(child)
+
+
+class ShortcutsWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Augus 快捷指令")
+        self.set_wmclass("augus-shortcuts", "AugusOS-Shortcuts")
+        self.get_style_context().add_class("scwin")
+        self.set_default_size(1120, 740)
+        self.set_size_request(940, 620)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        self.shortcuts = []
+        self.selected_id = None
+        self.editing_id = None
+        self.edit_data = None
+        self.step_rows = []
+        self.side_buttons = {}
+        self._building = False
+        self._running = False
+
+        self._build_ui()
+        self.reload()
+        self.get_root().show_all() if hasattr(self, "get_root") else self.show_all()
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, "set_margin_" + side)(18)
+        self.add(root)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        try:
+            img = Gtk.Image.new_from_icon_name("augusos", Gtk.IconSize.DIALOG)
+            img.set_pixel_size(48)
+            head.pack_start(img, False, False, 0)
+        except Exception:  # noqa: BLE001
+            pass
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        titles.pack_start(_label("Augus 快捷指令", "title"), False, False, 0)
+        titles.pack_start(_label("类 macOS 快捷指令 · 用动作块串起你的自动化工作流", "subtitle"), False, False, 0)
+        head.pack_start(titles, True, True, 0)
+        self.btn_import = Gtk.Button(label="导入")
+        self.btn_import.get_style_context().add_class("pill")
+        self.btn_import.connect("clicked", self.on_import)
+        head.pack_end(self.btn_import, False, False, 0)
+        self.btn_export = Gtk.Button(label="导出")
+        self.btn_export.get_style_context().add_class("pill")
+        self.btn_export.connect("clicked", self.on_export)
+        head.pack_end(self.btn_export, False, False, 0)
+        self.btn_new = Gtk.Button(label="＋ 新建快捷指令")
+        self.btn_new.get_style_context().add_class("pill")
+        self.btn_new.get_style_context().add_class("primary")
+        self.btn_new.connect("clicked", lambda *_: self.start_new())
+        head.pack_end(self.btn_new, False, False, 0)
+        root.pack_start(head, False, False, 0)
+
+        main = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        root.pack_start(main, True, True, 0)
+
+        # ---------- 左侧列表 ----------
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        side.get_style_context().add_class("panel")
+        side.get_style_context().add_class("sidepanel")
+        side.set_size_request(310, -1)
+        side.pack_start(_label("我的快捷指令", "side-title"), False, False, 0)
+        self.search_entry = Gtk.Entry()
+        self.search_entry.set_placeholder_text("搜索名称或说明…")
+        self.search_entry.connect("changed", lambda *_: self.refresh_sidebar())
+        side.pack_start(self.search_entry, False, False, 0)
+        side_sw = Gtk.ScrolledWindow()
+        side_sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        side_sw.set_vexpand(True)
+        self.list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        side_sw.add(self.list_box)
+        side.pack_start(side_sw, True, True, 0)
+        side.pack_start(_label("单击查看 · 详情页点「运行」执行 · 右键可绑定快捷键", "dim", wrap=True, max_chars=28), False, False, 0)
+        main.pack_start(side, False, False, 0)
+
+        # ---------- 右侧 Stack ----------
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(140)
+        main.pack_start(self.stack, True, True, 0)
+
+        # 空状态
+        empty = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        empty.set_valign(Gtk.Align.CENTER)
+        empty.set_halign(Gtk.Align.CENTER)
+        empty.pack_start(_label("⌘", "big-icon", xalign=0.5), False, False, 0)
+        empty.pack_start(_label("选择左侧的快捷指令，或新建一个", "big-title", xalign=0.5), False, False, 0)
+        empty.pack_start(_label("每个快捷指令由若干动作块组成：切模式、开关帧生成、换主题、运行命令、打开应用…", "big-desc", xalign=0.5, wrap=True, max_chars=52), False, False, 0)
+        self.stack.add_named(empty, "empty")
+
+        # 详情页
+        detail = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        detail.get_style_context().add_class("panel")
+        dhead = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        self.d_icon = Gtk.Label(label="⌘")
+        self.d_icon.get_style_context().add_class("big-icon")
+        dhead.pack_start(self.d_icon, False, False, 0)
+        dtxt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        self.d_name = _label("", "big-title")
+        self.d_desc = _label("", "big-desc", wrap=True, max_chars=52)
+        self.d_trigger = _label("", "chip hot", xalign=0)
+        dtxt.pack_start(self.d_name, False, False, 0)
+        dtxt.pack_start(self.d_desc, False, False, 0)
+        dtxt.pack_start(self.d_trigger, False, False, 4)
+        dhead.pack_start(dtxt, True, True, 0)
+        self.btn_run = Gtk.Button(label="▶ 运行")
+        self.btn_run.get_style_context().add_class("pill")
+        self.btn_run.get_style_context().add_class("primary")
+        self.btn_run.connect("clicked", lambda *_: self.run_selected())
+        dhead.pack_end(self.btn_run, False, False, 0)
+        self.btn_edit = Gtk.Button(label="编辑")
+        self.btn_edit.get_style_context().add_class("pill")
+        self.btn_edit.connect("clicked", lambda *_: self.start_edit())
+        dhead.pack_end(self.btn_edit, False, False, 0)
+        self.btn_hot = Gtk.Button(label="快捷键")
+        self.btn_hot.get_style_context().add_class("pill")
+        self.btn_hot.set_tooltip_text("为当前快捷指令绑定全局快捷键")
+        self.btn_hot.connect("clicked", lambda *_: self.on_bind_hotkey())
+        dhead.pack_end(self.btn_hot, False, False, 0)
+        self.btn_del = Gtk.Button(label="删除")
+        self.btn_del.get_style_context().add_class("pill")
+        self.btn_del.get_style_context().add_class("danger")
+        self.btn_del.connect("clicked", lambda *_: self.on_delete())
+        dhead.pack_end(self.btn_del, False, False, 0)
+        detail.pack_start(dhead, False, False, 0)
+
+        dbody = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        detail.pack_start(dbody, True, True, 0)
+        flow_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        flow_col.pack_start(_label("动作流程", "side-title"), False, False, 0)
+        flow_sw = Gtk.ScrolledWindow()
+        flow_sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        flow_sw.set_vexpand(True)
+        self.d_steps = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        flow_sw.add(self.d_steps)
+        flow_col.pack_start(flow_sw, True, True, 0)
+        dbody.pack_start(flow_col, True, True, 0)
+
+        run_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        run_col.set_size_request(330, -1)
+        run_col.pack_start(_label("运行日志 · 最近一次", "side-title"), False, False, 0)
+        log_sw = Gtk.ScrolledWindow()
+        log_sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        log_sw.set_vexpand(True)
+        log_sw.set_min_content_height(230)
+        self.run_view = Gtk.TextView()
+        self.run_view.set_editable(False)
+        self.run_view.set_cursor_visible(False)
+        self.run_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.run_view.get_style_context().add_class("runlog")
+        log_sw.add(self.run_view)
+        run_col.pack_start(log_sw, True, True, 0)
+        run_col.pack_start(_label("变量写法：{{名称}}；支持 19 种动作块，可嵌套运行其他快捷指令。", "dim", wrap=True, max_chars=34), False, False, 0)
+        dbody.pack_start(run_col, False, False, 0)
+        self.stack.add_named(detail, "detail")
+
+        # 编辑页
+        editor = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        editor.get_style_context().add_class("panel")
+        ehead = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.editor_title = _label("新建快捷指令", "big-title")
+        ehead.pack_start(self.editor_title, True, True, 0)
+        btn_cancel = Gtk.Button(label="取消")
+        btn_cancel.get_style_context().add_class("pill")
+        btn_cancel.connect("clicked", lambda *_: self.cancel_edit())
+        ehead.pack_end(btn_cancel, False, False, 0)
+        btn_save = Gtk.Button(label="保存")
+        btn_save.get_style_context().add_class("pill")
+        btn_save.get_style_context().add_class("primary")
+        btn_save.connect("clicked", lambda *_: self.save_edit())
+        ehead.pack_end(btn_save, False, False, 0)
+        editor.pack_start(ehead, False, False, 0)
+
+        form = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        name_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        name_col.pack_start(_label("名称", "dim"), False, False, 0)
+        self.e_name = Gtk.Entry()
+        self.e_name.set_placeholder_text("例如：夜间专注模式")
+        name_col.pack_start(self.e_name, False, False, 0)
+        form.pack_start(name_col, True, True, 0)
+        icon_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        icon_col.pack_start(_label("图标符号", "dim"), False, False, 0)
+        self.e_icon = Gtk.Entry()
+        self.e_icon.set_width_chars(5)
+        self.e_icon.set_max_length(4)
+        icon_col.pack_start(self.e_icon, False, False, 0)
+        form.pack_start(icon_col, False, False, 0)
+        color_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        color_col.pack_start(_label("颜色 #RRGGBB", "dim"), False, False, 0)
+        self.e_color = Gtk.Entry()
+        self.e_color.set_width_chars(10)
+        color_col.pack_start(self.e_color, False, False, 0)
+        form.pack_start(color_col, False, False, 0)
+        editor.pack_start(form, False, False, 0)
+        desc_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        desc_col.pack_start(_label("说明", "dim"), False, False, 0)
+        self.e_desc = Gtk.Entry()
+        self.e_desc.set_placeholder_text("一句话说明这个快捷指令做什么")
+        desc_col.pack_start(self.e_desc, False, False, 0)
+        editor.pack_start(desc_col, False, False, 0)
+
+        add_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        add_row.pack_start(_label("动作块", "side-title"), False, False, 0)
+        self.add_combo = Gtk.ComboBoxText()
+        for t in se.list_step_types():
+            self.add_combo.append(t["type"], "%s %s" % (t["icon"], t["label"]))
+        self.add_combo.set_active(0)
+        add_row.pack_start(self.add_combo, True, True, 0)
+        btn_add = Gtk.Button(label="＋ 添加动作块")
+        btn_add.get_style_context().add_class("pill")
+        btn_add.connect("clicked", lambda *_: self.on_add_step())
+        add_row.pack_end(btn_add, False, False, 0)
+        editor.pack_start(add_row, False, False, 0)
+
+        e_sw = Gtk.ScrolledWindow()
+        e_sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        e_sw.set_vexpand(True)
+        self.e_steps_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        e_sw.add(self.e_steps_box)
+        editor.pack_start(e_sw, True, True, 0)
+        editor.pack_start(_label("提示：动作块从上到下依次执行；命令与通知内容里可用 {{变量名}} 引用前面的输入或 setvar。", "dim", wrap=True, max_chars=78), False, False, 0)
+        self.stack.add_named(editor, "editor")
+
+        self.lbl_status = _label("就绪", "footer")
+        root.pack_start(self.lbl_status, False, False, 0)
+        self.stack.set_visible_child_name("empty")
+
+    # ------------------------------------------------------------------ data
+    def reload(self, keep_selection=True):
+        self.shortcuts = se.get_shortcuts()
+        if keep_selection and self.selected_id and not any(s["id"] == self.selected_id for s in self.shortcuts):
+            self.selected_id = None
+        if not self.selected_id and self.shortcuts:
+            self.selected_id = self.shortcuts[0]["id"]
+        self.refresh_sidebar()
+        self.render_detail()
+        self.set_status("就绪 · %d 条快捷指令" % len(self.shortcuts))
+
+    def current_shortcut(self):
+        for sc in self.shortcuts:
+            if sc["id"] == self.selected_id:
+                return sc
+        return None
+
+    def set_status(self, text):
+        self.lbl_status.set_text(text)
+
+    def refresh_sidebar(self):
+        _clear(self.list_box)
+        self.side_buttons = {}
+        q = self.search_entry.get_text().strip().lower() if hasattr(self, "search_entry") else ""
+        shown = 0
+        for sc in self.shortcuts:
+            hay = (sc["name"] + " " + sc.get("description", "")).lower()
+            if q and q not in hay:
+                continue
+            shown += 1
+            btn = Gtk.Button()
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            btn.get_style_context().add_class("sideitem")
+            if sc["id"] == self.selected_id:
+                btn.get_style_context().add_class("active")
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            icon = Gtk.Label(label=sc.get("icon", "⌘"))
+            icon.get_style_context().add_class("icon-bubble")
+            box.pack_start(icon, False, False, 0)
+            txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            txt.pack_start(_label(sc["name"], "card-title"), False, False, 0)
+            desc = sc.get("description") or "暂无说明"
+            d = _label(desc, "card-desc")
+            d.set_ellipsize(Pango.EllipsizeMode.END)
+            d.set_max_width_chars(22)
+            txt.pack_start(d, False, False, 0)
+            meta = "%d 个动作" % len(sc.get("steps", []))
+            if (sc.get("trigger") or {}).get("hotkey"):
+                meta += " · " + sc["trigger"]["hotkey"]
+            txt.pack_start(_label(meta, "dim"), False, False, 0)
+            box.pack_start(txt, True, True, 0)
+            btn.add(box)
+            btn.connect("clicked", lambda _b, sid=sc["id"]: self.select_shortcut(sid))
+            self.list_box.pack_start(btn, False, False, 0)
+            self.side_buttons[sc["id"]] = btn
+        if shown == 0:
+            self.list_box.pack_start(_label("没有匹配的快捷指令", "dim", xalign=0.5), False, False, 0)
+        self.list_box.show_all()
+
+    def select_shortcut(self, sid):
+        self.selected_id = sid
+        self.refresh_sidebar()
+        self.render_detail()
+        self.stack.set_visible_child_name("detail")
+
+    def render_detail(self):
+        sc = self.current_shortcut()
+        if not sc:
+            self.stack.set_visible_child_name("empty")
+            return
+        self.d_icon.set_text(sc.get("icon", "⌘"))
+        self.d_name.set_text(sc["name"])
+        self.d_desc.set_text(sc.get("description") or "暂无说明")
+        hot = (sc.get("trigger") or {}).get("hotkey") or ""
+        tctx = self.d_trigger.get_style_context()
+        if hot:
+            self.d_trigger.set_text("全局快捷键  %s" % hot)
+            tctx.remove_class("chip")
+            tctx.remove_class("hot")
+        else:
+            self.d_trigger.set_text("未绑定全局快捷键 · 点击「快捷键」设置")
+            tctx.add_class("chip")
+        _clear(self.d_steps)
+        steps = sc.get("steps") or []
+        if not steps:
+            self.d_steps.pack_start(_label("还没有动作块，点击右上角「编辑」添加。", "dim"), False, False, 0)
+        for i, step in enumerate(steps, 1):
+            meta = se.STEP_TYPES.get(step.get("type"), {})
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+            card.get_style_context().add_class("stepcard")
+            num = _label(str(i), "chip", xalign=0.5)
+            num.set_size_request(28, -1)
+            card.pack_start(num, False, False, 0)
+            ico = Gtk.Label(label=meta.get("icon", "•"))
+            ico.get_style_context().add_class("icon-bubble")
+            card.pack_start(ico, False, False, 0)
+            txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            txt.pack_start(_label(meta.get("label", step.get("type", "?")), "step-title"), False, False, 0)
+            sub = _label(se.summarize_step(step), "step-sub", wrap=True, max_chars=52)
+            txt.pack_start(sub, False, False, 0)
+            card.pack_start(txt, True, True, 0)
+            self.d_steps.pack_start(card, False, False, 0)
+            self.d_steps.show_all()
+        self.d_steps.show_all()
+        self._show_last_run(sc)
+        self.stack.set_visible_child_name("detail")
+
+    def _show_last_run(self, sc):
+        buf = self.run_view.get_buffer()
+        res = se.get_last_run()
+        if not res or res.get("shortcut_id") != sc["id"]:
+            buf.set_text("还没有运行记录。\n点击「▶ 运行」立即执行这个快捷指令。")
+            return
+        lines = ["%s %s · %s（%dms）" % ("✓" if res.get("ok") else "✗", res.get("name", ""),
+                                        res.get("started_at", ""), res.get("duration_ms", 0)),
+                 res.get("summary", ""), ""]
+        for st in res.get("steps", []):
+            lines.append("%s [%d] %s" % ("✓" if st.get("ok") else "✗", st.get("index", 0), st.get("label", "")))
+            if st.get("detail"):
+                lines.append("    " + str(st.get("detail")))
+        buf.set_text("\n".join(lines))
+
+    # ------------------------------------------------------------------ run
+    def _ask_inputs(self, sc):
+        prompts = se.count_input_steps(sc)
+        values = []
+        for prompt in prompts:
+            dlg = Gtk.Dialog(title="快捷指令需要输入", transient_for=self, modal=True)
+            dlg.add_button("取消", Gtk.ResponseType.CANCEL)
+            dlg.add_button("确定", Gtk.ResponseType.OK)
+            area = dlg.get_content_area()
+            area.set_spacing(8)
+            for side in ("top", "bottom", "start", "end"):
+                getattr(area, "set_margin_" + side)(14)
+            area.pack_start(_label(prompt, "card-title", wrap=True, max_chars=48), False, False, 0)
+            entry = Gtk.Entry()
+            entry.set_activates_default(True)
+            area.pack_start(entry, False, False, 0)
+            dlg.set_default_response(Gtk.ResponseType.OK)
+            dlg.show_all()
+            resp = dlg.run()
+            val = entry.get_text()
+            dlg.destroy()
+            if resp != Gtk.ResponseType.OK:
+                return None
+            values.append(val)
+        return values
+
+    def run_selected(self):
+        if self._running:
+            return
+        sc = self.current_shortcut()
+        if not sc:
+            return
+        inputs = self._ask_inputs(sc)
+        if inputs is None:
+            return
+        self._running = True
+        self.btn_run.set_sensitive(False)
+        self.run_view.get_buffer().set_text("▶ 正在运行 %s …\n" % sc["name"])
+        self.set_status("正在运行: %s" % sc["name"])
+
+        def log_cb(line):
+            GLib.idle_add(self._append_log, line + "\n")
+
+        def worker():
+            res = se.run_shortcut(sc, inputs=inputs, log_cb=log_cb)
+            GLib.idle_add(self._run_done, res)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _append_log(self, text):
+        buf = self.run_view.get_buffer()
+        end = buf.get_end_iter()
+        buf.insert(end, text)
+        # 滚动到底部
+        try:
+            mark = buf.create_mark(None, buf.get_end_iter(), False)
+            self.run_view.scroll_mark_onscreen(mark)
+            buf.delete_mark(mark)
+        except Exception:  # noqa: BLE001
+            pass
+        return False
+
+    def _run_done(self, res):
+        self._running = False
+        self.btn_run.set_sensitive(True)
+        self.set_status(("✓ " if res.get("ok") else "✗ ") + res.get("summary", "运行结束"))
+        sc = self.current_shortcut()
+        if sc and res.get("shortcut_id") == sc["id"]:
+            buf = self.run_view.get_buffer()
+            buf.set_text("")  # reload structured last run
+            self._show_last_run(sc)
+        return False
+
+    # ------------------------------------------------------------------ edit
+    def start_new(self):
+        base = {"id": "", "name": "", "description": "", "icon": "⌘", "color": "#0A84FF",
+                "trigger": {"hotkey": ""}, "steps": [se.default_step("notify")]}
+        self._open_editor(base, "新建快捷指令")
+
+    def start_edit(self):
+        sc = self.current_shortcut()
+        if not sc:
+            return
+        self._open_editor(copy.deepcopy(sc), "编辑快捷指令")
+
+    def _open_editor(self, data, title):
+        self.edit_data = data
+        self.editing_id = data.get("id") or None
+        self.editor_title.set_text(title)
+        self.e_name.set_text(data.get("name", ""))
+        self.e_desc.set_text(data.get("description", ""))
+        self.e_icon.set_text(data.get("icon", "⌘"))
+        self.e_color.set_text(data.get("color", "#0A84FF"))
+        self._build_editor_rows()
+        self.stack.set_visible_child_name("editor")
+
+    def _build_editor_rows(self):
+        _clear(self.e_steps_box)
+        self.step_rows = []
+        steps = self.edit_data.get("steps", []) if self.edit_data else []
+        if not steps:
+            self.e_steps_box.pack_start(_label("还没有动作块，从上方选择类型后点「添加动作块」。", "dim"), False, False, 0)
+        for idx, step in enumerate(steps):
+            stype = step.get("type")
+            meta = se.STEP_TYPES.get(stype)
+            if not meta:
+                continue
+            row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            row.get_style_context().add_class("stepcard")
+            row.get_style_context().add_class("editing")
+            rhead = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            num = _label(str(idx + 1), "chip", xalign=0.5)
+            rhead.pack_start(num, False, False, 0)
+            rhead.pack_start(_label("%s %s" % (meta.get("icon", "•"), meta.get("label", stype)), "step-title"), True, True, 0)
+            for label, cb, tip in (("↑", lambda _b, i=idx: self._move_step(i, -1), "上移"),
+                                   ("↓", lambda _b, i=idx: self._move_step(i, 1), "下移"),
+                                   ("✕", lambda _b, i=idx: self._delete_step(i), "删除")):
+                b = Gtk.Button(label=label)
+                b.get_style_context().add_class("stepbtn")
+                b.set_tooltip_text(tip)
+                b.connect("clicked", cb)
+                rhead.pack_end(b, False, False, 0)
+            row.pack_start(rhead, False, False, 0)
+            widgets = {}
+            params = step.get("params") if isinstance(step.get("params"), dict) else {}
+            fields = meta.get("fields") or []
+            if not fields:
+                row.pack_start(_label("这个动作块无需参数。", "dim"), False, False, 0)
+            for f in fields:
+                frow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+                fl = _label(f["label"], "step-sub")
+                fl.set_size_request(180, -1)
+                frow.pack_start(fl, False, False, 0)
+                cur = params.get(f["key"], f.get("default", ""))
+                if f["kind"] == "choice":
+                    combo = Gtk.ComboBoxText()
+                    choices = f.get("choices") or []
+                    ids = []
+                    for val, text in choices:
+                        combo.append(val, text)
+                        ids.append(val)
+                    if cur not in ids and ids:
+                        cur = ids[0]
+                    combo.set_active_id(str(cur))
+                    combo.set_hexpand(True)
+                    frow.pack_start(combo, True, True, 0)
+                    widgets[f["key"]] = ("choice", combo)
+                else:
+                    entry = Gtk.Entry()
+                    entry.set_text(str(cur))
+                    entry.set_placeholder_text(f.get("placeholder", ""))
+                    entry.set_hexpand(True)
+                    frow.pack_start(entry, True, True, 0)
+                    widgets[f["key"]] = ("text", entry)
+                row.pack_start(frow, False, False, 0)
+            self.e_steps_box.pack_start(row, False, False, 0)
+            self.step_rows.append({"step": step, "widgets": widgets})
+        self.e_steps_box.show_all()
+
+    def _sync_editor_steps(self):
+        if not self.edit_data:
+            return
+        for i, row in enumerate(self.step_rows):
+            if i >= len(self.edit_data.get("steps", [])):
+                break
+            step = self.edit_data["steps"][i]
+            params = step.setdefault("params", {})
+            for key, (kind, widget) in row.get("widgets", {}).items():
+                if kind == "choice":
+                    val = widget.get_active_id()
+                    if val is not None:
+                        params[key] = val
+                else:
+                    params[key] = widget.get_text()
+
+    def on_add_step(self):
+        self._sync_editor_steps()
+        stype = self.add_combo.get_active_id() or "notify"
+        try:
+            step = se.default_step(stype)
+        except Exception as exc:  # noqa: BLE001
+            self.set_status("添加失败: %s" % exc)
+            return
+        self.edit_data.setdefault("steps", []).append(step)
+        self._build_editor_rows()
+
+    def _move_step(self, idx, delta):
+        self._sync_editor_steps()
+        steps = self.edit_data.get("steps", [])
+        j = idx + delta
+        if j < 0 or j >= len(steps):
+            return
+        steps[idx], steps[j] = steps[j], steps[idx]
+        self._build_editor_rows()
+
+    def _delete_step(self, idx):
+        self._sync_editor_steps()
+        steps = self.edit_data.get("steps", [])
+        if 0 <= idx < len(steps):
+            steps.pop(idx)
+        self._build_editor_rows()
+
+    def save_edit(self):
+        if not self.edit_data:
+            return
+        self._sync_editor_steps()
+        name = self.e_name.get_text().strip()
+        if not name:
+            self.set_status("请填写快捷指令名称")
+            self.e_name.grab_focus()
+            return
+        data = copy.deepcopy(self.edit_data)
+        data["name"] = name
+        data["description"] = self.e_desc.get_text().strip()
+        data["icon"] = (self.e_icon.get_text().strip() or "⌘")[:4]
+        color = self.e_color.get_text().strip()
+        data["color"] = color if color.startswith("#") and len(color) in (4, 7) else "#0A84FF"
+        if not data.get("id"):
+            base = se.slugify(name)
+            existing = {s["id"] for s in se.get_shortcuts()}
+            cid = base
+            n = 2
+            while cid in existing:
+                cid = "%s-%d" % (base, n)
+                n += 1
+            data["id"] = cid
+        data.setdefault("trigger", {}).setdefault("hotkey", "")
+        try:
+            se.save_shortcut(data)
+        except Exception as exc:  # noqa: BLE001
+            self.set_status("保存失败: %s" % exc)
+            return
+        self.selected_id = data["id"]
+        self.editing_id = None
+        self.edit_data = None
+        self.reload()
+        self.set_status("已保存快捷指令: %s" % name)
+
+    def cancel_edit(self):
+        self.edit_data = None
+        self.editing_id = None
+        if self.current_shortcut():
+            self.render_detail()
+        else:
+            self.stack.set_visible_child_name("empty")
+
+    # ------------------------------------------------------------------ hotkey / import / export / delete
+    def on_bind_hotkey(self):
+        sc = self.current_shortcut()
+        if not sc:
+            return
+        old = (sc.get("trigger") or {}).get("hotkey") or ""
+        dlg = Gtk.Dialog(title="绑定全局快捷键", transient_for=self, modal=True)
+        dlg.add_button("取消", Gtk.ResponseType.CANCEL)
+        dlg.add_button("绑定", Gtk.ResponseType.OK)
+        area = dlg.get_content_area()
+        area.set_spacing(8)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(area, "set_margin_" + side)(14)
+        area.pack_start(_label("为「%s」设置全局快捷键" % sc["name"], "card-title"), False, False, 0)
+        entry = Gtk.Entry()
+        entry.set_text(old)
+        entry.set_placeholder_text("<Super><Shift>k")
+        entry.set_activates_default(True)
+        area.pack_start(entry, False, False, 0)
+        area.pack_start(_label("Xfce 语法：<Super> = Win/Cmd，<Primary> = Ctrl，<Alt>，<Shift>；例如 <Super><Shift>1。留空并绑定即可清除。", "dim", wrap=True, max_chars=48), False, False, 0)
+        dlg.set_default_response(Gtk.ResponseType.OK)
+        dlg.show_all()
+        resp = dlg.run()
+        spec = entry.get_text().strip()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK:
+            return
+        try:
+            res = se.bind_hotkey(sc["id"], spec)
+        except Exception as exc:  # noqa: BLE001
+            self.set_status("绑定失败: %s" % exc)
+            return
+        if not res["ok"]:
+            self.set_status("绑定失败：无法写入 Xfce 快捷键")
+            return
+        self.reload()
+        if res["hotkey"]:
+            how = "xfconf 立即生效" if res["method"] == "xfconf" else "XML（重新登录 Xfce 后生效）"
+            self.set_status("已绑定 %s → %s（%s）" % (res["hotkey"], sc["name"], how))
+        else:
+            self.set_status("已清除快捷键绑定")
+
+    def on_import(self):
+        dlg = Gtk.FileChooserDialog(title="导入快捷指令 JSON", transient_for=self, action=Gtk.FileChooserAction.OPEN)
+        dlg.add_button("取消", Gtk.ResponseType.CANCEL)
+        dlg.add_button("导入", Gtk.ResponseType.OK)
+        filt = Gtk.FileFilter()
+        filt.set_name("Augus 快捷指令 (*.json)")
+        filt.add_pattern("*.json")
+        dlg.add_filter(filt)
+        resp = dlg.run()
+        path = dlg.get_filename()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK or not path:
+            return
+        try:
+            total = se.import_shortcuts(path)
+            self.reload()
+            self.set_status("导入成功，当前共 %d 条快捷指令" % total)
+        except Exception as exc:  # noqa: BLE001
+            self.set_status("导入失败: %s" % exc)
+
+    def on_export(self):
+        dlg = Gtk.FileChooserDialog(title="导出快捷指令 JSON", transient_for=self, action=Gtk.FileChooserAction.SAVE)
+        dlg.add_button("取消", Gtk.ResponseType.CANCEL)
+        dlg.add_button("保存", Gtk.ResponseType.OK)
+        dlg.set_current_name("augus-shortcuts.json")
+        dlg.set_do_overwrite_confirmation(True)
+        resp = dlg.run()
+        path = dlg.get_filename()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.OK or not path:
+            return
+        try:
+            data = se.export_shortcuts()
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=1)
+            self.set_status("已导出 %d 条快捷指令 → %s" % (len(data["shortcuts"]), path))
+        except Exception as exc:  # noqa: BLE001
+            self.set_status("导出失败: %s" % exc)
+
+    def on_delete(self):
+        sc = self.current_shortcut()
+        if not sc:
+            return
+        dlg = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.QUESTION,
+                                buttons=Gtk.ButtonsType.YES_NO,
+                                text="删除快捷指令「%s」？" % sc["name"])
+        dlg.format_secondary_text("此操作只删除快捷指令本身，不会删除你的文件或系统设置。")
+        resp = dlg.run()
+        dlg.destroy()
+        if resp != Gtk.ResponseType.YES:
+            return
+        se.delete_shortcut(sc["id"])
+        self.selected_id = None
+        self.reload()
+        self.set_status("已删除快捷指令: %s" % sc["name"])
+
+
+def main():
+    win = ShortcutsWindow()
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

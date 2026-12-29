@@ -1,0 +1,15 @@
+[Unit]
+Description=Augus OS Five-Mode Engine Guard (AC gate + power-loss auto downgrade)
+After=multi-user.target systemd-logind.service
+Before=display-manager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/augus-mode-guard
+Restart=always
+RestartSec=2
+Nice=-5
+# Root 模式为无护栏设计：守护进程只负责电源门禁，不做安全拦截
+
+[Install]
+WantedBy=multi-user.target

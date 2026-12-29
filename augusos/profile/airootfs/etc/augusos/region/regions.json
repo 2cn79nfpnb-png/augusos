@@ -1,0 +1,1727 @@
+{
+ "schema": 1,
+ "version": "1.0.0",
+ "note": "simulated_ip 均为 RFC 5737 文档保留地址（192.0.2.0/24、198.51.100.0/24、203.0.113.0/24），不可在公网路由，仅作为本机模拟画像，绝不是真实公网出口 IP。",
+ "regions": [
+  {
+   "id": "cn-mainland",
+   "code": "CN",
+   "name": "中国大陆",
+   "name_en": "Mainland China",
+   "locale": "zh_CN.UTF-8",
+   "lang": "zh-CN",
+   "currency": "CNY",
+   "currency_symbol": "¥",
+   "date_format": "YYYY年M月D日",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "beijing",
+     "name": "北京",
+     "name_en": "Beijing",
+     "lat": 39.9042,
+     "lng": 116.4074,
+     "timezone": "Asia/Shanghai",
+     "ip": "192.0.2.10"
+    },
+    {
+     "id": "shanghai",
+     "name": "上海",
+     "name_en": "Shanghai",
+     "lat": 31.2304,
+     "lng": 121.4737,
+     "timezone": "Asia/Shanghai",
+     "ip": "192.0.2.11"
+    },
+    {
+     "id": "shenzhen",
+     "name": "深圳",
+     "name_en": "Shenzhen",
+     "lat": 22.5431,
+     "lng": 114.0579,
+     "timezone": "Asia/Shanghai",
+     "ip": "192.0.2.12"
+    },
+    {
+     "id": "guangzhou",
+     "name": "广州",
+     "name_en": "Guangzhou",
+     "lat": 23.1291,
+     "lng": 113.2644,
+     "timezone": "Asia/Shanghai",
+     "ip": "192.0.2.13"
+    }
+   ]
+  },
+  {
+   "id": "hk",
+   "code": "HK",
+   "name": "中国香港",
+   "name_en": "Hong Kong",
+   "locale": "zh_HK.UTF-8",
+   "lang": "zh-HK",
+   "currency": "HKD",
+   "currency_symbol": "HK$",
+   "date_format": "YYYY年M月D日",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "central",
+     "name": "中环",
+     "name_en": "Central",
+     "lat": 22.2819,
+     "lng": 114.1582,
+     "timezone": "Asia/Hong_Kong",
+     "ip": "203.0.113.11"
+    },
+    {
+     "id": "tsim-sha-tsui",
+     "name": "尖沙咀",
+     "name_en": "Tsim Sha Tsui",
+     "lat": 22.2976,
+     "lng": 114.1722,
+     "timezone": "Asia/Hong_Kong",
+     "ip": "203.0.113.12"
+    },
+    {
+     "id": "mong-kok",
+     "name": "旺角",
+     "name_en": "Mong Kok",
+     "lat": 22.3193,
+     "lng": 114.1694,
+     "timezone": "Asia/Hong_Kong",
+     "ip": "203.0.113.13"
+    },
+    {
+     "id": "sha-tin",
+     "name": "沙田",
+     "name_en": "Sha Tin",
+     "lat": 22.3872,
+     "lng": 114.1953,
+     "timezone": "Asia/Hong_Kong",
+     "ip": "203.0.113.14"
+    },
+    {
+     "id": "tsuen-wan",
+     "name": "荃湾",
+     "name_en": "Tsuen Wan",
+     "lat": 22.3714,
+     "lng": 114.1135,
+     "timezone": "Asia/Hong_Kong",
+     "ip": "203.0.113.15"
+    }
+   ]
+  },
+  {
+   "id": "us",
+   "code": "US",
+   "name": "美国",
+   "name_en": "United States",
+   "locale": "en_US.UTF-8",
+   "lang": "en-US",
+   "currency": "USD",
+   "currency_symbol": "$",
+   "date_format": "M/D/YYYY",
+   "measure": "imperial",
+   "cities": [
+    {
+     "id": "new-york",
+     "name": "纽约",
+     "name_en": "New York",
+     "lat": 40.7128,
+     "lng": -74.006,
+     "timezone": "America/New_York",
+     "ip": "198.51.100.11"
+    },
+    {
+     "id": "los-angeles",
+     "name": "洛杉矶",
+     "name_en": "Los Angeles",
+     "lat": 34.0522,
+     "lng": -118.2437,
+     "timezone": "America/Los_Angeles",
+     "ip": "198.51.100.12"
+    },
+    {
+     "id": "san-francisco",
+     "name": "旧金山",
+     "name_en": "San Francisco",
+     "lat": 37.7749,
+     "lng": -122.4194,
+     "timezone": "America/Los_Angeles",
+     "ip": "198.51.100.13"
+    },
+    {
+     "id": "chicago",
+     "name": "芝加哥",
+     "name_en": "Chicago",
+     "lat": 41.8781,
+     "lng": -87.6298,
+     "timezone": "America/Chicago",
+     "ip": "198.51.100.14"
+    },
+    {
+     "id": "seattle",
+     "name": "西雅图",
+     "name_en": "Seattle",
+     "lat": 47.6062,
+     "lng": -122.3321,
+     "timezone": "America/Los_Angeles",
+     "ip": "198.51.100.15"
+    },
+    {
+     "id": "miami",
+     "name": "迈阿密",
+     "name_en": "Miami",
+     "lat": 25.7617,
+     "lng": -80.1918,
+     "timezone": "America/New_York",
+     "ip": "198.51.100.16"
+    },
+    {
+     "id": "dallas",
+     "name": "达拉斯",
+     "name_en": "Dallas",
+     "lat": 32.7767,
+     "lng": -96.797,
+     "timezone": "America/Chicago",
+     "ip": "198.51.100.17"
+    },
+    {
+     "id": "boston",
+     "name": "波士顿",
+     "name_en": "Boston",
+     "lat": 42.3601,
+     "lng": -71.0589,
+     "timezone": "America/New_York",
+     "ip": "198.51.100.18"
+    },
+    {
+     "id": "washington-dc",
+     "name": "华盛顿特区",
+     "name_en": "Washington, D.C.",
+     "lat": 38.9072,
+     "lng": -77.0369,
+     "timezone": "America/New_York",
+     "ip": "198.51.100.19"
+    },
+    {
+     "id": "honolulu",
+     "name": "檀香山",
+     "name_en": "Honolulu",
+     "lat": 21.3069,
+     "lng": -157.8583,
+     "timezone": "Pacific/Honolulu",
+     "ip": "198.51.100.20"
+    }
+   ]
+  },
+  {
+   "id": "jp",
+   "code": "JP",
+   "name": "日本",
+   "name_en": "Japan",
+   "locale": "ja_JP.UTF-8",
+   "lang": "ja-JP",
+   "currency": "JPY",
+   "currency_symbol": "¥",
+   "date_format": "YYYY年M月D日",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "tokyo",
+     "name": "东京",
+     "name_en": "Tokyo",
+     "lat": 35.6762,
+     "lng": 139.6503,
+     "timezone": "Asia/Tokyo",
+     "ip": "192.0.2.31"
+    },
+    {
+     "id": "osaka",
+     "name": "大阪",
+     "name_en": "Osaka",
+     "lat": 34.6937,
+     "lng": 135.5023,
+     "timezone": "Asia/Tokyo",
+     "ip": "192.0.2.32"
+    },
+    {
+     "id": "kyoto",
+     "name": "京都",
+     "name_en": "Kyoto",
+     "lat": 35.0116,
+     "lng": 135.7681,
+     "timezone": "Asia/Tokyo",
+     "ip": "192.0.2.33"
+    },
+    {
+     "id": "sapporo",
+     "name": "札幌",
+     "name_en": "Sapporo",
+     "lat": 43.0618,
+     "lng": 141.3545,
+     "timezone": "Asia/Tokyo",
+     "ip": "192.0.2.34"
+    },
+    {
+     "id": "fukuoka",
+     "name": "福冈",
+     "name_en": "Fukuoka",
+     "lat": 33.5904,
+     "lng": 130.4017,
+     "timezone": "Asia/Tokyo",
+     "ip": "192.0.2.35"
+    }
+   ]
+  },
+  {
+   "id": "sg",
+   "code": "SG",
+   "name": "新加坡",
+   "name_en": "Singapore",
+   "locale": "en_SG.UTF-8",
+   "lang": "en-SG",
+   "currency": "SGD",
+   "currency_symbol": "S$",
+   "date_format": "D/M/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "singapore",
+     "name": "新加坡",
+     "name_en": "Singapore",
+     "lat": 1.3521,
+     "lng": 103.8198,
+     "timezone": "Asia/Singapore",
+     "ip": "203.0.113.21"
+    }
+   ]
+  },
+  {
+   "id": "gb",
+   "code": "GB",
+   "name": "英国",
+   "name_en": "United Kingdom",
+   "locale": "en_GB.UTF-8",
+   "lang": "en-GB",
+   "currency": "GBP",
+   "currency_symbol": "£",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "london",
+     "name": "伦敦",
+     "name_en": "London",
+     "lat": 51.5074,
+     "lng": -0.1278,
+     "timezone": "Europe/London",
+     "ip": "198.51.100.31"
+    },
+    {
+     "id": "manchester",
+     "name": "曼彻斯特",
+     "name_en": "Manchester",
+     "lat": 53.4808,
+     "lng": -2.2426,
+     "timezone": "Europe/London",
+     "ip": "198.51.100.32"
+    },
+    {
+     "id": "edinburgh",
+     "name": "爱丁堡",
+     "name_en": "Edinburgh",
+     "lat": 55.9533,
+     "lng": -3.1883,
+     "timezone": "Europe/London",
+     "ip": "198.51.100.33"
+    }
+   ]
+  },
+  {
+   "id": "de",
+   "code": "DE",
+   "name": "德国",
+   "name_en": "Germany",
+   "locale": "de_DE.UTF-8",
+   "lang": "de-DE",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "berlin",
+     "name": "柏林",
+     "name_en": "Berlin",
+     "lat": 52.52,
+     "lng": 13.405,
+     "timezone": "Europe/Berlin",
+     "ip": "203.0.113.31"
+    },
+    {
+     "id": "munich",
+     "name": "慕尼黑",
+     "name_en": "Munich",
+     "lat": 48.1351,
+     "lng": 11.582,
+     "timezone": "Europe/Berlin",
+     "ip": "203.0.113.32"
+    },
+    {
+     "id": "frankfurt",
+     "name": "法兰克福",
+     "name_en": "Frankfurt",
+     "lat": 50.1109,
+     "lng": 8.6821,
+     "timezone": "Europe/Berlin",
+     "ip": "203.0.113.33"
+    },
+    {
+     "id": "hamburg",
+     "name": "汉堡",
+     "name_en": "Hamburg",
+     "lat": 53.5511,
+     "lng": 9.9937,
+     "timezone": "Europe/Berlin",
+     "ip": "203.0.113.34"
+    }
+   ]
+  },
+  {
+   "id": "fr",
+   "code": "FR",
+   "name": "法国",
+   "name_en": "France",
+   "locale": "fr_FR.UTF-8",
+   "lang": "fr-FR",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "paris",
+     "name": "巴黎",
+     "name_en": "Paris",
+     "lat": 48.8566,
+     "lng": 2.3522,
+     "timezone": "Europe/Paris",
+     "ip": "192.0.2.41"
+    },
+    {
+     "id": "lyon",
+     "name": "里昂",
+     "name_en": "Lyon",
+     "lat": 45.764,
+     "lng": 4.8357,
+     "timezone": "Europe/Paris",
+     "ip": "192.0.2.42"
+    },
+    {
+     "id": "marseille",
+     "name": "马赛",
+     "name_en": "Marseille",
+     "lat": 43.2965,
+     "lng": 5.3698,
+     "timezone": "Europe/Paris",
+     "ip": "192.0.2.43"
+    }
+   ]
+  },
+  {
+   "id": "ca",
+   "code": "CA",
+   "name": "加拿大",
+   "name_en": "Canada",
+   "locale": "en_CA.UTF-8",
+   "lang": "en-CA",
+   "currency": "CAD",
+   "currency_symbol": "C$",
+   "date_format": "YYYY-MM-DD",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "toronto",
+     "name": "多伦多",
+     "name_en": "Toronto",
+     "lat": 43.6532,
+     "lng": -79.3832,
+     "timezone": "America/Toronto",
+     "ip": "198.51.100.41"
+    },
+    {
+     "id": "vancouver",
+     "name": "温哥华",
+     "name_en": "Vancouver",
+     "lat": 49.2827,
+     "lng": -123.1207,
+     "timezone": "America/Vancouver",
+     "ip": "198.51.100.42"
+    },
+    {
+     "id": "montreal",
+     "name": "蒙特利尔",
+     "name_en": "Montreal",
+     "lat": 45.5017,
+     "lng": -73.5673,
+     "timezone": "America/Toronto",
+     "ip": "198.51.100.43"
+    }
+   ]
+  },
+  {
+   "id": "au",
+   "code": "AU",
+   "name": "澳大利亚",
+   "name_en": "Australia",
+   "locale": "en_AU.UTF-8",
+   "lang": "en-AU",
+   "currency": "AUD",
+   "currency_symbol": "A$",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "sydney",
+     "name": "悉尼",
+     "name_en": "Sydney",
+     "lat": -33.8688,
+     "lng": 151.2093,
+     "timezone": "Australia/Sydney",
+     "ip": "203.0.113.41"
+    },
+    {
+     "id": "melbourne",
+     "name": "墨尔本",
+     "name_en": "Melbourne",
+     "lat": -37.8136,
+     "lng": 144.9631,
+     "timezone": "Australia/Melbourne",
+     "ip": "203.0.113.42"
+    },
+    {
+     "id": "brisbane",
+     "name": "布里斯班",
+     "name_en": "Brisbane",
+     "lat": -27.4698,
+     "lng": 153.0251,
+     "timezone": "Australia/Brisbane",
+     "ip": "203.0.113.43"
+    },
+    {
+     "id": "perth",
+     "name": "珀斯",
+     "name_en": "Perth",
+     "lat": -31.9505,
+     "lng": 115.8605,
+     "timezone": "Australia/Perth",
+     "ip": "203.0.113.44"
+    }
+   ]
+  },
+  {
+   "id": "kr",
+   "code": "KR",
+   "name": "韩国",
+   "name_en": "South Korea",
+   "locale": "ko_KR.UTF-8",
+   "lang": "ko-KR",
+   "currency": "KRW",
+   "currency_symbol": "₩",
+   "date_format": "YYYY년 M월 D일",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "seoul",
+     "name": "首尔",
+     "name_en": "Seoul",
+     "lat": 37.5665,
+     "lng": 126.978,
+     "timezone": "Asia/Seoul",
+     "ip": "192.0.2.51"
+    },
+    {
+     "id": "busan",
+     "name": "釜山",
+     "name_en": "Busan",
+     "lat": 35.1796,
+     "lng": 129.0756,
+     "timezone": "Asia/Seoul",
+     "ip": "192.0.2.52"
+    },
+    {
+     "id": "incheon",
+     "name": "仁川",
+     "name_en": "Incheon",
+     "lat": 37.4563,
+     "lng": 126.7052,
+     "timezone": "Asia/Seoul",
+     "ip": "192.0.2.53"
+    }
+   ]
+  },
+  {
+   "id": "tw",
+   "code": "TW",
+   "name": "中国台湾",
+   "name_en": "Taiwan, China",
+   "locale": "zh_TW.UTF-8",
+   "lang": "zh-TW",
+   "currency": "TWD",
+   "currency_symbol": "NT$",
+   "date_format": "YYYY年M月D日",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "taipei",
+     "name": "台北",
+     "name_en": "Taipei",
+     "lat": 25.033,
+     "lng": 121.5654,
+     "timezone": "Asia/Taipei",
+     "ip": "198.51.100.51"
+    },
+    {
+     "id": "kaohsiung",
+     "name": "高雄",
+     "name_en": "Kaohsiung",
+     "lat": 22.6273,
+     "lng": 120.3014,
+     "timezone": "Asia/Taipei",
+     "ip": "198.51.100.52"
+    },
+    {
+     "id": "taichung",
+     "name": "台中",
+     "name_en": "Taichung",
+     "lat": 24.1477,
+     "lng": 120.6736,
+     "timezone": "Asia/Taipei",
+     "ip": "198.51.100.53"
+    }
+   ]
+  },
+  {
+   "id": "overseas",
+   "code": "XX",
+   "name": "其他海外地区",
+   "name_en": "Other Overseas",
+   "locale": "en_US.UTF-8",
+   "lang": "en-US",
+   "currency": "USD",
+   "currency_symbol": "$",
+   "date_format": "YYYY-MM-DD",
+   "measure": "metric",
+   "base_only": true,
+   "cities": []
+  },
+  {
+   "id": "nl",
+   "code": "NL",
+   "name": "荷兰",
+   "name_en": "Netherlands",
+   "locale": "nl_NL.UTF-8",
+   "lang": "nl-NL",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD-MM-YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "amsterdam",
+     "name": "阿姆斯特丹",
+     "name_en": "Amsterdam",
+     "lat": 52.3676,
+     "lng": 4.9041,
+     "timezone": "Europe/Amsterdam",
+     "ip": "192.0.2.150"
+    },
+    {
+     "id": "rotterdam",
+     "name": "鹿特丹",
+     "name_en": "Rotterdam",
+     "lat": 51.9244,
+     "lng": 4.4777,
+     "timezone": "Europe/Amsterdam",
+     "ip": "192.0.2.151"
+    },
+    {
+     "id": "the-hague",
+     "name": "海牙",
+     "name_en": "The Hague",
+     "lat": 52.0705,
+     "lng": 4.3007,
+     "timezone": "Europe/Amsterdam",
+     "ip": "192.0.2.152"
+    }
+   ]
+  },
+  {
+   "id": "it",
+   "code": "IT",
+   "name": "意大利",
+   "name_en": "Italy",
+   "locale": "it_IT.UTF-8",
+   "lang": "it-IT",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "rome",
+     "name": "罗马",
+     "name_en": "Rome",
+     "lat": 41.9028,
+     "lng": 12.4964,
+     "timezone": "Europe/Rome",
+     "ip": "192.0.2.153"
+    },
+    {
+     "id": "milan",
+     "name": "米兰",
+     "name_en": "Milan",
+     "lat": 45.4642,
+     "lng": 9.19,
+     "timezone": "Europe/Rome",
+     "ip": "192.0.2.154"
+    },
+    {
+     "id": "florence",
+     "name": "佛罗伦萨",
+     "name_en": "Florence",
+     "lat": 43.7696,
+     "lng": 11.2558,
+     "timezone": "Europe/Rome",
+     "ip": "192.0.2.155"
+    }
+   ]
+  },
+  {
+   "id": "es",
+   "code": "ES",
+   "name": "西班牙",
+   "name_en": "Spain",
+   "locale": "es_ES.UTF-8",
+   "lang": "es-ES",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "madrid",
+     "name": "马德里",
+     "name_en": "Madrid",
+     "lat": 40.4168,
+     "lng": -3.7038,
+     "timezone": "Europe/Madrid",
+     "ip": "192.0.2.156"
+    },
+    {
+     "id": "barcelona",
+     "name": "巴塞罗那",
+     "name_en": "Barcelona",
+     "lat": 41.3874,
+     "lng": 2.1686,
+     "timezone": "Europe/Madrid",
+     "ip": "192.0.2.157"
+    },
+    {
+     "id": "valencia",
+     "name": "瓦伦西亚",
+     "name_en": "Valencia",
+     "lat": 39.4699,
+     "lng": -0.3763,
+     "timezone": "Europe/Madrid",
+     "ip": "192.0.2.158"
+    }
+   ]
+  },
+  {
+   "id": "ru",
+   "code": "RU",
+   "name": "俄罗斯",
+   "name_en": "Russia",
+   "locale": "ru_RU.UTF-8",
+   "lang": "ru-RU",
+   "currency": "RUB",
+   "currency_symbol": "₽",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "moscow",
+     "name": "莫斯科",
+     "name_en": "Moscow",
+     "lat": 55.7558,
+     "lng": 37.6173,
+     "timezone": "Europe/Moscow",
+     "ip": "192.0.2.159"
+    },
+    {
+     "id": "saint-petersburg",
+     "name": "圣彼得堡",
+     "name_en": "Saint Petersburg",
+     "lat": 59.9343,
+     "lng": 30.3351,
+     "timezone": "Europe/Moscow",
+     "ip": "192.0.2.160"
+    },
+    {
+     "id": "novosibirsk",
+     "name": "新西伯利亚",
+     "name_en": "Novosibirsk",
+     "lat": 55.0084,
+     "lng": 82.9357,
+     "timezone": "Asia/Novosibirsk",
+     "ip": "192.0.2.161"
+    }
+   ]
+  },
+  {
+   "id": "in",
+   "code": "IN",
+   "name": "印度",
+   "name_en": "India",
+   "locale": "en_IN.UTF-8",
+   "lang": "en-IN",
+   "currency": "INR",
+   "currency_symbol": "₹",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "new-delhi",
+     "name": "新德里",
+     "name_en": "New Delhi",
+     "lat": 28.6139,
+     "lng": 77.209,
+     "timezone": "Asia/Kolkata",
+     "ip": "192.0.2.162"
+    },
+    {
+     "id": "mumbai",
+     "name": "孟买",
+     "name_en": "Mumbai",
+     "lat": 19.076,
+     "lng": 72.8777,
+     "timezone": "Asia/Kolkata",
+     "ip": "192.0.2.163"
+    },
+    {
+     "id": "bengaluru",
+     "name": "班加罗尔",
+     "name_en": "Bengaluru",
+     "lat": 12.9716,
+     "lng": 77.5946,
+     "timezone": "Asia/Kolkata",
+     "ip": "192.0.2.164"
+    }
+   ]
+  },
+  {
+   "id": "br",
+   "code": "BR",
+   "name": "巴西",
+   "name_en": "Brazil",
+   "locale": "pt_BR.UTF-8",
+   "lang": "pt-BR",
+   "currency": "BRL",
+   "currency_symbol": "R$",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "sao-paulo",
+     "name": "圣保罗",
+     "name_en": "Sao Paulo",
+     "lat": -23.5505,
+     "lng": -46.6333,
+     "timezone": "America/Sao_Paulo",
+     "ip": "192.0.2.165"
+    },
+    {
+     "id": "rio-de-janeiro",
+     "name": "里约热内卢",
+     "name_en": "Rio de Janeiro",
+     "lat": -22.9068,
+     "lng": -43.1729,
+     "timezone": "America/Sao_Paulo",
+     "ip": "192.0.2.166"
+    },
+    {
+     "id": "brasilia",
+     "name": "巴西利亚",
+     "name_en": "Brasilia",
+     "lat": -15.7939,
+     "lng": -47.8828,
+     "timezone": "America/Sao_Paulo",
+     "ip": "192.0.2.167"
+    }
+   ]
+  },
+  {
+   "id": "mx",
+   "code": "MX",
+   "name": "墨西哥",
+   "name_en": "Mexico",
+   "locale": "es_MX.UTF-8",
+   "lang": "es-MX",
+   "currency": "MXN",
+   "currency_symbol": "$",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "mexico-city",
+     "name": "墨西哥城",
+     "name_en": "Mexico City",
+     "lat": 19.4326,
+     "lng": -99.1332,
+     "timezone": "America/Mexico_City",
+     "ip": "192.0.2.168"
+    },
+    {
+     "id": "guadalajara",
+     "name": "瓜达拉哈拉",
+     "name_en": "Guadalajara",
+     "lat": 20.6597,
+     "lng": -103.3496,
+     "timezone": "America/Mexico_City",
+     "ip": "192.0.2.169"
+    },
+    {
+     "id": "monterrey",
+     "name": "蒙特雷",
+     "name_en": "Monterrey",
+     "lat": 25.6866,
+     "lng": -100.3161,
+     "timezone": "America/Mexico_City",
+     "ip": "192.0.2.170"
+    }
+   ]
+  },
+  {
+   "id": "tr",
+   "code": "TR",
+   "name": "土耳其",
+   "name_en": "Turkey",
+   "locale": "tr_TR.UTF-8",
+   "lang": "tr-TR",
+   "currency": "TRY",
+   "currency_symbol": "₺",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "istanbul",
+     "name": "伊斯坦布尔",
+     "name_en": "Istanbul",
+     "lat": 41.0082,
+     "lng": 28.9784,
+     "timezone": "Europe/Istanbul",
+     "ip": "192.0.2.171"
+    },
+    {
+     "id": "ankara",
+     "name": "安卡拉",
+     "name_en": "Ankara",
+     "lat": 39.9334,
+     "lng": 32.8597,
+     "timezone": "Europe/Istanbul",
+     "ip": "192.0.2.172"
+    },
+    {
+     "id": "izmir",
+     "name": "伊兹密尔",
+     "name_en": "Izmir",
+     "lat": 38.4237,
+     "lng": 27.1428,
+     "timezone": "Europe/Istanbul",
+     "ip": "192.0.2.173"
+    }
+   ]
+  },
+  {
+   "id": "ae",
+   "code": "AE",
+   "name": "阿联酋",
+   "name_en": "United Arab Emirates",
+   "locale": "ar_AE.UTF-8",
+   "lang": "ar-AE",
+   "currency": "AED",
+   "currency_symbol": "د.إ",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "dubai",
+     "name": "迪拜",
+     "name_en": "Dubai",
+     "lat": 25.2048,
+     "lng": 55.2708,
+     "timezone": "Asia/Dubai",
+     "ip": "192.0.2.174"
+    },
+    {
+     "id": "abu-dhabi",
+     "name": "阿布扎比",
+     "name_en": "Abu Dhabi",
+     "lat": 24.4539,
+     "lng": 54.3773,
+     "timezone": "Asia/Dubai",
+     "ip": "192.0.2.175"
+    }
+   ]
+  },
+  {
+   "id": "th",
+   "code": "TH",
+   "name": "泰国",
+   "name_en": "Thailand",
+   "locale": "th_TH.UTF-8",
+   "lang": "th-TH",
+   "currency": "THB",
+   "currency_symbol": "฿",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "bangkok",
+     "name": "曼谷",
+     "name_en": "Bangkok",
+     "lat": 13.7563,
+     "lng": 100.5018,
+     "timezone": "Asia/Bangkok",
+     "ip": "192.0.2.176"
+    },
+    {
+     "id": "chiang-mai",
+     "name": "清迈",
+     "name_en": "Chiang Mai",
+     "lat": 18.7883,
+     "lng": 98.9853,
+     "timezone": "Asia/Bangkok",
+     "ip": "192.0.2.177"
+    }
+   ]
+  },
+  {
+   "id": "vn",
+   "code": "VN",
+   "name": "越南",
+   "name_en": "Vietnam",
+   "locale": "vi_VN.UTF-8",
+   "lang": "vi-VN",
+   "currency": "VND",
+   "currency_symbol": "₫",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "hanoi",
+     "name": "河内",
+     "name_en": "Hanoi",
+     "lat": 21.0278,
+     "lng": 105.8342,
+     "timezone": "Asia/Ho_Chi_Minh",
+     "ip": "192.0.2.178"
+    },
+    {
+     "id": "ho-chi-minh-city",
+     "name": "胡志明市",
+     "name_en": "Ho Chi Minh City",
+     "lat": 10.8231,
+     "lng": 106.6297,
+     "timezone": "Asia/Ho_Chi_Minh",
+     "ip": "192.0.2.179"
+    }
+   ]
+  },
+  {
+   "id": "my",
+   "code": "MY",
+   "name": "马来西亚",
+   "name_en": "Malaysia",
+   "locale": "ms_MY.UTF-8",
+   "lang": "ms-MY",
+   "currency": "MYR",
+   "currency_symbol": "RM",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "kuala-lumpur",
+     "name": "吉隆坡",
+     "name_en": "Kuala Lumpur",
+     "lat": 3.139,
+     "lng": 101.6869,
+     "timezone": "Asia/Kuala_Lumpur",
+     "ip": "192.0.2.180"
+    },
+    {
+     "id": "penang",
+     "name": "槟城",
+     "name_en": "Penang",
+     "lat": 5.4141,
+     "lng": 100.3288,
+     "timezone": "Asia/Kuala_Lumpur",
+     "ip": "192.0.2.181"
+    }
+   ]
+  },
+  {
+   "id": "id",
+   "code": "ID",
+   "name": "印度尼西亚",
+   "name_en": "Indonesia",
+   "locale": "id_ID.UTF-8",
+   "lang": "id-ID",
+   "currency": "IDR",
+   "currency_symbol": "Rp",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "jakarta",
+     "name": "雅加达",
+     "name_en": "Jakarta",
+     "lat": -6.2088,
+     "lng": 106.8456,
+     "timezone": "Asia/Jakarta",
+     "ip": "192.0.2.182"
+    },
+    {
+     "id": "denpasar",
+     "name": "登巴萨",
+     "name_en": "Denpasar",
+     "lat": -8.6705,
+     "lng": 115.2126,
+     "timezone": "Asia/Makassar",
+     "ip": "192.0.2.183"
+    },
+    {
+     "id": "surabaya",
+     "name": "泗水",
+     "name_en": "Surabaya",
+     "lat": -7.2575,
+     "lng": 112.7521,
+     "timezone": "Asia/Jakarta",
+     "ip": "192.0.2.184"
+    }
+   ]
+  },
+  {
+   "id": "ph",
+   "code": "PH",
+   "name": "菲律宾",
+   "name_en": "Philippines",
+   "locale": "en_PH.UTF-8",
+   "lang": "en-PH",
+   "currency": "PHP",
+   "currency_symbol": "₱",
+   "date_format": "MM/DD/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "manila",
+     "name": "马尼拉",
+     "name_en": "Manila",
+     "lat": 14.5995,
+     "lng": 120.9842,
+     "timezone": "Asia/Manila",
+     "ip": "192.0.2.185"
+    },
+    {
+     "id": "cebu-city",
+     "name": "宿务",
+     "name_en": "Cebu City",
+     "lat": 10.3157,
+     "lng": 123.8854,
+     "timezone": "Asia/Manila",
+     "ip": "192.0.2.186"
+    }
+   ]
+  },
+  {
+   "id": "nz",
+   "code": "NZ",
+   "name": "新西兰",
+   "name_en": "New Zealand",
+   "locale": "en_NZ.UTF-8",
+   "lang": "en-NZ",
+   "currency": "NZD",
+   "currency_symbol": "NZ$",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "auckland",
+     "name": "奥克兰",
+     "name_en": "Auckland",
+     "lat": -36.8485,
+     "lng": 174.7633,
+     "timezone": "Pacific/Auckland",
+     "ip": "192.0.2.187"
+    },
+    {
+     "id": "wellington",
+     "name": "惠灵顿",
+     "name_en": "Wellington",
+     "lat": -41.2866,
+     "lng": 174.7756,
+     "timezone": "Pacific/Auckland",
+     "ip": "192.0.2.188"
+    }
+   ]
+  },
+  {
+   "id": "ie",
+   "code": "IE",
+   "name": "爱尔兰",
+   "name_en": "Ireland",
+   "locale": "en_IE.UTF-8",
+   "lang": "en-IE",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "dublin",
+     "name": "都柏林",
+     "name_en": "Dublin",
+     "lat": 53.3498,
+     "lng": -6.2603,
+     "timezone": "Europe/Dublin",
+     "ip": "192.0.2.189"
+    },
+    {
+     "id": "cork",
+     "name": "科克",
+     "name_en": "Cork",
+     "lat": 51.8985,
+     "lng": -8.4756,
+     "timezone": "Europe/Dublin",
+     "ip": "192.0.2.190"
+    }
+   ]
+  },
+  {
+   "id": "ch",
+   "code": "CH",
+   "name": "瑞士",
+   "name_en": "Switzerland",
+   "locale": "de_CH.UTF-8",
+   "lang": "de-CH",
+   "currency": "CHF",
+   "currency_symbol": "CHF",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "zurich",
+     "name": "苏黎世",
+     "name_en": "Zurich",
+     "lat": 47.3769,
+     "lng": 8.5417,
+     "timezone": "Europe/Zurich",
+     "ip": "192.0.2.191"
+    },
+    {
+     "id": "geneva",
+     "name": "日内瓦",
+     "name_en": "Geneva",
+     "lat": 46.2044,
+     "lng": 6.1432,
+     "timezone": "Europe/Zurich",
+     "ip": "192.0.2.192"
+    }
+   ]
+  },
+  {
+   "id": "se",
+   "code": "SE",
+   "name": "瑞典",
+   "name_en": "Sweden",
+   "locale": "sv_SE.UTF-8",
+   "lang": "sv-SE",
+   "currency": "SEK",
+   "currency_symbol": "kr",
+   "date_format": "YYYY-MM-DD",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "stockholm",
+     "name": "斯德哥尔摩",
+     "name_en": "Stockholm",
+     "lat": 59.3293,
+     "lng": 18.0686,
+     "timezone": "Europe/Stockholm",
+     "ip": "192.0.2.193"
+    },
+    {
+     "id": "gothenburg",
+     "name": "哥德堡",
+     "name_en": "Gothenburg",
+     "lat": 57.7089,
+     "lng": 11.9746,
+     "timezone": "Europe/Stockholm",
+     "ip": "192.0.2.194"
+    }
+   ]
+  },
+  {
+   "id": "no",
+   "code": "NO",
+   "name": "挪威",
+   "name_en": "Norway",
+   "locale": "nb_NO.UTF-8",
+   "lang": "nb-NO",
+   "currency": "NOK",
+   "currency_symbol": "kr",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "oslo",
+     "name": "奥斯陆",
+     "name_en": "Oslo",
+     "lat": 59.9139,
+     "lng": 10.7522,
+     "timezone": "Europe/Oslo",
+     "ip": "192.0.2.195"
+    },
+    {
+     "id": "bergen",
+     "name": "卑尔根",
+     "name_en": "Bergen",
+     "lat": 60.3913,
+     "lng": 5.3221,
+     "timezone": "Europe/Oslo",
+     "ip": "192.0.2.196"
+    }
+   ]
+  },
+  {
+   "id": "pl",
+   "code": "PL",
+   "name": "波兰",
+   "name_en": "Poland",
+   "locale": "pl_PL.UTF-8",
+   "lang": "pl-PL",
+   "currency": "PLN",
+   "currency_symbol": "zł",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "warsaw",
+     "name": "华沙",
+     "name_en": "Warsaw",
+     "lat": 52.2297,
+     "lng": 21.0122,
+     "timezone": "Europe/Warsaw",
+     "ip": "192.0.2.197"
+    },
+    {
+     "id": "krakow",
+     "name": "克拉科夫",
+     "name_en": "Krakow",
+     "lat": 50.0647,
+     "lng": 19.945,
+     "timezone": "Europe/Warsaw",
+     "ip": "192.0.2.198"
+    }
+   ]
+  },
+  {
+   "id": "za",
+   "code": "ZA",
+   "name": "南非",
+   "name_en": "South Africa",
+   "locale": "en_ZA.UTF-8",
+   "lang": "en-ZA",
+   "currency": "ZAR",
+   "currency_symbol": "R",
+   "date_format": "YYYY/MM/DD",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "johannesburg",
+     "name": "约翰内斯堡",
+     "name_en": "Johannesburg",
+     "lat": -26.2041,
+     "lng": 28.0473,
+     "timezone": "Africa/Johannesburg",
+     "ip": "192.0.2.199"
+    },
+    {
+     "id": "cape-town",
+     "name": "开普敦",
+     "name_en": "Cape Town",
+     "lat": -33.9249,
+     "lng": 18.4241,
+     "timezone": "Africa/Johannesburg",
+     "ip": "192.0.2.200"
+    }
+   ]
+  },
+  {
+   "id": "ar",
+   "code": "AR",
+   "name": "阿根廷",
+   "name_en": "Argentina",
+   "locale": "es_AR.UTF-8",
+   "lang": "es-AR",
+   "currency": "ARS",
+   "currency_symbol": "$",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "buenos-aires",
+     "name": "布宜诺斯艾利斯",
+     "name_en": "Buenos Aires",
+     "lat": -34.6037,
+     "lng": -58.3816,
+     "timezone": "America/Argentina/Buenos_Aires",
+     "ip": "192.0.2.201"
+    },
+    {
+     "id": "cordoba",
+     "name": "科尔多瓦",
+     "name_en": "Cordoba",
+     "lat": -31.4201,
+     "lng": -64.1888,
+     "timezone": "America/Argentina/Cordoba",
+     "ip": "192.0.2.202"
+    }
+   ]
+  },
+  {
+   "id": "cl",
+   "code": "CL",
+   "name": "智利",
+   "name_en": "Chile",
+   "locale": "es_CL.UTF-8",
+   "lang": "es-CL",
+   "currency": "CLP",
+   "currency_symbol": "$",
+   "date_format": "DD-MM-YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "santiago",
+     "name": "圣地亚哥",
+     "name_en": "Santiago",
+     "lat": -33.4489,
+     "lng": -70.6693,
+     "timezone": "America/Santiago",
+     "ip": "192.0.2.203"
+    },
+    {
+     "id": "valparaiso",
+     "name": "瓦尔帕莱索",
+     "name_en": "Valparaiso",
+     "lat": -33.0472,
+     "lng": -71.6127,
+     "timezone": "America/Santiago",
+     "ip": "192.0.2.204"
+    }
+   ]
+  },
+  {
+   "id": "eg",
+   "code": "EG",
+   "name": "埃及",
+   "name_en": "Egypt",
+   "locale": "ar_EG.UTF-8",
+   "lang": "ar-EG",
+   "currency": "EGP",
+   "currency_symbol": "£",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "cairo",
+     "name": "开罗",
+     "name_en": "Cairo",
+     "lat": 30.0444,
+     "lng": 31.2357,
+     "timezone": "Africa/Cairo",
+     "ip": "192.0.2.205"
+    },
+    {
+     "id": "alexandria",
+     "name": "亚历山大",
+     "name_en": "Alexandria",
+     "lat": 31.2001,
+     "lng": 29.9187,
+     "timezone": "Africa/Cairo",
+     "ip": "192.0.2.206"
+    }
+   ]
+  },
+  {
+   "id": "il",
+   "code": "IL",
+   "name": "以色列",
+   "name_en": "Israel",
+   "locale": "he_IL.UTF-8",
+   "lang": "he-IL",
+   "currency": "ILS",
+   "currency_symbol": "₪",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "tel-aviv",
+     "name": "特拉维夫",
+     "name_en": "Tel Aviv",
+     "lat": 32.0853,
+     "lng": 34.7818,
+     "timezone": "Asia/Jerusalem",
+     "ip": "192.0.2.207"
+    },
+    {
+     "id": "jerusalem",
+     "name": "耶路撒冷",
+     "name_en": "Jerusalem",
+     "lat": 31.7683,
+     "lng": 35.2137,
+     "timezone": "Asia/Jerusalem",
+     "ip": "192.0.2.208"
+    }
+   ]
+  },
+  {
+   "id": "pt",
+   "code": "PT",
+   "name": "葡萄牙",
+   "name_en": "Portugal",
+   "locale": "pt_PT.UTF-8",
+   "lang": "pt-PT",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "lisbon",
+     "name": "里斯本",
+     "name_en": "Lisbon",
+     "lat": 38.7223,
+     "lng": -9.1393,
+     "timezone": "Europe/Lisbon",
+     "ip": "192.0.2.209"
+    },
+    {
+     "id": "porto",
+     "name": "波尔图",
+     "name_en": "Porto",
+     "lat": 41.1579,
+     "lng": -8.6291,
+     "timezone": "Europe/Lisbon",
+     "ip": "192.0.2.210"
+    }
+   ]
+  },
+  {
+   "id": "gr",
+   "code": "GR",
+   "name": "希腊",
+   "name_en": "Greece",
+   "locale": "el_GR.UTF-8",
+   "lang": "el-GR",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "athens",
+     "name": "雅典",
+     "name_en": "Athens",
+     "lat": 37.9838,
+     "lng": 23.7275,
+     "timezone": "Europe/Athens",
+     "ip": "192.0.2.211"
+    },
+    {
+     "id": "thessaloniki",
+     "name": "塞萨洛尼基",
+     "name_en": "Thessaloniki",
+     "lat": 40.6401,
+     "lng": 22.9444,
+     "timezone": "Europe/Athens",
+     "ip": "192.0.2.212"
+    }
+   ]
+  },
+  {
+   "id": "cz",
+   "code": "CZ",
+   "name": "捷克",
+   "name_en": "Czechia",
+   "locale": "cs_CZ.UTF-8",
+   "lang": "cs-CZ",
+   "currency": "CZK",
+   "currency_symbol": "Kč",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "prague",
+     "name": "布拉格",
+     "name_en": "Prague",
+     "lat": 50.0755,
+     "lng": 14.4378,
+     "timezone": "Europe/Prague",
+     "ip": "192.0.2.213"
+    },
+    {
+     "id": "brno",
+     "name": "布尔诺",
+     "name_en": "Brno",
+     "lat": 49.1951,
+     "lng": 16.6068,
+     "timezone": "Europe/Prague",
+     "ip": "192.0.2.214"
+    }
+   ]
+  },
+  {
+   "id": "at",
+   "code": "AT",
+   "name": "奥地利",
+   "name_en": "Austria",
+   "locale": "de_AT.UTF-8",
+   "lang": "de-AT",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "vienna",
+     "name": "维也纳",
+     "name_en": "Vienna",
+     "lat": 48.2082,
+     "lng": 16.3738,
+     "timezone": "Europe/Vienna",
+     "ip": "192.0.2.215"
+    },
+    {
+     "id": "salzburg",
+     "name": "萨尔茨堡",
+     "name_en": "Salzburg",
+     "lat": 47.8095,
+     "lng": 13.055,
+     "timezone": "Europe/Vienna",
+     "ip": "192.0.2.216"
+    }
+   ]
+  },
+  {
+   "id": "be",
+   "code": "BE",
+   "name": "比利时",
+   "name_en": "Belgium",
+   "locale": "nl_BE.UTF-8",
+   "lang": "nl-BE",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD/MM/YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "brussels",
+     "name": "布鲁塞尔",
+     "name_en": "Brussels",
+     "lat": 50.8503,
+     "lng": 4.3517,
+     "timezone": "Europe/Brussels",
+     "ip": "192.0.2.217"
+    },
+    {
+     "id": "antwerp",
+     "name": "安特卫普",
+     "name_en": "Antwerp",
+     "lat": 51.2194,
+     "lng": 4.4025,
+     "timezone": "Europe/Brussels",
+     "ip": "192.0.2.218"
+    }
+   ]
+  },
+  {
+   "id": "dk",
+   "code": "DK",
+   "name": "丹麦",
+   "name_en": "Denmark",
+   "locale": "da_DK.UTF-8",
+   "lang": "da-DK",
+   "currency": "DKK",
+   "currency_symbol": "kr",
+   "date_format": "DD-MM-YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "copenhagen",
+     "name": "哥本哈根",
+     "name_en": "Copenhagen",
+     "lat": 55.6761,
+     "lng": 12.5683,
+     "timezone": "Europe/Copenhagen",
+     "ip": "192.0.2.219"
+    },
+    {
+     "id": "aarhus",
+     "name": "奥胡斯",
+     "name_en": "Aarhus",
+     "lat": 56.1629,
+     "lng": 10.2039,
+     "timezone": "Europe/Copenhagen",
+     "ip": "192.0.2.220"
+    }
+   ]
+  },
+  {
+   "id": "fi",
+   "code": "FI",
+   "name": "芬兰",
+   "name_en": "Finland",
+   "locale": "fi_FI.UTF-8",
+   "lang": "fi-FI",
+   "currency": "EUR",
+   "currency_symbol": "€",
+   "date_format": "DD.MM.YYYY",
+   "measure": "metric",
+   "cities": [
+    {
+     "id": "helsinki",
+     "name": "赫尔辛基",
+     "name_en": "Helsinki",
+     "lat": 60.1699,
+     "lng": 24.9384,
+     "timezone": "Europe/Helsinki",
+     "ip": "192.0.2.221"
+    },
+    {
+     "id": "tampere",
+     "name": "坦佩雷",
+     "name_en": "Tampere",
+     "lat": 61.4978,
+     "lng": 23.761,
+     "timezone": "Europe/Helsinki",
+     "ip": "192.0.2.222"
+    }
+   ]
+  }
+ ],
+ "updated_at": "2026-12-29"
+}

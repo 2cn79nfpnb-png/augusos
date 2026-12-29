@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Augus OS Dock
+Comment=Plank 玻璃停靠栏
+Exec=/usr/local/bin/augusos-dock-start
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Panel

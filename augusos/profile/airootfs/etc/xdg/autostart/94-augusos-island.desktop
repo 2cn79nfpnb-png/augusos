@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Augus OS Dynamic Island
+Comment=灵动岛：模式 / 帧生成 / 音量 / 状态
+Exec=/usr/local/bin/augus-island
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

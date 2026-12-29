@@ -1,0 +1,187 @@
+Augus OS 27 January · V1.0.0 区域模拟增强与全应用修复说明
+================================================================================
+日期：2026-12-29
+版本策略：版本号永久固定为 V1.0.0，不升级。
+
+一、先讲清边界：为什么不能替代 VPN
+--------------------------------------------------------------------------------
+用户希望本功能成为“不用 VPN、纯软件模拟就能访问其他国家或受限网站”的软件。
+但纯本机软件无法改变公网出口 IP，也无法让远端网站/流媒体看到异地源地址：
+远端服务器看到的 TCP 源地址由运营商分配；伪造不可路由的源地址无法完成 TCP 回程。
+本机软件只能改变本机能读到的地区画像（时区、语言、区域格式、货币、坐标、
+本机定位 API、Firefox Geolocation 配置与本机可见的模拟 IP 画像）。
+若要让远端判定为真实异地，必须使用代理、VPN 或节点；任何“不借助节点/代理
+就能伪装公网 IP”的说法都不成立。本功能不伪造、不宣称具备该能力。
+
+二、区域模拟增强（模块：augus-region / augus-region-gui / region_engine.py）
+--------------------------------------------------------------------------------
+1. 地区目录扩展
+   · 45 个条目、44 个可选地区、121 个城市（另含 overseas 基础地区标记）
+   · 原 12 个地区：中国大陆 4、中国香港 5、美国 10、日本 5、新加坡 1、英国 3、
+     德国 4、法国 3、加拿大 3、澳大利亚 4、韩国 3、中国台湾 3
+   · 新增 32 个地区（各 2~3 城市）：荷兰、意大利、西班牙、俄罗斯、印度、巴西、
+     墨西哥、土耳其、阿联酋、泰国、越南、马来西亚、印度尼西亚、菲律宾、新西兰、
+     爱尔兰、瑞士、瑞典、挪威、波兰、南非、阿根廷、智利、埃及、以色列、葡萄牙、
+     希腊、捷克、奥地利、比利时、丹麦、芬兰
+   · 所有城市时区通过 zoneinfo 校验；121 个模拟 IP 全部为互不重复的 RFC 5737
+     文档保留地址（192.0.2.0/24、198.51.100.0/24、203.0.113.0/24）
+   · 别名解析：uk→gb、usa/america→us、southkorea→kr、uae→ae、hongkong→hk、
+     china/mainland→cn-mainland 等；城市 nyc→new-york、la→los-angeles、
+     sf→san-francisco、bangalore→bengaluru、hcmc→ho-chi-minh-city 等
+   · 修复别名规范化 bug（目标值未做 _norm 导致 nyc/new-york 匹配失败）
+
+2. 引擎修复与新增（usr/local/lib/augusos/region_engine.py）
+   · 修复停止模拟后 Firefox user.js 未清理：stop_simulation 现在写入
+     geo.enabled=false、geo.provider.network.url=""（原实现直接 return，旧配置残留）
+   · 修复 --system 时区无法回滚：state 记录 original_timezone；首次 --system 成功记录
+     原时区，继续 --system 切换不覆盖；不带 --system 切换或 stop 时恢复原时区；
+     优先 timedatectl，失败且 root 时回退 /etc/localtime 软链；失败/非 root 明确标记
+   · 修复运行中切换城市 Mock 服务仍返回旧坐标：后台 serve 改为动态读取最新 state/geo
+     （GeoHandler._current_profile），显式传入 profile 的线程服务保持静态快照；
+     GUI 在运行中切换时同步更新 self._server.profile
+   · 修复停止后台服务不等待：stop_background_server SIGTERM 后最多等 1 秒，超时 SIGKILL；
+     ensure_server 关闭父进程日志 fd
+   · 新增 real_egress_ip() 与 verify(profile, online)：检查 active/env_file/geo_file/
+     browser_prefs/mock_server（真实 HTTP 请求 /v1/geolocate 校验坐标）；--online
+     查询真实公网出口 IP 并明确判定“与模拟文档地址不同是预期结果”
+
+3. CLI（usr/local/bin/augus-region）
+   · 新增 env [--json]、verify|check [--online] [--json]、run|exec [--no-server] -- <命令>
+   · run 使用 child_env 注入 TZ/LANG/locale/AUGUS_* 后 os.execvpe，找不到命令返回 127
+   · 修复 origin 改回中国大陆自动停止时 --json 未输出 JSON 的问题，并停止后台服务
+   · use --system 输出系统时区是否真正切换成功；gui 支持本地同目录/环境变量回退
+   · 命令中心：augus region ...；augus help 列出 verify/run/44 可选地区 121 城市
+
+4. 图形界面（usr/local/bin/augus-region-gui）
+   · 修复已生效档案与界面下拉不一致：refresh_all 恢复/同步 region_combo/city_combo
+   · 运行中切换目标时更新线程服务 profile，保证 /v1/geolocate 返回新城市坐标
+   · 新增「运行本机验证」按钮，逐项输出 verify 结果
+   · 停止/基础地区切回中国大陆时清理本机/后台 Mock 服务
+
+5. 全应用集成
+   · augus-hub：副标题加入区域模拟/快捷指令；新增第二行应用快捷入口（区域模拟、
+     快捷指令、快速使用、Spotlight）；页脚版本 V1.0.0
+   · augus-spotlight：新增打开区域模拟/快捷指令/快速使用的系统动作；设置
+     WMClass augus-spotlight/AugusOS-Spotlight；更新搜索占位提示
+   · augusos-spotlight.desktop：补齐 Icon=augusos、中文名、Comment[zh_CN]、
+     Keywords、StartupNotify、StartupWMClass
+   · augusos-welcome：新增区域模拟/快捷指令/快速使用 3 张卡片（3×3），窗口 1040×760
+   · augus status：新增「版本 Augus OS 27 January · V1.0.0」行
+
+三、全应用审计发现并修复的严重缺陷
+--------------------------------------------------------------------------------
+1. augus-island 与 augus-spotlight 的 CSS 加载：
+      css.load_from_data(b"""...""".encode())
+   b"""...""" 在 Python 3 已是 bytes，再次 .encode() 必然抛
+   AttributeError: 'bytes' object has no attribute 'encode'，导致灵动岛与 Spotlight
+   在真实 GTK3 启动时直接崩溃。已改为直接传 bytes（去掉 .encode()）。
+2. augus-region-gui 旧版重启后目标下拉显示默认城市而非当前生效档案；运行中切换城市
+   仍返回旧城市坐标；停止模拟后 Firefox user.js 残留旧模拟配置。
+3. augus-region 旧版 --system 只改系统时区但不恢复，且运行中切换城市后台服务不刷新。
+4. augusos-spotlight.desktop 缺少图标、中文名、关键词、StartupWMClass 等字段。
+5. augus status 缺少版本行；Hub/欢迎中心缺少区域模拟等新应用入口。
+6. 上一轮为什么很快：上一轮主体代码已在更早轮次写好（region_engine、CLI、GUI 初版），
+   最后一轮只做了版本号批量替换、文档补充、一次 GUI stub 测试与打包，没有重新审计
+   所有应用；这一轮逐项审查了所有 GUI/CLI 的初始化与实际行为，才发现上述 CSS 崩溃、
+   时区回滚、动态服务、下拉同步、desktop 缺字段等问题并修复。
+
+四、验证记录（云电脑宿主，无真实 X11 / Gtk typelib）
+--------------------------------------------------------------------------------
+· py_compile 全 Python 脚本通过；bash -n 全 shell 脚本通过
+· 目录校验：45 条目 / 44 可选地区 / 121 城市 / 121 个唯一 IP / 全部 timezone 合法
+· CLI 隔离测试：
+    - origin=cn-mainland 拒绝模拟，退出码 2
+    - origin=hk 后 use us nyc（别名）成功 → 纽约；use us la → 洛杉矶
+    - origin=hk 后 use us los-angeles 启动后台服务；运行中 use jp tokyo 后
+      GET /geo 与 /v1/geolocate 立即返回东京坐标（动态服务）
+    - verify 六项通过（active/env_file/geo_file/browser_prefs/mock_server/system_timezone）
+    - verify --online 返回真实出口 IP 并说明与模拟文档地址不同是预期
+    - run --no-server -- python3 -c 正确注入 AUGUS_REGION_CITY=东京/TZ=Asia/Tokyo
+    - env --json 输出 enabled/region/city/TZ/模拟 IP 等
+    - off 后 /geo 返回 404、user.js 改为 geo.enabled=false、--stop-server 端口关闭
+    - --system 时区状态机用 mock 验证：首次记录原时区、继续 --system 不覆盖、
+      不带 --system 切换恢复、stop 恢复、失败路径不标记
+· GTK stub 无头测试：
+    - region-gui：门禁切换/城市联动/预览/开始停止/服务起停通过；
+      运行中切换到洛杉矶后 /v1/geolocate 返回洛杉矶坐标；新窗口恢复下拉；
+      「运行本机验证」日志全部通过
+    - augus-hub、augusos-welcome、augus-spotlight、augus-shortcuts-gui、
+      augus-quickuse-gui、augus-region-gui、augus-island 全部导入或实例化通过
+    - Spotlight search_system 可命中区域模拟/快捷指令/快速使用；计算器 2+3*4=14
+· 尚未验证：真实 Xfce/X11 会话渲染与人工点验、真实 Firefox 实机访问、ISO 重新构建
+  （旧构建进程仍卡在 papirus-icon-theme dpkg 解包，out/ 暂无 ISO）
+
+五、首次启动设置向导与 AI 助手配置（本轮新增）
+--------------------------------------------------------------------------------
+1. usr/local/bin/augus-setup（GTK3，WMClass AugusOS-Setup，1040×740）
+   · 7 个 Stack 页面：welcome → language → region → ai → mode → license → finish；
+     左侧 6 步进度栏，底部上一步/下一步。
+   · 第 1 步 语言：zh_CN / en_US，写 ~/.config/augusos/locale.conf；仅 root 时调用
+     update-locale，否则完成页提示 sudo update-locale LANG=…。
+   · 第 2 步 国家与地区：读取 region_engine 44 个可选地区（排除 overseas），显示代表城市、
+     时区、locale、货币、城市数；set_origin 写入基础地区；中国大陆说明不启用区域模拟，
+     非大陆说明可在 Augus 区域模拟选城市且不改变公网出口 IP、不能替代 VPN。
+   · 第 3 步 AI 智能助手：Switch 默认关闭（暂不使用，不改 OpenCode 配置）；打开后填
+     API Key（Gtk.Entry 隐藏输入）、Base URL（默认 https://api.openai.com/v1）、模型
+     （默认 gpt-4o-mini）；打开但无 Key 且此前未启用则阻止下一步并提示；已启用后重跑
+     向导可留空 Key，由 augus-ai --keep-existing-key 沿用旧密钥；关闭开关调用
+     augus-ai disable 恢复启用前配置。
+   · 第 4 步 默认模式：work/game/studio/root/server 及说明；调用 augus-mode default；
+     失败尝试 pkexec，仍失败在完成页提示 sudo augus-mode default <模式>。
+   · 第 5 步 用户许可：滚动 TextView 展示完整协议；Switch 必须打开才能继续；写
+     license-accepted.json（version/accepted/accepted_at/license_sha256）与 setup.json；
+     重跑向导不预勾选。
+   · 第 6 步 完成页：设置摘要 + 应用结果 + 开源地址 + 9 类内置软件清单 + 教程路径；
+     点击完成写 first-run-done/setup-complete、关闭窗口并打开欢迎中心。
+   · 开源地址：从 /etc/augusos/about.json 的 open_source_url 或 AUGUS_OPEN_SOURCE_URL
+     读取；当前 about.json 已填 https://github.com/2cn79nfpnb-png/augusos；缺配置时显示
+     “尚未发布”，不编造链接。
+   · CLI：--show-state / --reset / --print-tutorial 在无 GTK 环境也可用；无 GTK 时启动
+     图形界面会给出明确错误。
+2. usr/local/bin/augus-ai
+   · status [--json]、enable [--api-key|AUGUS_AI_API_KEY] [--base-url] [--model]
+     [--keep-existing-key]、disable、test [--online]。
+   · 首次启用前备份 ~/.config/opencode/opencode.json 为 .pre-augus-ai.bak（600）；
+     在原 JSON 增加 provider "augus"（@ai-sdk/openai-compatible、name "Augus AI 助手"、
+     options.baseURL/apiKey、models[model]），顶层 model=augus/<model>；原子写入并 600。
+   · ai.json 只记录 enabled/provider/base_url/model/api_key_configured/backup，不含明文
+     Key；status/test 不回显完整 Key（test 仅首 3 位+末 4 位掩码）；disable 恢复备份并删除。
+3. 集成
+   · augusos-session-init：无 first-run-done 且无 setup-complete 时延迟 3 秒启动
+     augus-setup --first-run；仅当 augus-setup 缺失才回退旧欢迎中心流程。
+   · augusos-setup.desktop（设置菜单「Augus 初始设置」）；augus 新增 setup/ai 子命令与 help。
+   · /etc/augusos/about.json；README 1.5.7、内置应用表、首次开机步骤、现状说明；
+     目标书 2.11/交付物 33-35/M25-M26/验收项；教程 AugusOS_安装后设置教程.txt
+     （同时安装到 usr/share/doc/augusos/，含六步说明、文件写入、API 示例、模式表、
+     许可全文、开源地址如实说明、内置软件清单、常见问题与诚实边界）。
+
+验证记录（新增）
+· augus-ai 隔离实测：无 Key 启用 rc=2；带 env Key 启用成功，model=augus/<模型>，
+  opencode.json 权限 600；--keep-existing-key 更新 baseURL/model 并保留旧 Key；
+  test 通过；disable 精确恢复原配置并删除备份；ai.json 不含明文 Key。
+· augus-setup GTK stub 测试：7 页顺序；44 地区；选择 us 详情正确；AI 开关打开但无 Key
+  停留并提示；填 Key 后进入下一步；mode=root 文案；未开许可开关停留；同意后写
+  locale.conf/setup.json/license-accepted.json/mode.conf/opencode provider augus/ai.json；
+  完成页含摘要/结果/开源地址/9 类软件/教程；点击完成写两标记。重跑向导恢复已存
+  hk/AI 开/base/model、Key 置空；AI 留空更新 base/model 保留旧 Key；关闭 AI 恢复原始
+  OpenCode 配置并删除备份；切回 cn-mainland 正常；mode=server 写入。
+· augus setup --show-state / augus ai status / augus help 新子命令 / --print-tutorial
+  在无 GTK 宿主验证通过。
+· 仍未验证：真实 Xfce/X11 窗口渲染与人工点验、pkexec 授权框、真实 API 联网、ISO 构建。
+
+六、打包说明
+--------------------------------------------------------------------------------
+本 tar 包为 V1.0.0 文本源码包（文件数以打包结果为准）：包含 profile/airootfs 下脚本、
+库、配置、desktop/dock 与区域目录/引擎/GUI、packages.jammy、构建脚本、README.md、
+AugusOS_开发目标_四模式与灵动岛.txt 与本说明；按此前惯例不含 206MB 的 opencode
+二进制、壁纸与大尺寸图标（仍保留在 augusos/profile/airootfs 中）。
+解包合入时请保持 augus-region / augus-region-gui 的 755 执行权限。
+版本号固定 V1.0.0，不再升级。
+
+七、开源发布记录
+--------------------------------------------------------------------------------
+· 2026-12-29 创建 GitHub 公开仓库 https://github.com/2cn79nfpnb-png/augusos 并推送
+  V1.0.0 源码；根 LICENSE 为 GPL-2.0（项目自有脚本/主题/配置）。
+· 公开仓库仅含文本源码、README、目标书、教程、V1.0.0 说明与 LICENSE；明确排除
+  206MB opencode 二进制、壁纸、大图标、含 API Key 的 etc/skel/.config/opencode/opencode.json。
+· about.json / 教程 / 完成页统一显示该地址。

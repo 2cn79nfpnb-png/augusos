@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+# Augus OS 27 January —— 模式守护进程 augus-mode-guard
+# 职责: 1) 开机应用默认模式  2) 巡检电源：Game / Studio 在电池供电时 1 秒内降级回 Work
+#       3) 把电源/模式状态写入 /run/augusos/mode/guard.json 供灵动岛读取
+# Root 模式无过期计时（按用户要求：无护栏、auto_expire=0）。
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+STATE_DIR = "/run/augusos/mode"
+CURRENT = os.path.join(STATE_DIR, "current")
+MODE_BIN = "/usr/local/bin/augus-mode"
+INTERVAL = 1.0
+
+
+def read_current():
+    try:
+        return open(CURRENT).read().strip()
+    except OSError:
+        return "work"
+
+
+def ac_online():
+    batteries, acs = [], []
+    for name in os.listdir("/sys/class/power_supply") if os.path.isdir("/sys/class/power_supply") else []:
+        p = os.path.join("/sys/class/power_supply", name)
+        try:
+            typ = open(os.path.join(p, "type")).read().strip()
+        except OSError:
+            continue
+        if typ == "Battery":
+            batteries.append(p)
+        elif typ in ("Mains", "USB", "USB_C", "Wireless"):
+            try:
+                acs.append(open(os.path.join(p, "online")).read().strip() == "1")
+            except OSError:
+                pass
+    if not batteries:
+        return True
+    return any(acs)
+
+
+def write_guard(mode, ac, note=""):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = os.path.join(STATE_DIR, "guard.json.tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"mode": mode, "ac_online": ac, "note": note,
+                   "updated_at": time.strftime("%Y-%m-%d %H:%M:%S")},
+                  f, ensure_ascii=False)
+    os.replace(tmp, os.path.join(STATE_DIR, "guard.json"))
+
+
+def notify(msg):
+    for cmd in (["notify-send", "-a", "Augus OS", "-u", "critical", "Augus OS 模式", msg],
+                ["wall", msg]):
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            continue
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--once", action="store_true", help="只巡检一次（测试用）")
+    ap.add_argument("--no-boot", action="store_true")
+    args = ap.parse_args()
+    running = {"stop": False}
+
+    def _stop(*_):
+        running["stop"] = True
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+    if not args.no_boot:
+        try:
+            subprocess.run([MODE_BIN, "boot"], timeout=30,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+    last_guard_key = None
+    last_guard_write = 0.0
+    while not running["stop"]:
+        mode = read_current()
+        ac = ac_online()
+        note = ""
+        if mode in ("game", "studio") and not ac:
+            try:
+                subprocess.run([MODE_BIN, "set", "work", "--force"], timeout=20,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+            note = "电源已断开：已自动从 %s 切回 Work 工作模式" % mode
+            mode = read_current()
+            notify(note)
+            try:
+                with open(os.path.join(STATE_DIR, "notice"), "w", encoding="utf-8") as f:
+                    f.write("%d\t%s\n" % (int(time.time()), note))
+            except OSError:
+                pass
+        key = (mode, ac, note)
+        now = time.time()
+        # 状态不变时只每 30 秒写一次心跳，避免每秒唤醒写盘
+        if key != last_guard_key or now - last_guard_write >= 30.0:
+            write_guard(mode, ac, note)
+            last_guard_key = key
+            last_guard_write = now
+        if args.once:
+            break
+        time.sleep(INTERVAL)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

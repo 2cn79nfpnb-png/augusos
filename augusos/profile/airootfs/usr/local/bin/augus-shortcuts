@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus 快捷指令 CLI —— 列出 / 运行 / 导入导出 / 绑定快捷键。"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+LIB = os.environ.get("AUGUS_LIB_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "augusos")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+import shortcuts_engine as se  # noqa: E402
+
+VERSION = "V1.0.0"
+
+
+def _print_shortcut_line(sc):
+    steps = len(sc.get("steps", []))
+    hot = (sc.get("trigger") or {}).get("hotkey") or "—"
+    print("  %-4s %-14s %-22s 步骤 %-2d 热键 %-18s %s" % (
+        sc.get("icon", "⌘"), sc["id"], sc["name"], steps, hot, sc.get("description", "")))
+
+
+def cmd_list(args):
+    items = se.get_shortcuts()
+    if args.json:
+        print(json.dumps(items, ensure_ascii=False, indent=1))
+        return 0
+    print("Augus 快捷指令（%d 条）" % len(items))
+    for sc in items:
+        _print_shortcut_line(sc)
+    return 0
+
+
+def cmd_show(args):
+    sc = se.find_shortcut(args.ref)
+    if not sc:
+        print("找不到快捷指令: %s" % args.ref, file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(sc, ensure_ascii=False, indent=1))
+        return 0
+    hot = (sc.get("trigger") or {}).get("hotkey") or "未绑定"
+    print("%s %s  [%s]" % (sc.get("icon", "⌘"), sc["name"], sc["id"]))
+    print("说明: %s" % sc.get("description", ""))
+    print("热键: %s" % hot)
+    if not sc.get("steps"):
+        print("（没有步骤）")
+    for i, step in enumerate(sc.get("steps", []), 1):
+        print("  %2d. %-10s %s" % (i, step.get("type", "?"), se.summarize_step(step)))
+    return 0
+
+
+def cmd_run(args):
+    sc = se.find_shortcut(args.ref)
+    if not sc:
+        print("找不到快捷指令: %s" % args.ref, file=sys.stderr)
+        return 1
+    inputs = list(args.input or [])
+    prompts = se.count_input_steps(sc)
+    if len(inputs) < len(prompts):
+        if sys.stdin.isatty():
+            for p in prompts[len(inputs):]:
+                try:
+                    inputs.append(input(p + ": "))
+                except EOFError:
+                    break
+        else:
+            print("提示: 该快捷指令需要 %d 个输入，当前只提供了 %d 个；可用 --input 补充。" % (
+                len(prompts), len(inputs)), file=sys.stderr)
+    log_cb = None if args.json else (lambda line: print(line, flush=True))
+    res = se.run_shortcut(sc, inputs=inputs, dry_run=args.dry_run, log_cb=log_cb)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    else:
+        print(("✓ " if res.get("ok") else "✗ ") + res.get("summary", ""))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_import(args):
+    try:
+        total = se.import_shortcuts(args.file, replace=args.replace)
+    except Exception as exc:  # noqa: BLE001
+        print("导入失败: %s" % exc, file=sys.stderr)
+        return 1
+    print("已导入，当前共 %d 条快捷指令" % total)
+    return 0
+
+
+def cmd_export(args):
+    refs = args.refs or None
+    data = se.export_shortcuts(refs)
+    text = json.dumps(data, ensure_ascii=False, indent=1)
+    if args.out:
+        out = os.path.expanduser(args.out)
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+        print("已导出 %d 条快捷指令到 %s" % (len(data["shortcuts"]), out))
+    else:
+        print(text)
+    return 0
+
+
+def cmd_delete(args):
+    if se.delete_shortcut(args.ref):
+        print("已删除快捷指令: %s" % args.ref)
+        return 0
+    print("找不到快捷指令: %s" % args.ref, file=sys.stderr)
+    return 1
+
+
+def cmd_seed(args):
+    n = se.seed_builtins(force=args.force)
+    print(("已重置为内置示例，共 %d 条" if args.force else "已补充 %d 条内置示例") % n)
+    return 0
+
+
+def cmd_bind(args):
+    try:
+        res = se.bind_hotkey(args.ref, args.keyspec)
+    except Exception as exc:  # noqa: BLE001
+        print("绑定失败: %s" % exc, file=sys.stderr)
+        return 1
+    if not res["ok"]:
+        print("绑定失败：无法写入 Xfce 快捷键（xfconf 与 XML 回退均失败）", file=sys.stderr)
+        return 1
+    if res["hotkey"]:
+        method = "xfconf（立即生效）" if res["method"] == "xfconf" else "XML（重新登录 Xfce 会话后生效）"
+        print("已绑定 %s → %s\n命令: %s\n写入方式: %s" % (
+            res["hotkey"], args.ref, res["command"], method))
+    else:
+        print("已清除快捷键绑定")
+    return 0
+
+
+def cmd_last(args):
+    res = se.get_last_run()
+    if not res:
+        print("还没有运行记录")
+        return 0
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=1))
+    else:
+        print("%s %s · %s · %s（%dms）" % (
+            "✓" if res.get("ok") else "✗", res.get("name"), res.get("started_at"),
+            res.get("summary"), res.get("duration_ms", 0)))
+        for st in res.get("steps", []):
+            print("  %s %s — %s" % ("✓" if st.get("ok") else "✗", st.get("label"), st.get("detail")))
+    return 0
+
+
+def cmd_types(args):
+    types = se.list_step_types()
+    if args.json:
+        print(json.dumps(types, ensure_ascii=False, indent=1))
+        return 0
+    print("Augus 快捷指令 · 可用动作块（%d 种）" % len(types))
+    for t in types:
+        fields = " / ".join(f["label"] for f in t["fields"]) or "无参数"
+        print("  %-2s %-12s %-16s %s" % (t["icon"], t["type"], t["label"], fields))
+    return 0
+
+
+def cmd_gui(args):
+    try:
+        os.execv("/usr/local/bin/augus-shortcuts-gui", ["/usr/local/bin/augus-shortcuts-gui"])
+    except OSError as exc:
+        print("无法启动图形界面: %s" % exc, file=sys.stderr)
+        return 1
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="augus-shortcuts", description="Augus 快捷指令 · 类 macOS 快捷指令工作流")
+    ap.add_argument("--version", action="version", version="Augus 快捷指令 " + VERSION)
+    sub = ap.add_subparsers(dest="cmd")
+
+    sp = sub.add_parser("list", help="列出快捷指令")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_list)
+
+    sp = sub.add_parser("show", help="查看快捷指令步骤")
+    sp.add_argument("ref")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_show)
+
+    sp = sub.add_parser("run", help="运行快捷指令")
+    sp.add_argument("ref")
+    sp.add_argument("--input", action="append", default=[], help="为「询问输入」步骤提供值，可重复")
+    sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_run)
+
+    sp = sub.add_parser("import", help="从 JSON 文件导入快捷指令")
+    sp.add_argument("file")
+    sp.add_argument("--replace", action="store_true")
+    sp.set_defaults(func=cmd_import)
+
+    sp = sub.add_parser("export", help="导出快捷指令为 JSON")
+    sp.add_argument("refs", nargs="*")
+    sp.add_argument("--out", "-o", help="写入文件（不指定则打印到标准输出）")
+    sp.set_defaults(func=cmd_export)
+
+    sp = sub.add_parser("delete", help="删除快捷指令")
+    sp.add_argument("ref")
+    sp.set_defaults(func=cmd_delete)
+
+    sp = sub.add_parser("seed", help="补充 / 重置内置示例")
+    sp.add_argument("--force", action="store_true")
+    sp.set_defaults(func=cmd_seed)
+
+    sp = sub.add_parser("bind", help="为快捷指令绑定全局快捷键，如 '<Super><Shift>k'；传空字符串清除")
+    sp.add_argument("ref")
+    sp.add_argument("keyspec", nargs="?", default="")
+    sp.set_defaults(func=cmd_bind)
+
+    sp = sub.add_parser("last", help="查看最近一次运行记录")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_last)
+
+    sp = sub.add_parser("types", help="列出全部动作块")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_types)
+
+    sp = sub.add_parser("gui", help="打开 Augus 快捷指令图形应用")
+    sp.set_defaults(func=cmd_gui)
+
+    args = ap.parse_args()
+    if not getattr(args, "func", None):
+        args = ap.parse_args(["list"])
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+# Augus OS 27 January —— 系统级帧生成控制面 augus-framegen
+# 用法: augus-framegen [status|on|off|toggle|set quality|balanced|performance|off|multiplier N|session-apply] [--json]
+# 系统级实现:
+#   1) 合成器层关闭等待垂直同步 + 全屏直通（picom SIGUSR1 热重载，由 session-apply 应用）
+#   2) 会话环境层写入 /etc/profile.d + /run/augusos/framegen/env（Mesa/GL/Vulkan 帧节拍解除限制）
+#   3) 守护进程 augus-framegen-daemon 检测全屏应用，按需开启，并向 org.augusos.FrameGen 发信号
+#   4) 灵动岛 / 控制中心可随时开关（runtime state 立即生效，无需注销）
+
+import json
+import os
+import subprocess
+import sys
+import time
+
+CONF = os.environ.get("AUGUS_FRAMEGEN_CONF", "/etc/augusos/framegen.conf")
+STATE_DIR = os.environ.get("AUGUS_FRAMEGEN_STATE", "/run/augusos/framegen")
+STATE = os.path.join(STATE_DIR, "state.json")
+ENV_FILE = os.path.join(STATE_DIR, "env")
+PROFILE_ENV = "/etc/profile.d/71-augus-framegen.sh"
+PICOM_ENV = os.path.join(STATE_DIR, "picom.json")
+VALID_MODES = ("off", "quality", "balanced", "performance")
+MULT = {"quality": 2, "balanced": 2, "performance": 3}
+
+
+def load_conf():
+    d = {"enabled": "false", "mode": "balanced", "multiplier": "2", "only_fullscreen": "true"}
+    try:
+        for line in open(CONF, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            d[k.strip()] = v.strip().strip('"')
+    except OSError:
+        pass
+    return d
+
+
+def save_conf(d):
+    try:
+        os.makedirs(os.path.dirname(CONF), exist_ok=True)
+        tmp = CONF + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("# Augus OS 系统级帧生成（Augus FrameGen）\n")
+            for k in ("enabled", "mode", "multiplier", "only_fullscreen"):
+                f.write("%s=%s\n" % (k, d.get(k, "")))
+        os.replace(tmp, CONF)
+    except OSError:
+        pass
+
+
+def load_state():
+    try:
+        s = json.load(open(STATE, encoding="utf-8"))
+        if isinstance(s, dict):
+            return s
+    except (OSError, ValueError):
+        pass
+    c = load_conf()
+    return {"enabled": c.get("enabled") == "true", "mode": c.get("mode", "balanced"),
+            "multiplier": int(c.get("multiplier", "2") or 2),
+            "only_fullscreen": c.get("only_fullscreen", "true") == "true"}
+
+
+def emit_signal(state):
+    val = "on" if state.get("enabled") else "off"
+    for bus in ("--system", "--session"):
+        try:
+            subprocess.run(["timeout", "1", "gdbus", "emit", bus,
+                            "--object-path", "/org/augusos/FrameGen",
+                            "--signal", "org.augusos.FrameGen.StateChanged", val],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            break
+
+
+def notify(msg):
+    for cmd in (["notify-send", "-a", "Augus OS", "Augus FrameGen", msg],):
+        try:
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+
+
+def apply_runtime(st=None):
+    """把当前状态写成运行态文件；仅影响之后启动的程序与下一次 picom 重载。"""
+    os.makedirs(STATE_DIR, exist_ok=True)
+    if st is None:
+        st = load_state()
+    enabled = bool(st.get("enabled"))
+    mult = int(st.get("multiplier", 2) or 2)
+    mode = st.get("mode", "balanced")
+    env = {}
+    if enabled:
+        # 全局松开垂直同步门闩，并提示驱动/应用开启帧生成节拍（不伪造驱动私有变量）
+        env = {
+            "AUGUS_FRAMEGEN": "1",
+            "AUGUS_FRAMEGEN_MODE": mode,
+            "AUGUS_FRAMEGEN_MULTIPLIER": str(mult),
+            "vblank_mode": "0",
+            "__GL_SYNC_TO_VBLANK": "0",
+            "MESA_GLTHREAD": "true",
+            "MESA_VK_WSI_PRESENT_MODE": "mailbox",
+        }
+    lines = ["export %s=%s" % (k, json.dumps(v)) for k, v in env.items()]
+    with open(ENV_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+    if os.geteuid() == 0:
+        try:
+            with open(PROFILE_ENV, "w", encoding="utf-8") as f:
+                f.write("# Augus OS FrameGen (auto-generated)\n")
+                f.write("\n".join(lines) + "\n")
+        except OSError:
+            pass
+    # 合成器热重载：vsync=false / unredir=true 通过环境变量 AUGUS_FRAMEGEN 告知 augusos-picom-start
+    with open(PICOM_ENV, "w", encoding="utf-8") as f:
+        json.dump({"enabled": enabled, "vsync": not enabled,
+                   "unredir": enabled, "multiplier": mult if enabled else 1}, f)
+    for sig in ("USR1",):
+        try:
+            subprocess.run(["pkill", "-" + sig, "-x", "picom"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+    # 合成器热重启以加载 unredir-if-possible（无 DISPLAY 时跳过）
+    if os.environ.get("DISPLAY"):
+        try:
+            p = subprocess.run(["pgrep", "-x", "picom"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            if p.returncode == 0:
+                subprocess.Popen(["augusos-picom-start", "--restart"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            pass
+    st["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    tmp = STATE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, STATE)
+    emit_signal(st)
+    return st
+
+
+def cmd_set(enabled=None, mode=None, multiplier=None):
+    st = load_state()
+    if enabled is not None:
+        st["enabled"] = bool(enabled)
+    if mode:
+        if mode not in VALID_MODES:
+            print("未知帧生成档位: %s（可选: %s）" % (mode, " / ".join(VALID_MODES)))
+            return 1
+        if mode == "off":
+            st["enabled"] = False
+        else:
+            st["enabled"] = True
+            st["mode"] = mode
+            st["multiplier"] = MULT[mode]
+    if multiplier:
+        try:
+            m = int(multiplier)
+            if m < 2 or m > 4:
+                raise ValueError
+            st["multiplier"] = m
+        except ValueError:
+            print("倍率需为 2~4 的整数")
+            return 1
+    c = load_conf()
+    c["enabled"] = "true" if st.get("enabled") else "false"
+    c["mode"] = st.get("mode", "balanced")
+    c["multiplier"] = str(st.get("multiplier", 2))
+    save_conf(c)
+    st = apply_runtime(dict(st))
+    if enabled is True or mode in ("quality", "balanced", "performance"):
+        notify("系统级帧生成已开启（%dx · %s）" % (st["multiplier"], st["mode"]))
+    elif enabled is False or mode == "off":
+        notify("系统级帧生成已关闭")
+    return 0
+
+
+def cmd_status(as_json=False):
+    st = load_state()
+    act = {}
+    try:
+        act = json.load(open(os.path.join(STATE_DIR, "active.json"), encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    st["active"] = act
+    if as_json:
+        print(json.dumps(st, ensure_ascii=False, indent=1))
+        return 0
+    on = "开启" if st.get("enabled") else "关闭"
+    mult = st.get("multiplier", 2) if st.get("enabled") else 1
+    print("Augus FrameGen 系统级帧生成")
+    print("  状态      %s（%s · %dx）" % (on, st.get("mode", "balanced"), mult))
+    print("  全屏检测  %s" % ("开启（仅全屏应用生效）" if st.get("only_fullscreen", True) else "关闭"))
+    if act:
+        print("  当前前台  %s  fullscreen=%s" % (act.get("app", "-"), act.get("fullscreen")))
+    print("  运行态    %s" % STATE)
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    as_json = "--json" in args
+    args = [a for a in args if a != "--json"]
+    if not args or args[0] in ("status", "show"):
+        return cmd_status(as_json)
+    c = args[0]
+    if c == "on":
+        return cmd_set(enabled=True)
+    if c == "off":
+        return cmd_set(enabled=False)
+    if c == "toggle":
+        return cmd_set(enabled=not load_state().get("enabled"))
+    if c == "set" and len(args) > 1:
+        return cmd_set(mode=args[1])
+    if c == "multiplier" and len(args) > 1:
+        return cmd_set(multiplier=args[1])
+    if c == "session-apply":
+        st = apply_runtime()
+        print("已应用（当前会话新启动的程序将继承帧生成环境）：%s %sx" % (
+            "ON" if st.get("enabled") else "OFF", st.get("multiplier")))
+        return 0
+    print(__doc__ or "用法: augus-framegen [status|on|off|toggle|set <mode>|multiplier <2-4>|session-apply]")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

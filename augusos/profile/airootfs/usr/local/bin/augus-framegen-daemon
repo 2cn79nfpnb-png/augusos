@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+# Augus OS 27 January —— 系统级帧生成守护进程 augus-framegen-daemon
+# 会话级运行：检测全屏前台应用，按需激活帧生成，并维护 /run/augusos/framegen/active.json
+# 状态切换时向 org.augusos.FrameGen 发 D-Bus 信号（灵动岛/控制中心订阅）。
+
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+STATE_DIR = os.environ.get("AUGUS_FRAMEGEN_STATE", "/run/augusos/framegen")
+STATE = os.path.join(STATE_DIR, "state.json")
+ACTIVE = os.path.join(STATE_DIR, "active.json")
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+            return v if isinstance(v, (dict, list)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def xprop(args):
+    try:
+        r = subprocess.run(["xprop"] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           text=True, timeout=2)
+        return r.stdout if r.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def active_window():
+    win = re.search(r"window id # (0x[0-9a-fA-F]+)", xprop(["-root", "_NET_ACTIVE_WINDOW"]))
+    if not win:
+        return False, "无活动窗口"
+    wid = win.group(1)
+    props = xprop(["-id", wid, "_NET_WM_STATE", "WM_CLASS"])
+    full = "_NET_WM_STATE_FULLSCREEN" in props
+    m = re.search(r'WM_CLASS\(STRING\) = "([^"]*)"(?:, "([^"]*)")?', props)
+    app = (m.group(2) or m.group(1)) if m else os.environ.get("XDG_CURRENT_DESKTOP", "desktop")
+    return full, app
+
+
+def emit_signal(val):
+    for bus in ("--system", "--session"):
+        try:
+            subprocess.run(["timeout", "1", "gdbus", "emit", bus,
+                            "--object-path", "/org/augusos/FrameGen",
+                            "--signal", "org.augusos.FrameGen.ActiveChanged", val],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            break
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--once", action="store_true")
+    args = ap.parse_args()
+    running = {"stop": False}
+
+    def _stop(*_):
+        running["stop"] = True
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+    last = None
+    last_core = None
+    last_write = 0.0
+    while not running["stop"]:
+        st = read_json(STATE, {}) or {}
+        enabled = bool(st.get("enabled"))
+        only_full = bool(st.get("only_fullscreen", True))
+        # 性能优化：帧生成关闭时不调用 xprop 子进程；开启时才检测全屏前台窗口
+        if enabled and os.environ.get("DISPLAY"):
+            full, app = active_window()
+        else:
+            full, app = False, ("未启用" if not enabled else "无图形会话")
+        interpolating = enabled and (full or not only_full)
+        active = {
+            "enabled": enabled,
+            "mode": st.get("mode", "balanced"),
+            "multiplier": int(st.get("multiplier", 1) or 1) if enabled else 1,
+            "fullscreen": full,
+            "app": app,
+            "interpolating": interpolating,
+            "engine": "frame-pacing+driver-hints",
+            "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        now = time.time()
+        core = (enabled, active["mode"], active["multiplier"], full, app, interpolating)
+        # 只有状态变化才触发写盘/发信号；空闲时每 15 秒刷新一次心跳
+        if core != last_core or now - last_write >= 15.0:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            tmp = ACTIVE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(active, f, ensure_ascii=False)
+            os.replace(tmp, ACTIVE)
+            last_core = core
+            last_write = now
+        key = (enabled, interpolating, app if full else "")
+        if key != last:
+            emit_signal("1" if interpolating else "0")
+            last = key
+        if args.once:
+            break
+        # 关闭状态用 2.5 秒慢轮询，开启状态 1.2 秒，降低空闲 CPU 唤醒
+        time.sleep(1.2 if enabled else 2.5)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

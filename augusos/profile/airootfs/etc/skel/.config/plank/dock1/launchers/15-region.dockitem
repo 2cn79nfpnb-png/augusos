@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Augus 区域模拟
+Comment=软件级地区环境模拟（不改变公网 IP）
+Exec=/usr/local/bin/augus-region-gui
+Icon=augusos-region
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

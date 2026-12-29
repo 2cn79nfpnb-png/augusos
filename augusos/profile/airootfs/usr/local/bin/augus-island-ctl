@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Augus OS 灵动岛控制 augus-island-ctl
+# 用法: augus-island-ctl [status|show|expand|hide|collapse|toggle|on|off|restart]
+set -u
+BIN="/usr/local/bin/augus-island"
+RUNTIME="${XDG_RUNTIME_DIR:-/tmp}"
+LOCK="$RUNTIME/augus-island.lock"
+STATE="$RUNTIME/augus-island.state"
+LOG="${HOME:-/tmp}/.cache/augusos/island.log"
+mkdir -p "$(dirname "$LOG")" "${HOME:-/tmp}/.cache/augusos"
+
+pid() {
+    local p=""
+    if [ -f "$LOCK" ]; then p="$(cat "$LOCK" 2>/dev/null || true)"; fi
+    if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "$p"; return 0; fi
+    pgrep -f '/usr/local/bin/augus-island($| )' 2>/dev/null | head -1
+}
+
+case "${1:-status}" in
+    status)
+        p="$(pid)"
+        if [ -n "$p" ]; then
+            echo "augus-island 运行中 (pid $p, $([ "$(cat "$STATE" 2>/dev/null)" = expanded ] && echo 展开 || echo 收起))"
+        else
+            echo "augus-island 未运行"
+            exit 1
+        fi ;;
+    show|expand)
+        p="$(pid)"; [ -z "$p" ] && { echo "未运行"; exit 1; }; kill -USR1 "$p" ;;
+    hide|collapse)
+        p="$(pid)"; [ -z "$p" ] && { echo "未运行"; exit 1; }; kill -USR2 "$p" ;;
+    toggle)
+        p="$(pid)"; [ -z "$p" ] && { echo "未运行"; exit 1; }
+        if [ "$(cat "$STATE" 2>/dev/null)" = expanded ]; then kill -USR2 "$p"; else kill -USR1 "$p"; fi ;;
+    off|stop)
+        p="$(pid)"; [ -n "$p" ] && kill -TERM "$p" 2>/dev/null
+        echo "augus-island 已停止" ;;
+    on|start)
+        if [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ]; then echo "需要图形会话"; exit 1; fi
+        if [ -n "$(pid)" ]; then echo "augus-island 已在运行"; exit 0; fi
+        nohup "$BIN" >>"$LOG" 2>&1 &
+        sleep 0.8
+        if [ -n "$(pid)" ]; then echo "augus-island 已启动"; else echo "启动失败，查看 $LOG"; exit 1; fi ;;
+    restart)
+        "$0" off >/dev/null; sleep 0.4; "$0" on ;;
+    *) echo "用法: augus-island-ctl [status|show|hide|toggle|on|off|restart]"; exit 2 ;;
+esac
+exit 0

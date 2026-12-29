@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""AUGUS 快速使用 CLI —— Windows / macOS 快捷键方案切换与动作执行。"""
+
+import argparse
+import json
+import os
+import sys
+
+LIB = os.environ.get("AUGUS_LIB_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "augusos")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+import keymap_engine as ke  # noqa: E402
+
+VERSION = "V1.0.0"
+
+
+def _keycaps(b):
+    return " + ".join(b["keys"])
+
+
+def cmd_status(args):
+    info = ke.status(include_bindings=True)
+    if args.json:
+        print(json.dumps(info, ensure_ascii=False, indent=1))
+        return 0
+    print("%s · 当前方案" % ke.APP_NAME)
+    print("  方案      %s（%s）" % (info["label"], info["profile"]))
+    print("  说明      %s" % info["tagline"])
+    if info["configured"]:
+        method = "xfconf（立即生效）" if info["method"] == "xfconf" else "XML（重新登录 Xfce 会话后生效）"
+        print("  已应用    %d 项系统级快捷键 · 写入方式: %s" % (info["applied"], method))
+    else:
+        print("  已应用    尚未手动应用（默认使用 Augus 原生键位；运行 augus quickuse use windows|macos|augus 应用）")
+    print("  可选方案:")
+    for p in info["profiles"]:
+        mark = "●" if p["id"] == info["profile"] else "○"
+        print("    %s %-10s %-10s %2d 项  %s" % (mark, p["id"], p["label"], p["count"], p["tagline"]))
+    print("  切换方案  augus quickuse use <windows|macos|augus>")
+    return 0
+
+
+def cmd_use(args):
+    try:
+        st = ke.apply_profile(args.profile)
+    except Exception as exc:  # noqa: BLE001
+        print("切换失败: %s" % exc, file=sys.stderr)
+        return 1
+    prof = ke.PROFILES[args.profile]
+    if st["method"] == "xfconf":
+        how = "xfconf（立即生效）"
+    elif st["method"] == "xml":
+        how = "XML（重新登录 Xfce 会话后生效）"
+    else:
+        how = "失败"
+    print("已切换到 %s（%s）" % (prof["label"], args.profile))
+    print("  已写入 %d 项系统级快捷键，失败 %d 项，方式: %s" % (st["applied"], st["failed"], how))
+    if args.profile == "windows":
+        print("  提示: 同 Windows 一样，Win 键 = Super；Win+E 文件管理器、Win+D 显示桌面、Win+L 锁屏、Win+E/D/R/S/I/A、Ctrl+Shift+Esc 任务管理器、Win+方向键平铺窗口。")
+    elif args.profile == "macos":
+        print("  提示: 同 macOS 一样，Cmd 键 = Super；Cmd+Space 聚焦、Cmd+Q/W 关闭窗口、Cmd+M 最小化、Cmd+, 设置、Cmd+Shift+3/4/5 截图、Cmd+Ctrl+Q 锁屏。")
+    else:
+        print("  提示: 已恢复 Augus 原生键位（Super+Space Spotlight、Super+Shift+K 快捷指令、Super+Shift+U 快速使用）。")
+    print("  应用内快捷键仍由各应用决定；桌面系统级快捷键已由本方案接管。")
+    return 0 if st["failed"] == 0 else 2
+
+
+def cmd_list(args):
+    profile = args.profile or ke.current_profile()
+    if profile not in ke.PROFILES:
+        print("未知方案: %s" % profile, file=sys.stderr)
+        return 1
+    bindings = ke.effective_bindings(profile)
+    if args.json:
+        print(json.dumps({"profile": profile, "bindings": bindings}, ensure_ascii=False, indent=1))
+        return 0
+    print("%s · %s（%d 项）" % (ke.APP_NAME, ke.PROFILES[profile]["label"], len(bindings)))
+    for b in bindings:
+        print("  %-22s %-18s %s" % (_keycaps(b), b["title"], b["desc"]))
+    return 0
+
+
+def cmd_run(args):
+    ok, msg = ke.run_action(args.action)
+    if msg:
+        print(msg, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
+
+
+def cmd_profiles(args):
+    for name, p in ke.PROFILES.items():
+        print("%-8s %-12s %2d 项  %s" % (name, p["label"], len(ke.effective_bindings(name)), p["tagline"]))
+    return 0
+
+
+def cmd_open(args):
+    try:
+        os.execv("/usr/local/bin/augus-quickuse-gui", ["/usr/local/bin/augus-quickuse-gui"])
+    except OSError as exc:
+        print("无法启动图形界面: %s" % exc, file=sys.stderr)
+        return 1
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="augus-quickuse", description="AUGUS 快速使用 · Windows / macOS 快捷键兼容中心")
+    ap.add_argument("--version", action="version", version=ke.APP_NAME + " " + VERSION)
+    sub = ap.add_subparsers(dest="cmd")
+
+    sp = sub.add_parser("status", help="查看当前快捷键方案")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_status)
+
+    sp = sub.add_parser("use", help="切换快捷键方案")
+    sp.add_argument("profile", choices=("windows", "macos", "augus"))
+    sp.set_defaults(func=cmd_use)
+
+    sp = sub.add_parser("list", help="列出某个方案的全部快捷键")
+    sp.add_argument("profile", nargs="?", choices=("windows", "macos", "augus"))
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_list)
+
+    sp = sub.add_parser("run", help="立即执行一个快速使用动作")
+    sp.add_argument("action")
+    sp.set_defaults(func=cmd_run)
+
+    sp = sub.add_parser("profiles", help="列出全部方案")
+    sp.set_defaults(func=cmd_profiles)
+
+    sp = sub.add_parser("open", help="打开 AUGUS 快速使用图形应用")
+    sp.set_defaults(func=cmd_open)
+
+    args = ap.parse_args()
+    if not getattr(args, "func", None):
+        if "status" not in sys.argv:
+            args = ap.parse_args(["status"])
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

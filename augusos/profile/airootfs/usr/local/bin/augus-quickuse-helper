@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""AUGUS 快速使用 / 快捷键方案的动作执行助手（X11 / Xfce）。"""
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ACTIONS = {
+    "open-files": "打开 Thunar 文件管理器",
+    "show-desktop": "显示桌面 / 还原所有窗口",
+    "search": "打开 Augus Spotlight 全局搜索",
+    "hub": "打开 Augus Hub 控制中心",
+    "settings": "打开 Xfce 设置管理器",
+    "task-manager": "打开 Xfce 任务管理器",
+    "lock": "锁定当前桌面会话",
+    "toggle-input": "切换 fcitx5 中英文输入法",
+    "close-window": "关闭当前活动窗口",
+    "minimize-window": "最小化当前活动窗口",
+    "window-left": "当前窗口平铺到左半屏",
+    "window-right": "当前窗口平铺到右半屏",
+    "window-max": "最大化 / 还原当前窗口",
+    "screenshot-full": "全屏截图并保存到 ~/Pictures/Screenshots",
+    "screenshot-region": "区域截图并保存到 ~/Pictures/Screenshots",
+    "screenshot-tool": "打开 Xfce 截屏工具",
+    "app-switcher": "打开窗口 / 应用切换器",
+    "shortcuts": "打开 Augus 快捷指令",
+    "quickuse": "打开 AUGUS 快速使用",
+}
+SHOT_DIR = os.path.expanduser("~/Pictures/Screenshots")
+
+
+def _run(cmd, timeout=8):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, timeout=timeout)
+        return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
+    except Exception as exc:  # noqa: BLE001
+        return 1, str(exc)
+
+
+def _spawn(cmd):
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return True, "已启动: %s" % " ".join(cmd[:2])
+    except Exception as exc:  # noqa: BLE001
+        return False, "启动失败（%s）: %s" % (" ".join(cmd[:1]), exc)
+
+
+def _need(cmd):
+    return shutil.which(cmd) or os.path.exists(cmd)
+
+
+def _active_window():
+    rc, out = _run(["xdotool", "getactivewindow"])
+    if rc != 0:
+        return None, out or "无法获取当前活动窗口（需要 X11 会话与 xdotool）"
+    m = re.search(r"\d+", out)
+    if not m:
+        return None, "xdotool 返回异常: %s" % out
+    return "0x%08x" % int(m.group(0)), ""
+
+
+def _workarea():
+    rc, out = _run(["xprop", "-root", "_NET_WORKAREA"])
+    if rc == 0:
+        line = ""
+        for ln in out.splitlines():
+            if "_NET_WORKAREA" in ln and "=" in ln:
+                line = ln
+                break
+        if line:
+            nums = [int(n) for n in re.findall(r"-?\d+", line.split("=", 1)[1])]
+            if len(nums) >= 4 and nums[2] > 0 and nums[3] > 0:
+                return nums[0], nums[1], nums[2], nums[3]
+    rc, out = _run(["xdotool", "getdisplaygeometry"])
+    if rc == 0:
+        nums = [int(n) for n in re.findall(r"\d+", out)]
+        if len(nums) >= 2:
+            return 0, 0, nums[0], nums[1]
+    return 0, 0, 1920, 1080
+
+
+def _show_desktop():
+    if not _need("wmctrl"):
+        return False, "未安装 wmctrl"
+    showing = False
+    rc, out = _run(["xprop", "-root", "_NET_SHOWING_DESKTOP"])
+    if rc == 0:
+        m = re.search(r"=\s*(\d+)", out)
+        showing = bool(m and m.group(1) == "1")
+    else:
+        state = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "augus-quickuse-desktop.state")
+        try:
+            showing = open(state).read().strip() == "1"
+        except OSError:
+            showing = False
+        try:
+            with open(state, "w") as f:
+                f.write("0\n" if showing else "1\n")
+        except OSError:
+            pass
+    rc, out = _run(["wmctrl", "-k", "off" if showing else "on"])
+    return rc == 0, out or ("已还原窗口" if showing else "已显示桌面")
+
+
+def _tile(side):
+    wid, err = _active_window()
+    if not wid:
+        return False, err
+    if not _need("wmctrl"):
+        return False, "未安装 wmctrl"
+    x, y, w, h = _workarea()
+    half = w // 2
+    if side == "left":
+        geo = (x, y, half, h)
+    else:
+        geo = (x + half, y, w - half, h)
+    rc, out = _run(["wmctrl", "-i", "-r", wid, "-b", "remove,maximized_vert,maximized_horz",
+                    "-e", "0,%d,%d,%d,%d" % geo])
+    return rc == 0, out or ("已平铺到%s半屏" % ("左" if side == "left" else "右"))
+
+
+def _close_window():
+    wid, err = _active_window()
+    if not wid:
+        return False, err
+    if _need("xdotool"):
+        rc, out = _run(["xdotool", "getactivewindow", "windowclose"])
+        if rc == 0:
+            return True, "已发送关闭窗口请求"
+    rc, out = _run(["xdotool", "key", "--clearmodifiers", "alt+F4"])
+    return rc == 0, out or "已关闭当前窗口"
+
+
+def _minimize_window():
+    wid, err = _active_window()
+    if not wid:
+        return False, err
+    rc, out = _run(["xdotool", "getactivewindow", "windowminimize"])
+    return rc == 0, ("已最小化当前窗口" if rc == 0 else (out or "最小化失败"))
+
+
+def _toggle_input():
+    for cmd in ("fcitx5-remote", "fcitx-remote"):
+        if _need(cmd):
+            rc, out = _run([cmd, "-t"])
+            if rc == 0:
+                return True, "已切换输入法"
+            return False, out or "输入法切换失败"
+    return False, "未找到 fcitx5-remote / fcitx-remote"
+
+
+def _screenshot(mode):
+    if not _need("xfce4-screenshooter"):
+        return False, "未安装 xfce4-screenshooter"
+    if mode == "tool":
+        return _spawn(["xfce4-screenshooter"])
+    try:
+        os.makedirs(SHOT_DIR, exist_ok=True)
+    except OSError as exc:
+        return False, "无法创建截图目录: %s" % exc
+    flag = "-f" if mode == "full" else "-r"
+    return _spawn(["xfce4-screenshooter", flag, "-s", SHOT_DIR])
+
+
+def run_action(action):
+    if action not in ACTIONS:
+        return False, "未知动作: %s（--list 查看全部）" % action
+    if action == "open-files":
+        return _spawn(["thunar"])
+    if action == "show-desktop":
+        return _show_desktop()
+    if action == "search":
+        return _spawn(["/usr/local/bin/augus-spotlight"])
+    if action == "hub":
+        return _spawn(["/usr/local/bin/augus-hub"])
+    if action == "settings":
+        return _spawn(["xfce4-settings-manager"])
+    if action == "task-manager":
+        return _spawn(["xfce4-taskmanager"])
+    if action == "lock":
+        return _spawn(["xflock4"])
+    if action == "toggle-input":
+        return _toggle_input()
+    if action == "close-window":
+        return _close_window()
+    if action == "minimize-window":
+        return _minimize_window()
+    if action == "window-left":
+        return _tile("left")
+    if action == "window-right":
+        return _tile("right")
+    if action == "window-max":
+        wid, err = _active_window()
+        if not wid:
+            return False, err
+        if not _need("wmctrl"):
+            return False, "未安装 wmctrl"
+        rc, out = _run(["wmctrl", "-i", "-r", wid, "-b", "toggle,maximized_vert,maximized_horz"])
+        return rc == 0, out or "已切换最大化状态"
+    if action == "screenshot-full":
+        return _screenshot("full")
+    if action == "screenshot-region":
+        return _screenshot("region")
+    if action == "screenshot-tool":
+        return _screenshot("tool")
+    if action == "app-switcher":
+        return _spawn(["xdotool", "key", "--clearmodifiers", "alt+Tab"])
+    if action == "shortcuts":
+        return _spawn(["/usr/local/bin/augus-shortcuts-gui"])
+    if action == "quickuse":
+        return _spawn(["/usr/local/bin/augus-quickuse-gui"])
+    return False, "未实现动作: %s" % action
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print("用法: augus-quickuse-helper <action>\n      augus-quickuse-helper --list")
+        return 0
+    if args[0] == "--list":
+        print(json.dumps([{"action": k, "desc": v} for k, v in ACTIONS.items()], ensure_ascii=False, indent=1))
+        return 0
+    ok, msg = run_action(args[0])
+    if msg:
+        print(msg, file=sys.stdout if ok else sys.stderr)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

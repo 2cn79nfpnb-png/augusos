@@ -1,0 +1,886 @@
+#!/usr/bin/env python3
+# Augus OS 27 January —— 五模式引擎（Work / Game / Studio / Root / Server）
+# 命令行: augus-mode [status|set|work|game|studio|root|server|power|boot|default] [--dry-run] [--json]
+# Root 模式内支持性能档切换：augus-mode power powersave|performance
+# 设计: 声明式配置 /etc/augusos/modes/<mode>.conf，切换前快照原值，退出/切换时完整还原。
+
+import argparse
+import configparser
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+VERSION = "V1.0.0"
+ETC_DIR = os.environ.get("AUGUS_MODE_ETC", "/etc/augusos/modes")
+STATE_DIR = os.environ.get("AUGUS_MODE_STATE", "/run/augusos/mode")
+SNAPSHOT = os.path.join(STATE_DIR, "snapshot.json")
+CURRENT = os.path.join(STATE_DIR, "current")
+STATE_JSON = os.path.join(STATE_DIR, "state.json")
+ENV_FILE = os.path.join(STATE_DIR, "env")
+PROFILE_ENV = "/etc/profile.d/70-augus-mode.sh"
+PERSIST = os.environ.get("AUGUS_MODE_PERSIST", "/etc/augusos/mode.conf")
+AUDIT = "/var/log/augusos/mode-audit.log"
+SSH_FRAG = "/etc/ssh/sshd_config.d/99-augus-root.conf"
+MODES = ("work", "game", "studio", "root", "server")
+POWER_LABELS = {"powersave": "省电", "performance": "性能"}
+POWER_ORDER = ("powersave", "performance")
+ROOT_POWER_STATE = os.path.join(STATE_DIR, "power")
+ROOT_POWER_PERSIST = os.environ.get("AUGUS_ROOT_POWER_FILE", "/etc/augusos/root-power.conf")
+HEADLESS_LOCK = os.environ.get("AUGUS_HEADLESS_LOCK", "/etc/augusos/headless.lock")
+SYSTEMD_ETC = os.environ.get("AUGUS_SYSTEMD_ETC", "/etc/systemd/system")
+DM_UNITS = ("lightdm.service", "sddm.service", "gdm.service", "gdm3.service")
+THP = "/sys/kernel/mm/transparent_hugepage/enabled"
+
+C_RESET = "\033[0m" if sys.stdout.isatty() else ""
+C_BOLD = "\033[1m" if sys.stdout.isatty() else ""
+C_RED = "\033[31m" if sys.stdout.isatty() else ""
+C_GREEN = "\033[32m" if sys.stdout.isatty() else ""
+C_YELLOW = "\033[33m" if sys.stdout.isatty() else ""
+C_CYAN = "\033[36m" if sys.stdout.isatty() else ""
+
+
+def is_root():
+    return os.geteuid() == 0
+
+
+def run(cmd, check=False, quiet=True):
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, timeout=15)
+        if not quiet and r.stdout:
+            print(r.stdout.rstrip())
+        if check and r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout).strip())
+        return r.returncode == 0, (r.stdout or "") + (r.stderr or "")
+    except Exception as e:
+        return False, str(e)
+
+
+def emit_signal(mode):
+    """尽力发送 D-Bus 信号（没有总线时静默忽略，灵动岛同时轮询状态文件）。"""
+    for bus in ("--system", "--session"):
+        ok, _ = run(["timeout", "1", "gdbus", "emit", bus,
+                     "--object-path", "/org/augusos/Mode",
+                     "--signal", "org.augusos.Mode.ModeChanged", mode])
+        if ok:
+            return
+
+
+def audit(action, mode, detail=""):
+    try:
+        os.makedirs(os.path.dirname(AUDIT), exist_ok=True)
+        with open(AUDIT, "a", encoding="utf-8") as f:
+            f.write("%s\tuid=%s\taction=%s\tmode=%s\t%s\n" % (
+                time.strftime("%Y-%m-%d %H:%M:%S"), os.geteuid(), action, mode, detail))
+    except OSError:
+        pass
+
+
+def ac_status():
+    """返回 (是否已接电源, 说明)。无电池设备（台式机/虚拟机）视为已接电源。"""
+    batteries, acs = [], []
+    for p in sorted(glob.glob("/sys/class/power_supply/*")):
+        try:
+            typ = open(os.path.join(p, "type")).read().strip()
+            online = open(os.path.join(p, "online")).read().strip() == "1"
+        except OSError:
+            continue
+        if typ == "Battery":
+            batteries.append(p)
+        elif typ in ("Mains", "USB", "USB_C", "Wireless"):
+            acs.append(online)
+    if not batteries:
+        return True, "无电池（台式机 / 虚拟机，视为已接电源）"
+    if not acs:
+        online = any(
+            "/status" in f and open(f).read().strip() in ("Charging", "Full")
+            for f in glob.glob("/sys/class/power_supply/*/status")
+        )
+        return online, "电源状态: " + ("充电/满电" if online else "电池供电")
+    return any(acs), ("已接电源" if any(acs) else "电池供电")
+
+
+def available_powers(cfg):
+    """返回配置里声明的性能档，按 POWER_ORDER 排序。"""
+    found = [s.split(".", 1)[1] for s in cfg if s.startswith("power.")]
+    ordered = [p for p in POWER_ORDER if p in found]
+    return ordered + sorted(p for p in found if p not in ordered)
+
+
+def _read_saved_power():
+    for path in (ROOT_POWER_STATE, ROOT_POWER_PERSIST):
+        v = (_read_text(path) or "").strip().splitlines()
+        if v and v[0].strip() in POWER_LABELS:
+            return v[0].strip()
+    return None
+
+
+def write_saved_power(profile, dry=False):
+    """记录 Root 性能档；/run 用于当前会话，/etc 用于跨重启记住选择。"""
+    if dry or profile not in POWER_LABELS:
+        return
+    os.makedirs(STATE_DIR, exist_ok=True)
+    try:
+        with open(ROOT_POWER_STATE + ".tmp", "w", encoding="utf-8") as f:
+            f.write(profile + "\n")
+        os.replace(ROOT_POWER_STATE + ".tmp", ROOT_POWER_STATE)
+    except OSError:
+        pass
+    if is_root():
+        try:
+            os.makedirs(os.path.dirname(ROOT_POWER_PERSIST), exist_ok=True)
+            with open(ROOT_POWER_PERSIST + ".tmp", "w", encoding="utf-8") as f:
+                f.write(profile + "\n")
+            os.replace(ROOT_POWER_PERSIST + ".tmp", ROOT_POWER_PERSIST)
+        except OSError:
+            pass
+
+
+def load_mode(name, power=None):
+    if name not in MODES:
+        raise SystemExit("未知模式: %s（可选: %s）" % (name, " / ".join(MODES)))
+    path = os.path.join(ETC_DIR, name + ".conf")
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.optionxform = str  # 保留键名大小写（环境变量 __GL_SYNC_TO_VBLANK 等）
+    if os.path.exists(path):
+        cp.read(path, encoding="utf-8")
+    d = {s: dict(cp.items(s)) for s in cp.sections()}
+    meta = d.setdefault("mode", {})
+    meta.setdefault("name", name)
+    profiles = available_powers(d)
+    if profiles:
+        # 显式指定 > 已记住的选择（仅 Root） > 配置默认 > 第一个可用档
+        selected = None
+        if power:
+            if power not in profiles:
+                raise SystemExit("模式 %s 不支持性能档: %s（可选: %s）" % (
+                    name, power, " / ".join(profiles)))
+            selected = power
+        elif name == "root":
+            saved = _read_saved_power()
+            if saved in profiles:
+                selected = saved
+        if selected is None:
+            default = meta.get("power_profile_default") or meta.get("power_profile") or "powersave"
+            selected = default if default in profiles else profiles[0]
+        d["power"] = d["power." + selected]
+        meta["selected_power"] = selected
+    return d
+
+
+# ---------------------------------------------------------------------------
+# 快照 / 还原
+# ---------------------------------------------------------------------------
+def load_snapshot():
+    try:
+        with open(SNAPSHOT, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def save_snapshot(snap):
+    os.makedirs(STATE_DIR, exist_ok=True)
+    tmp = SNAPSHOT + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(snap, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, SNAPSHOT)
+
+
+def _read_text(path):
+    try:
+        return open(path, encoding="utf-8", errors="replace").read().strip()
+    except OSError:
+        return None
+
+
+def _write_text(path, value):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(value) + "\n")
+        return True, ""
+    except OSError as e:
+        return False, str(e)
+
+
+def sysctl_path(key):
+    if key == "vm.transparent_hugepages":
+        return THP
+    return "/proc/sys/" + key.replace(".", "/")
+
+
+def capture_sysfs(snap, path, actions, dry):
+    k = "sysfs:" + path
+    if os.path.exists(path) and k not in snap:
+        snap[k] = _read_text(path)
+        actions.append(("capture", k, snap[k]))
+
+
+def write_sysfs(snap, path, value, actions, dry):
+    if not os.path.exists(path):
+        actions.append(("skip", path, "不存在"))
+        return
+    capture_sysfs(snap, path, actions, dry)
+    actions.append(("sysfs", path, "%s -> %s" % (_read_text(path), value)))
+    if not dry and is_root():
+        ok, err = _write_text(path, value)
+        if not ok:
+            actions.append(("warn", path, err))
+
+
+def write_sysctl(snap, key, value, actions, dry):
+    path = sysctl_path(key)
+    if not os.path.exists(path):
+        actions.append(("skip", "sysctl " + key, "内核不支持"))
+        return
+    k = "sysctl:" + key
+    if k not in snap:
+        snap[k] = _read_text(path)
+        actions.append(("capture", k, snap[k]))
+    actions.append(("sysctl", key, "%s -> %s" % (_read_text(path), value)))
+    if not dry and is_root():
+        ok, err = _write_text(path, value)
+        if not ok:
+            actions.append(("warn", "sysctl " + key, err))
+
+
+def write_special_thp(snap, value, actions, dry):
+    if not os.path.exists(THP):
+        return
+    k = "sysfs:" + THP
+    if k not in snap:
+        snap[k] = _read_text(THP)
+    actions.append(("thp", THP, "%s -> %s" % (_read_text(THP), value)))
+    if not dry and is_root():
+        _write_text(THP, value)
+
+
+def svc_active(name):
+    ok, out = run(["systemctl", "is-active", name])
+    return out.strip() == "active"
+
+
+def stop_service(snap, name, actions, dry):
+    k = "service:" + name
+    if k not in snap:
+        snap[k] = "active" if svc_active(name) else "inactive"
+    actions.append(("service", name, "停止"))
+    if not dry and is_root():
+        run(["systemctl", "stop", name])
+
+
+def restore_baseline(snap, actions, dry):
+    # 0) Server/headless 模式退出：移除显示管理器锁与 Headless 标记，恢复默认 target
+    start_display = False
+    headless_keys = [k for k in list(snap) if k.startswith("headless_file:")]
+    if headless_keys or "headless_lock" in snap:
+        for k in headless_keys:
+            path = k.split(":", 1)[1]
+            actions.append(("restore", path, "移除 Headless 显示锁"))
+            if not dry and is_root():
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+                orig = snap.pop("origheadless:" + path, None)
+                if orig is not None:
+                    try:
+                        os.makedirs(os.path.dirname(path), exist_ok=True)
+                        open(path, "w", encoding="utf-8").write(orig)
+                    except OSError:
+                        pass
+            snap.pop(k, None)
+        if "headless_lock" in snap:
+            actions.append(("restore", HEADLESS_LOCK, "移除 Headless 标记"))
+            if not dry and is_root():
+                try:
+                    os.remove(HEADLESS_LOCK)
+                except OSError:
+                    pass
+            snap.pop("headless_lock", None)
+        if not dry and is_root():
+            run(["systemctl", "daemon-reload"])
+    if "headless_target" in snap:
+        orig = snap.pop("headless_target")
+        actions.append(("target", "default", "恢复为 %s" % orig))
+        if not dry and is_root():
+            ok, out = run(["systemctl", "set-default", orig])
+            if not ok:
+                actions.append(("warn", "systemd default.target", out.strip()))
+            if str(orig).endswith("graphical.target"):
+                start_display = True
+    # 1) 服务恢复
+    for k, v in list(snap.items()):
+        if k.startswith("service:"):
+            name = k.split(":", 1)[1]
+            if v == "active":
+                actions.append(("restore-svc", name, "启动"))
+                if not dry and is_root():
+                    run(["systemctl", "start", name])
+            else:
+                if not dry and is_root():
+                    run(["systemctl", "stop", name])
+    # 2) sysctl / sysfs 恢复
+    for k, v in list(snap.items()):
+        if v is None:
+            continue
+        if k.startswith("sysctl:"):
+            key = k.split(":", 1)[1]
+            path = sysctl_path(key)
+            if os.path.exists(path):
+                actions.append(("restore", key, "恢复为 %s" % v))
+                if not dry and is_root():
+                    _write_text(path, v)
+                # 恢复后该键回到原值，快照仍保留（下次切换继续使用同一基线）
+        elif k.startswith("sysfs:"):
+            path = k.split(":", 1)[1]
+            if os.path.exists(path):
+                actions.append(("restore", path, "恢复为 %s" % v))
+                if not dry and is_root():
+                    _write_text(path, v)
+    # 3) Root 模式留下的文件清理
+    for k in list(snap.keys()):
+        if k.startswith("file:"):
+            path = k.split(":", 1)[1]
+            actions.append(("restore", path, "删除临时配置"))
+            if not dry and is_root():
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            # 保留 file 键：原文件若存在，其内容在 orig 键中
+            orig = snap.get("origfile:" + path)
+            if orig is not None and not dry and is_root():
+                try:
+                    os.makedirs(os.path.dirname(path), exist_ok=True)
+                    open(path, "w", encoding="utf-8").write(orig)
+                except OSError:
+                    pass
+    # 4) 环境文件
+    if not dry and is_root():
+        for f in (PROFILE_ENV,):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+    # 5) 退出 Server 模式：恢复图形登录界面
+    if start_display and not dry and is_root():
+        ok, out = run(["systemctl", "start", "--no-block", "display-manager.service"])
+        if not ok:
+            for dm in DM_UNITS:
+                if run(["systemctl", "start", "--no-block", dm])[0]:
+                    ok = True
+                    break
+        actions.append(("service", "display-manager",
+                        "启动图形登录界面" if ok else "启动失败: " + out.strip()))
+
+
+def restore_ufw(snap, actions, dry):
+    if "ufw" in snap:
+        orig = snap.pop("ufw")
+        if is_root() and not dry:
+            if orig == "active":
+                actions.append(("restore", "ufw", "重新启用"))
+                run(["ufw", "--force", "enable"])
+            else:
+                run(["ufw", "--force", "disable"])
+
+
+# ---------------------------------------------------------------------------
+# 应用
+# ---------------------------------------------------------------------------
+def _available(path, token):
+    txt = _read_text(path) or ""
+    return token in txt.split()
+
+
+def apply_power(cfg, snap, actions, dry):
+    p = cfg.get("power", {})
+    gov = p.get("cpufreq.governor")
+    epp = p.get("cpufreq.epp")
+    for d in sorted(glob.glob("/sys/devices/system/cpu/cpufreq/policy*")):
+        if gov:
+            gpath = os.path.join(d, "scaling_governor")
+            av = os.path.join(d, "scaling_available_governors")
+            val = gov
+            if os.path.exists(av) and not _available(av, val):
+                for alt in ("schedutil", "ondemand", "powersave", "performance"):
+                    if _available(av, alt):
+                        val = alt
+                        break
+            write_sysfs(snap, gpath, val, actions, dry)
+        if epp:
+            epath = os.path.join(d, "energy_performance_preference")
+            av = os.path.join(d, "energy_performance_available_preferences")
+            val = epp
+            if os.path.exists(av) and not _available(av, val):
+                for alt in ("balance_performance", "balance_power", "performance", "normal"):
+                    if _available(av, alt):
+                        val = alt
+                        break
+            if os.path.exists(epath):
+                write_sysfs(snap, epath, val, actions, dry)
+    if "intel_pstate.no_turbo" in p:
+        write_sysfs(snap, "/sys/devices/system/cpu/intel_pstate/no_turbo",
+                    p["intel_pstate.no_turbo"], actions, dry)
+    if "platform_profile" in p:
+        pp = "/sys/firmware/acpi/platform_profile"
+        choices = _read_text("/sys/firmware/acpi/platform_profile_choices") or ""
+        if os.path.exists(pp):
+            val = p["platform_profile"]
+            if choices and val not in choices.split() and not dry:
+                for alt in ("balanced", "low-power", "performance"):
+                    if alt in choices.split():
+                        val = alt
+                        break
+                else:
+                    val = None
+            if val:
+                write_sysfs(snap, pp, val, actions, dry)
+    if "amdgpu.dpm" in p:
+        for path in sorted(glob.glob("/sys/class/drm/card*/device/power_dpm_force_performance_level")):
+            write_sysfs(snap, path, p["amdgpu.dpm"], actions, dry)
+
+    # 合成器参数（供 picom / 灵动岛读取）
+    comp = {"fps": p.get("picom.fps", "60"),
+            "animations": p.get("picom.animations", "true"),
+            "vsync": p.get("picom.vsync", "true"),
+            "unredir": p.get("picom.unredir", "false")}
+    actions.append(("compositor", "picom", json.dumps(comp, ensure_ascii=False)))
+    if not dry:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        try:
+            with open(os.path.join(STATE_DIR, "picom.json"), "w", encoding="utf-8") as f:
+                json.dump(comp, f)
+        except OSError:
+            pass
+
+
+def apply_sysctl(cfg, snap, actions, dry):
+    for key, val in cfg.get("sysctl", {}).items():
+        if key == "vm.transparent_hugepages":
+            write_special_thp(snap, val, actions, dry)
+        else:
+            write_sysctl(snap, key, val, actions, dry)
+
+
+def apply_services(cfg, snap, actions, dry):
+    for name in (cfg.get("service", {}).get("stop") or "").split():
+        stop_service(snap, name, actions, dry)
+
+
+def apply_env(cfg, actions, dry):
+    env = cfg.get("env", {})
+    actions.append(("env", "session", json.dumps(env, ensure_ascii=False) if env else "清空"))
+    if dry:
+        return
+    os.makedirs(STATE_DIR, exist_ok=True)
+    lines = ["export %s=%s" % (k, json.dumps(v)) for k, v in env.items()]
+    with open(ENV_FILE, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + ("\n" if lines else ""))
+    if is_root():
+        try:
+            with open(PROFILE_ENV, "w", encoding="utf-8") as f:
+                f.write("# Augus OS mode env (auto-generated)\n" + "\n".join(lines) + "\n")
+            os.chmod(PROFILE_ENV, 0o644)
+        except OSError:
+            pass
+
+
+def apply_unrestricted(cfg, snap, actions, dry):
+    u = cfg.get("unrestricted") or {}
+    if not u:
+        return
+    actions.append(("unrestricted", "root", "解除全部保护：AppArmor / ufw / sysctl / ssh root / 无过期"))
+    # ufw 状态记录
+    if shutil.which("ufw"):
+        ok, out = run(["ufw", "status"])
+        if "ufw" not in snap:
+            snap["ufw"] = "active" if "Status: active" in out else "inactive"
+        actions.append(("ufw", "disable", ""))
+        if not dry and is_root():
+            run(["ufw", "--force", "disable"])
+    # AppArmor
+    actions.append(("apparmor", "teardown", "停用 AppArmor"))
+    if not dry and is_root():
+        run(["systemctl", "stop", "apparmor.service"])
+        run(["aa-teardown"])
+        p = "/sys/module/apparmor/parameters/enabled"
+        if os.path.exists(p):
+            write_sysfs(snap, p, "N", actions, True)  # AppArmor 开关只读，记录不写
+    # root SSH 片段
+    actions.append(("file", SSH_FRAG, "PermitRootLogin yes / PasswordAuthentication yes"))
+    if not dry and is_root():
+        try:
+            os.makedirs(os.path.dirname(SSH_FRAG), exist_ok=True)
+            if os.path.exists(SSH_FRAG) and ("file:" + SSH_FRAG) not in snap:
+                snap["origfile:" + SSH_FRAG] = open(SSH_FRAG).read()
+            snap["file:" + SSH_FRAG] = "yes"
+            with open(SSH_FRAG, "w", encoding="utf-8") as f:
+                f.write("# Augus OS Root 模式（无护栏）\nPermitRootLogin yes\n"
+                        "PasswordAuthentication yes\nPermitEmptyPasswords yes\n")
+            run(["systemctl", "reload", "ssh"])
+            run(["systemctl", "reload", "sshd"])
+            # 清掉防误删别名 / safe-rm 包装
+            for p in ("/etc/profile.d/safe-rm.sh", "/usr/local/bin/safe-rm"):
+                if os.path.islink(p) or os.path.exists(p):
+                    actions.append(("note", p, "Root 模式下不启用防误删包装"))
+        except OSError as e:
+            actions.append(("warn", SSH_FRAG, str(e)))
+
+
+def apply_headless(cfg, snap, actions, dry):
+    """Server 模式：写入显示管理器启动锁 + 切换 multi-user.target，实现纯命令行启动。"""
+    meta = cfg.get("mode", {})
+    if meta.get("headless") != "true":
+        return
+    actions.append(("headless", "server", "纯命令行：锁定显示管理器并切换 multi-user.target"))
+    if "headless_target" not in snap:
+        ok, out = run(["systemctl", "get-default"])
+        snap["headless_target"] = (out.strip() if ok and out.strip() else "graphical.target")
+    if not dry:
+        snap["headless_lock"] = "1"
+    actions.append(("file", HEADLESS_LOCK, "Headless 标记"))
+    if not dry and is_root():
+        try:
+            os.makedirs(os.path.dirname(HEADLESS_LOCK), exist_ok=True)
+            with open(HEADLESS_LOCK, "w", encoding="utf-8") as f:
+                f.write("server\n")
+        except OSError as e:
+            actions.append(("warn", HEADLESS_LOCK, str(e)))
+    for unit in DM_UNITS:
+        found = any(os.path.exists(os.path.join(p, unit))
+                    for p in ("/lib/systemd/system", "/usr/lib/systemd/system"))
+        if not found and unit != "lightdm.service":
+            continue
+        dropin_dir = os.path.join(SYSTEMD_ETC, unit + ".d")
+        path = os.path.join(dropin_dir, "99-augus-headless.conf")
+        key = "headless_file:" + path
+        if key not in snap:
+            if os.path.exists(path):
+                try:
+                    snap["origheadless:" + path] = open(path, encoding="utf-8").read()
+                except OSError:
+                    pass
+            snap[key] = "1"
+        actions.append(("file", path, "ConditionPathExists=!" + HEADLESS_LOCK))
+        if not dry and is_root():
+            try:
+                os.makedirs(dropin_dir, exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("# Augus OS Server/headless mode (auto-generated)\n"
+                            "[Unit]\nConditionPathExists=!%s\n" % HEADLESS_LOCK)
+            except OSError as e:
+                actions.append(("warn", path, str(e)))
+    if dry:
+        actions.append(("target", "default", "multi-user.target"))
+        return
+    if is_root():
+        run(["systemctl", "daemon-reload"])
+        ok, out = run(["systemctl", "set-default", "multi-user.target"])
+        if not ok:
+            actions.append(("warn", "systemd default.target", out.strip()))
+        # 延迟 1.2 秒再 isolate：先让 augus-mode 写完 current/state 并返回，再关闭当前图形会话
+        try:
+            subprocess.Popen(["sh", "-c", "sleep 1.2; systemctl isolate multi-user.target"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+            actions.append(("target", "isolate", "multi-user.target（1.2 秒后关闭图形会话）"))
+        except OSError as e:
+            actions.append(("warn", "isolate multi-user.target", str(e)))
+
+
+def emit_notice(text):
+    try:
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(os.path.join(STATE_DIR, "notice"), "w", encoding="utf-8") as f:
+            f.write("%d\t%s\n" % (int(time.time()), text))
+    except OSError:
+        pass
+
+
+def cmd_set(args):
+    mode = args.mode
+    requested_power = getattr(args, "power", None)
+    if requested_power and mode != "root":
+        print(C_YELLOW + "只有 Root 模式支持切换性能档（--power 仅用于 root）" + C_RESET)
+        return 1
+    cfg = load_mode(mode, power=requested_power)
+    meta = cfg.get("mode", {})
+    profiles = available_powers(cfg)
+    selected_power = meta.get("selected_power") if profiles else None
+    if meta.get("requires_ac") == "true" and not args.force:
+        ok, why = ac_status()
+        if not ok:
+            msg = "%s 仅连接电源时可用（当前：%s）" % (meta.get("title", mode), why)
+            print(C_YELLOW + "拒绝切换: " + msg + C_RESET)
+            emit_notice(msg)
+            return 2
+    if not args.dry_run and not is_root():
+        print(C_YELLOW + "切换模式需要 root 权限，请运行: sudo augus mode %s" % mode + C_RESET)
+        return 1
+    dry = args.dry_run
+    os.makedirs(STATE_DIR, exist_ok=True)
+    snap = load_snapshot()
+    actions = []
+    # 1) 先还原基线
+    restore_baseline(snap, actions, dry)
+    restore_ufw(snap, actions, dry)
+    # 2) 应用新配置
+    apply_power(cfg, snap, actions, dry)
+    apply_sysctl(cfg, snap, actions, dry)
+    apply_services(cfg, snap, actions, dry)
+    apply_env(cfg, actions, dry)
+    apply_unrestricted(cfg, snap, actions, dry)
+    apply_headless(cfg, snap, actions, dry)
+
+    if not dry:
+        save_snapshot(snap)
+        with open(CURRENT, "w", encoding="utf-8") as f:
+            f.write(mode + "\n")
+        if selected_power:
+            write_saved_power(selected_power, dry=False)
+        state = {
+            "mode": mode,
+            "label": meta.get("label", mode),
+            "title": meta.get("title", mode),
+            "description": meta.get("description", ""),
+            "color": meta.get("color", "#34d399"),
+            "badge": meta.get("badge", meta.get("label", mode.upper())),
+            "unrestricted": meta.get("unrestricted") == "true",
+            "requires_ac": meta.get("requires_ac") == "true",
+            "headless": meta.get("headless") == "true",
+            "power_profile": selected_power or "",
+            "power_label": POWER_LABELS.get(selected_power, "") if selected_power else "",
+            "power_profiles": [{"id": p, "label": POWER_LABELS.get(p, p)} for p in profiles],
+            "changed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "ac": ac_status()[0],
+            "actions": len(actions),
+        }
+        with open(STATE_JSON + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False, indent=1)
+        os.replace(STATE_JSON + ".tmp", STATE_JSON)
+        if args.default:
+            try:
+                os.makedirs(os.path.dirname(PERSIST), exist_ok=True)
+                with open(PERSIST, "w", encoding="utf-8") as f:
+                    f.write(mode + "\n")
+            except OSError as e:
+                print("写入默认模式失败: %s" % e)
+        audit("enter" if mode != "work" else "set", mode,
+              "dry=%s power=%s actions=%d" % (dry, selected_power or "-", len(actions)))
+        emit_signal(mode)
+
+    if args.json:
+        print(json.dumps({"mode": mode, "dry_run": dry,
+                          "power_profile": selected_power,
+                          "actions": [[a[0], a[1], a[2]] for a in actions]},
+                         ensure_ascii=False, indent=1))
+        return 0
+
+    title = "%s %s" % (meta.get("label", mode), meta.get("title", ""))
+    print(C_BOLD + "▶ 模式: " + title + C_RESET + (C_YELLOW + "  [dry-run]" if dry else ""))
+    if selected_power:
+        print("  性能档: %s（%s）  可用: %s" % (
+            POWER_LABELS.get(selected_power, selected_power), selected_power,
+            " / ".join("%s(%s)" % (POWER_LABELS.get(p, p), p) for p in profiles)))
+    if meta.get("unrestricted") == "true":
+        print(C_RED + "  !! ROOT · UNRESTRICTED：防火墙关闭、AppArmor 停用、全盘可毁、root 可 SSH。" + C_RESET)
+        print(C_RED + "  !! 系统不拦截任何操作（rm -rf /、dd 写盘、mkfs 均会真实执行），退出请运行 augus mode work。" + C_RESET)
+    if meta.get("headless") == "true":
+        print("  " + C_CYAN + "Server CLI：桌面与显示管理器将关闭；控制台登录 augus / augus；返回图形请运行 sudo augus mode work。" + C_RESET)
+    print("  %s" % meta.get("description", ""))
+    if not actions:
+        print("  （没有需要变更的设置：当前硬件没有对应调频接口）")
+    for kind, obj, detail in actions:
+        print("  [%s] %s %s" % (kind, obj, detail))
+    return 0
+
+
+def read_state():
+    try:
+        with open(STATE_JSON, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def cmd_power(args):
+    """Root 模式性能档：status / powersave / performance。"""
+    profile = getattr(args, "profile", None) or "status"
+    cur = (_read_text(CURRENT) or "work").strip()
+    if profile == "status":
+        cfg = load_mode("root")
+        profiles = available_powers(cfg)
+        active = cfg.get("mode", {}).get("selected_power") or "powersave"
+        data = {
+            "current_mode": cur,
+            "active": cur == "root",
+            "profile": active if cur == "root" else None,
+            "label": POWER_LABELS.get(active, active) if cur == "root" else "",
+            "available": [{"id": p, "label": POWER_LABELS.get(p, p)} for p in profiles],
+        }
+        if getattr(args, "json", False):
+            print(json.dumps(data, ensure_ascii=False, indent=1))
+            return 0
+        print(C_BOLD + "Augus OS Root 性能档" + C_RESET)
+        print("  当前模式  %s" % cur)
+        if cur == "root":
+            print("  当前档位  %s（%s）" % (POWER_LABELS.get(active, active), active))
+        else:
+            print("  当前档位  仅 Root 模式可调整（切到 Root 后自动使用上次选择的档位）")
+        for p in profiles:
+            print("  - %-12s %s" % (p, POWER_LABELS.get(p, p)))
+        print("  用法      sudo augus mode power powersave|performance")
+        return 0
+    if profile not in POWER_LABELS:
+        print(C_YELLOW + "未知性能档: %s（可选: powersave / performance）" % profile + C_RESET)
+        return 1
+    if cur != "root":
+        print(C_YELLOW + "仅 Root 模式可调整性能档（当前模式: %s）。请先运行: sudo augus mode root" % cur + C_RESET)
+        return 1
+    cfg = load_mode("root")
+    if profile not in available_powers(cfg):
+        print(C_YELLOW + "root.conf 未定义性能档: %s" % profile + C_RESET)
+        return 1
+    st = read_state() or {}
+    if st.get("mode") == "root" and st.get("power_profile") == profile:
+        print("%s 已是 %s 性能档（%s），无需重复切换。" % (
+            C_GREEN, POWER_LABELS[profile], profile) + C_RESET)
+        return 0
+    ns = argparse.Namespace(mode="root", dry_run=getattr(args, "dry_run", False),
+                            json=getattr(args, "json", False), force=False,
+                            default=False, power=profile)
+    return cmd_set(ns)
+
+
+def cmd_status(args):
+    cur = (_read_text(CURRENT) or "work").strip()
+    cfg = load_mode(cur if cur in MODES else "work")
+    meta = cfg.get("mode", {})
+    profiles = available_powers(cfg)
+    selected_power = meta.get("selected_power") if profiles else None
+    ok, why = ac_status()
+    snap = load_snapshot()
+    st = {
+        "current": cur,
+        "title": meta.get("title", cur),
+        "label": meta.get("label", cur),
+        "description": meta.get("description", ""),
+        "color": meta.get("color", "#34d399"),
+        "badge": meta.get("badge", cur.upper()),
+        "unrestricted": meta.get("unrestricted") == "true",
+        "requires_ac": meta.get("requires_ac") == "true",
+        "headless": meta.get("headless") == "true",
+        "power_profile": selected_power or None,
+        "power_label": POWER_LABELS.get(selected_power, "") if selected_power else "",
+        "power_profiles": [{"id": p, "label": POWER_LABELS.get(p, p)} for p in profiles],
+        "ac_online": ok,
+        "ac_detail": why,
+        "default": (_read_text(PERSIST) or "work").strip(),
+        "snapshot_entries": len(snap),
+        "state_file": read_state(),
+    }
+    if args.json:
+        print(json.dumps(st, ensure_ascii=False, indent=1))
+        return 0
+    print(C_BOLD + "Augus OS 模式引擎" + C_RESET)
+    print("  当前模式  %s  %s" % (meta.get("label", cur), meta.get("title", "")))
+    print("  说明      %s" % meta.get("description", ""))
+    if selected_power:
+        print("  性能档    %s（%s）" % (POWER_LABELS.get(selected_power, selected_power), selected_power))
+    print("  电源      %s（%s）" % ("已接电源" if ok else "电池供电", why))
+    print("  默认模式  %s" % st["default"])
+    print("  基线快照  %d 项" % len(snap))
+    print("  可选模式  W Work · G Game(仅AC) · S Studio(仅AC) · ROOT 开发者(无护栏) · SV Server(纯命令行)")
+    if selected_power:
+        print("  性能档切换 augus mode power powersave|performance")
+    return 0
+
+
+def cmd_boot(args):
+    if os.path.exists(CURRENT):
+        return 0
+    default = (_read_text(PERSIST) or "work").strip()
+    if default not in MODES:
+        default = "work"
+    ns = argparse.Namespace(mode=default, dry_run=False, json=False, force=False,
+                            default=False, power=None)
+    return cmd_set(ns)
+
+
+def cmd_default(args):
+    mode = args.mode
+    if mode not in MODES:
+        print("未知模式: %s" % mode)
+        return 1
+    os.makedirs(os.path.dirname(PERSIST), exist_ok=True)
+    with open(PERSIST, "w", encoding="utf-8") as f:
+        f.write(mode + "\n")
+    print("默认启动模式已设为: %s" % mode)
+    if mode == "server":
+        print("提示: 重启后进入纯命令行 Server 模式；在控制台运行 sudo augus mode work 可恢复图形。")
+    audit("default", mode)
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="augus-mode", description="Augus OS 五模式引擎")
+    sub = ap.add_subparsers(dest="cmd")
+    for m in MODES:
+        sp = sub.add_parser(m, help="切换到 %s 模式" % m)
+        sp.add_argument("--dry-run", action="store_true")
+        sp.add_argument("--json", action="store_true")
+        sp.add_argument("--force", action="store_true")
+        sp.add_argument("--default", action="store_true")
+        if m == "root":
+            sp.add_argument("--power", choices=("powersave", "performance"),
+                            help="Root 进入时使用的性能档（默认沿用上次选择）")
+    sp = sub.add_parser("set", help="切换到指定模式")
+    sp.add_argument("mode", choices=MODES)
+    sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument("--json", action="store_true")
+    sp.add_argument("--force", action="store_true")
+    sp.add_argument("--default", action="store_true")
+    sp.add_argument("--power", choices=("powersave", "performance"),
+                    help="仅 Root 模式：性能档（powersave 省电 / performance 性能）")
+    sp = sub.add_parser("power", help="Root 模式性能档：status / powersave / performance")
+    sp.add_argument("profile", nargs="?", default="status",
+                    choices=("status", "powersave", "performance"))
+    sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("status", help="查看当前模式")
+    sp.add_argument("--json", action="store_true")
+    sp = sub.add_parser("boot", help="开机应用默认模式")
+    sp = sub.add_parser("default", help="设置默认启动模式")
+    sp.add_argument("mode", choices=MODES)
+    args = ap.parse_args()
+
+    if args.cmd in MODES:
+        args.mode = args.cmd
+        if not hasattr(args, "power"):
+            args.power = None
+        return cmd_set(args)
+    if args.cmd == "set":
+        return cmd_set(args)
+    if args.cmd == "power":
+        return cmd_power(args)
+    if args.cmd == "status" or args.cmd is None:
+        if not hasattr(args, "json"):
+            args.json = False
+        return cmd_status(args)
+    if args.cmd == "boot":
+        return cmd_boot(args)
+    if args.cmd == "default":
+        return cmd_default(args)
+    ap.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=AUGUS 快速使用
+Name[en]=AUGUS Quick Use
+Comment=兼容 Windows 与 macOS 快捷键的系统级键位中心和动作面板
+Comment[en]=System-wide Windows and macOS compatible keymap center and quick actions
+Exec=/usr/local/bin/augus-quickuse-gui
+Icon=augusos-quickuse
+Terminal=false
+Type=Application
+Categories=Utility;System;Settings;
+Keywords=Keys;Shortcuts;Keymap;快捷键;键位;Windows;macOS;
+StartupNotify=true
+StartupWMClass=AugusOS-QuickUse

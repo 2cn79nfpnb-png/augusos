@@ -1,0 +1,6 @@
+[Augus OS 管理员免密授权]
+Identity=unix-group:sudo;unix-group:admin
+Action=*
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes

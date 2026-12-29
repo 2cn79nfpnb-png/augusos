@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# Augus OS 27 January —— Augus Spotlight 全局命令面板
+# 初稿：OpenCode (nemotron-3.5-lightning) 生成；由主工程师修复与加固后并入 airootfs。
+# 用法: augus-spotlight   （建议绑定 Super+Space，Esc 关闭，↑↓ 选择，Enter 执行）
+
+import ast
+import fcntl
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk, Pango
+except ImportError as e:
+    print("augus-spotlight 需要 python3-gi / gir1.2-gtk-3.0: %s" % e, file=sys.stderr)
+    sys.exit(1)
+
+HISTORY_PATH = os.path.expanduser("~/.config/augusos/spotlight-history.json")
+APPS_DIR = "/usr/share/applications"
+LOCAL_APPS_DIR = "/usr/local/share/applications"
+_APP_CACHE = {"stamp": None, "entries": [], "loaded_at": 0.0}
+
+SYSTEM_ACTIONS = [
+    (("工作", "办公", "work"), "切到 Work 工作模式", ["/usr/local/bin/augus-mode", "set", "work"], True),
+    (("游戏", "game"), "切到 Game 游戏模式", ["/usr/local/bin/augus-mode", "set", "game"], True),
+    (("工作站", "studio", "性能"), "切到 Studio 工作站模式", ["/usr/local/bin/augus-mode", "set", "studio"], True),
+    (("root", "开发者", "无护栏"), "切到 Root 开发者模式（无护栏）", ["/usr/local/bin/augus-mode", "set", "root"], True),
+    (("服务器", "server", "命令行", "cli", "headless"), "切到 Server 纯命令行模式（关闭桌面）", ["/usr/local/bin/augus-mode", "set", "server"], True),
+    (("root", "性能档", "performance"), "Root 模式切换为性能档", ["/usr/local/bin/augus-mode", "power", "performance"], True),
+    (("root", "省电档", "powersave"), "Root 模式切换为省电档", ["/usr/local/bin/augus-mode", "power", "powersave"], True),
+    (("截屏", "截图", "screenshot", "capture"), "截屏（Augus Capture / xfce4-screenshooter）",
+     ["xfce4-screenshooter"], False),
+    (("锁屏", "lock"), "锁定屏幕", ["xflock4"], False),
+    (("灵动岛", "island"), "显示 / 收起灵动岛", ["/usr/local/bin/augus-island-ctl", "toggle"], False),
+    (("区域模拟", "region", "地区", "城市", "模拟"), "打开 Augus 区域模拟",
+     ["/usr/local/bin/augus-region-gui"], False),
+    (("快捷指令", "shortcut", "shortcuts", "自动化"), "打开 Augus 快捷指令",
+     ["/usr/local/bin/augus-shortcuts-gui"], False),
+    (("快速使用", "quickuse", "快捷键", "keymap"), "打开 AUGUS 快速使用",
+     ["/usr/local/bin/augus-quickuse-gui"], False),
+    (("帧生成", "framegen", "frame gen"), "开关系统级帧生成", ["/usr/local/bin/augus-framegen", "toggle"], True),
+    (("关机", "poweroff", "shutdown"), "关机", ["systemctl", "poweroff"], True),
+    (("重启", "reboot", "restart"), "重启", ["systemctl", "reboot"], True),
+]
+
+
+def load_history():
+    try:
+        v = json.load(open(HISTORY_PATH, encoding="utf-8"))
+        return [str(x) for x in v] if isinstance(v, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def save_history(history):
+    try:
+        os.makedirs(os.path.dirname(HISTORY_PATH), exist_ok=True)
+        with open(HISTORY_PATH, "w", encoding="utf-8") as f:
+            json.dump(history[:40], f, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def clean_exec(exec_str):
+    for p in ("%u", "%U", "%f", "%F", "%d", "%D", "%i", "%c", "%k", "%s", "%S"):
+        exec_str = exec_str.replace(p, "")
+    return exec_str.strip()
+
+
+def _load_apps():
+    """扫描 .desktop 并缓存；目录时间戳变化或超过 60 秒才重扫，打字时零磁盘扫描。"""
+    dirs = [d for d in (LOCAL_APPS_DIR, APPS_DIR) if os.path.isdir(d)]
+    stamp = []
+    for d in dirs:
+        try:
+            stamp.append((d, os.stat(d).st_mtime_ns))
+        except OSError:
+            pass
+    stamp = tuple(stamp)
+    if (_APP_CACHE["stamp"] == stamp and _APP_CACHE["entries"]
+            and time.time() - _APP_CACHE["loaded_at"] < 60.0):
+        return _APP_CACHE["entries"]
+    entries = []
+    for d in dirs:
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for fname in names:
+            if not fname.endswith(".desktop"):
+                continue
+            path = os.path.join(d, fname)
+            name = name_zh = exec_val = icon = comment = keywords = ""
+            hidden = False
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("Name="):
+                            name = line[5:]
+                        elif line.startswith("Name[zh_CN]="):
+                            name_zh = line[11:]
+                        elif line.startswith("Exec="):
+                            exec_val = clean_exec(line[5:])
+                        elif line.startswith("Icon="):
+                            icon = line[5:]
+                        elif line.startswith("Comment="):
+                            comment = line[8:]
+                        elif line.startswith("Comment[zh_CN]="):
+                            comment = line[13:]
+                        elif line.startswith("Keywords="):
+                            keywords = line[9:].replace(";", " ")
+                        elif line.startswith("Keywords[zh_CN]="):
+                            keywords = line[14:].replace(";", " ")
+                        elif line in ("NoDisplay=true", "Hidden=true"):
+                            hidden = True
+                # 中文名称通常写在 Name[zh_CN]，但有些 .desktop 把中文放在 Name= 后
+            except OSError:
+                continue
+            if hidden or not exec_val:
+                continue
+            title = name_zh or name or fname[:-8]
+            if not title.strip():
+                continue
+            hay = " ".join((name, name_zh, fname[:-8], comment, keywords)).lower()
+            entries.append((title, exec_val, icon, hay))
+    _APP_CACHE["stamp"] = stamp
+    _APP_CACHE["entries"] = entries
+    _APP_CACHE["loaded_at"] = time.time()
+    return entries
+
+
+def search_apps(query):
+    q = query.lower().strip()
+    if not q:
+        return []
+    tokens = [t for t in q.split() if t]
+    scored = []
+    for title, exec_val, icon, hay in _load_apps():
+        if q not in hay and not all(t in hay for t in tokens):
+            continue
+        tl = title.lower()
+        if tl == q:
+            rank = 0
+        elif tl.startswith(q):
+            rank = 1
+        elif any(w.startswith(q) for w in hay.split()):
+            rank = 2
+        else:
+            rank = 3
+        scored.append((rank, len(title), title.lower(), title, exec_val, icon))
+    scored.sort(key=lambda x: (x[0], x[1], x[2]))
+    return [(title, ("app", exec_val), icon) for _, _, _, title, exec_val, icon in scored[:12]]
+
+
+def search_calculator(query):
+    if not re.match(r"^[0-9+\-*/(). ]+$", query):
+        return None
+    try:
+        node = ast.parse(query, mode="eval")
+        val = _eval_node(node.body)
+        if val is None:
+            return None
+        if isinstance(val, float) and val.is_integer():
+            val = int(val)
+        return str(val)[:120]
+    except Exception:
+        return None
+
+
+def _eval_node(n):
+    """纯 AST 计算器，不使用 eval（限制指数规模防 DoS）。"""
+    if isinstance(n, ast.Constant) and isinstance(n.value, (int, float)):
+        return n.value
+    if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.USub):
+        v = _eval_node(n.operand)
+        return -v if v is not None else None
+    if isinstance(n, ast.UnaryOp) and isinstance(n.op, ast.UAdd):
+        return _eval_node(n.operand)
+    if isinstance(n, ast.BinOp):
+        a, b = _eval_node(n.left), _eval_node(n.right)
+        if a is None or b is None:
+            return None
+        if isinstance(n.op, ast.Add):
+            return a + b
+        if isinstance(n.op, ast.Sub):
+            return a - b
+        if isinstance(n.op, ast.Mult):
+            return a * b
+        if isinstance(n.op, ast.Div):
+            return a / b if b != 0 else None
+        if isinstance(n.op, ast.Pow):
+            if abs(b) > 64:
+                return None
+            return a ** b
+    return None
+
+
+ACTION_ICONS = {
+    "工作": "applications-office", "游戏": "applications-games", "工作站": "computer",
+    "root": "dialog-warning", "截屏": "camera-photo", "锁屏": "system-lock-screen",
+    "灵动岛": "preferences-desktop-display", "帧生成": "video-display",
+    "关机": "system-shutdown", "重启": "system-reboot",
+}
+
+
+def search_system(query):
+    q = query.lower()
+    out = []
+    for keys, label, cmd, need_root in SYSTEM_ACTIONS:
+        if any(k.lower() in q for k in keys):
+            icon = ACTION_ICONS.get(keys[0], "system-run")
+            out.append((label, ("cmd", cmd, need_root), icon))
+    return out
+
+
+def launch_command(cmd, need_root=False):
+    cmd = list(cmd)
+    if need_root and os.geteuid() != 0:
+        cmd = ["pkexec"] + cmd
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        try:
+            subprocess.Popen(cmd, shell=False)
+        except OSError:
+            pass
+
+
+class SpotlightWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Augus Spotlight")
+        self.set_wmclass("augus-spotlight", "AugusOS-Spotlight")
+        self.set_decorated(False)
+        self.set_keep_above(True)
+        self.set_skip_taskbar_hint(True)
+        self.set_skip_pager_hint(True)
+        self.set_app_paintable(True)
+        self.set_default_size(680, 460)
+        self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
+        screen = self.get_screen()
+        vis = screen.get_rgba_visual()
+        if vis is not None:
+            self.set_visual(vis)
+        css = Gtk.CssProvider()
+        css.load_from_data(b"""
+            window { background: rgba(10,12,20,0.95); border-radius: 22px; border: 1px solid rgba(255,255,255,0.16); }
+            box.search-header {
+                background-image: linear-gradient(180deg, rgba(255,255,255,0.10), rgba(255,255,255,0.02));
+                border-bottom: 1px solid rgba(255,255,255,0.08);
+                padding: 14px 16px 10px 16px;
+            }
+            label.brand {
+                background-image: linear-gradient(135deg, #0A84FF, #64D2FF);
+                color: #ffffff; font-size: 17px; font-weight: 800;
+                border-radius: 13px; padding: 6px 11px;
+                border: 1px solid rgba(255,255,255,0.25);
+            }
+            entry {
+                background: rgba(255,255,255,0.06); color: #f4f6fb;
+                border: none; font-size: 17px; padding: 8px 4px;
+            }
+            entry selection { background: rgba(10,132,255,0.55); color: #ffffff; }
+            list { background: transparent; padding: 8px 10px; }
+            list row { padding: 8px 10px; border-radius: 12px; margin: 1px 0; }
+            list row:hover { background: rgba(255,255,255,0.06); }
+            list row:selected { background: rgba(10,132,255,0.30); }
+            label { color: #eef1f6; }
+            label.row-title { font-size: 14px; font-weight: 600; color: #f5f7fb; }
+            label.row-sub { font-size: 11px; color: rgba(235,240,250,0.55); }
+            label.empty-hint { font-size: 13px; color: rgba(235,240,250,0.42); padding: 18px 8px; }
+            label.footer { font-size: 11px; color: rgba(235,240,250,0.45); padding: 9px 18px 11px 18px;
+                           border-top: 1px solid rgba(255,255,255,0.07); }
+        """)
+        Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.add(shell)
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        head.get_style_context().add_class("search-header")
+        brand = Gtk.Label(label="A")
+        brand.get_style_context().add_class("brand")
+        brand.set_valign(Gtk.Align.CENTER)
+        head.pack_start(brand, False, False, 0)
+        self.entry = Gtk.Entry()
+        self.entry.set_has_frame(False)
+        self.entry.set_placeholder_text("搜索应用、算式或系统动作（区域模拟 / 快捷指令 / 帧生成 / 截屏）…")
+        self.entry.connect("changed", self.on_changed)
+        self.entry.connect("activate", self.on_activate)
+        head.pack_start(self.entry, True, True, 0)
+        shell.pack_start(head, False, False, 0)
+
+        self.listbox = Gtk.ListBox()
+        self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.set_activate_on_single_click(False)
+        self.listbox.connect("row-activated", self.on_row_activated)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_vexpand(True)
+        sw.add(self.listbox)
+        shell.pack_start(sw, True, True, 0)
+
+        self.lbl_footer = Gtk.Label(label="↑↓ 选择 · Enter 打开 · Esc 关闭", xalign=0)
+        self.lbl_footer.get_style_context().add_class("footer")
+        shell.pack_start(self.lbl_footer, False, False, 0)
+
+        self.connect("key-press-event", self.on_key)
+        self.connect("destroy", lambda *_: Gtk.main_quit())
+        width, height = 680, 460
+        try:
+            disp = Gdk.Display.get_default()
+            mon = disp.get_primary_monitor() or disp.get_monitor(0)
+            geo = mon.get_geometry()
+            self.move(geo.x + max(0, (geo.width - width) // 2), geo.y + 80)
+        except Exception:
+            self.move(200, 80)
+        self.entry.grab_focus()
+        # 单实例：再次启动时由 main() 发 SIGUSR1 唤醒已有窗口
+        for sig in (signal.SIGUSR1, signal.SIGUSR2):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self._on_wake_signal)
+        self.refresh()
+
+    def _on_wake_signal(self):
+        self.show_all()
+        self.present()
+        self.entry.grab_focus()
+        return True
+
+    def on_changed(self, *_):
+        self.refresh()
+
+    @staticmethod
+    def _fallback_icon(kind):
+        return {"app": "application-x-executable", "calc": "accessories-calculator",
+                "recent": "document-open-recent", "cmd": "system-run"}.get(kind, "system-run")
+
+    def _make_icon(self, icon, data):
+        kind = data[0] if isinstance(data, tuple) and data else "cmd"
+        img = None
+        if icon and os.path.isabs(icon) and os.path.exists(icon):
+            try:
+                img = Gtk.Image.new_from_file(icon)
+            except Exception:  # noqa: BLE001
+                img = None
+        if img is None:
+            name = icon or self._fallback_icon(kind)
+            try:
+                theme = Gtk.IconTheme.get_default()
+                if theme is None or not theme.has_icon(name):
+                    name = self._fallback_icon(kind)
+            except Exception:  # noqa: BLE001
+                name = self._fallback_icon(kind)
+            img = Gtk.Image.new_from_icon_name(name, Gtk.IconSize.LARGE_TOOLBAR)
+        img.set_pixel_size(28)
+        img.set_valign(Gtk.Align.CENTER)
+        return img
+
+    @staticmethod
+    def _subtitle(data):
+        kind = data[0] if isinstance(data, tuple) and data else ""
+        return {"app": "应用程序", "cmd": "系统动作", "calc": "计算器 · Enter 复制结果",
+                "recent": "最近搜索"}.get(kind, "")
+
+    def _build_row(self, title, data, icon):
+        row = Gtk.ListBoxRow()
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        box.pack_start(self._make_icon(icon, data), False, False, 0)
+        texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        lbl = Gtk.Label(label=title, xalign=0)
+        lbl.get_style_context().add_class("row-title")
+        lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        sub = Gtk.Label(label=self._subtitle(data), xalign=0)
+        sub.get_style_context().add_class("row-sub")
+        texts.pack_start(lbl, False, False, 0)
+        texts.pack_start(sub, False, False, 0)
+        box.pack_start(texts, True, True, 0)
+        row.add(box)
+        row._spot_data = data  # noqa
+        return row
+
+    def refresh(self):
+        q = self.entry.get_text().strip()
+        for row in self.listbox.get_children():
+            self.listbox.remove(row)
+        results = []
+        if q:
+            for h in load_history():
+                if h.lower() == q.lower() or q.lower() in h.lower():
+                    results.append(("最近: " + h, ("recent", h), "document-open-recent"))
+            results.extend(search_apps(q))
+            calc = search_calculator(q)
+            if calc is not None:
+                results.append(("= %s" % calc, ("calc", calc), "accessories-calculator"))
+            results.extend(search_system(q))
+        else:
+            for h in load_history()[:8]:
+                results.append(("最近: " + h, ("recent", h), "document-open-recent"))
+        seen, uniq = set(), []
+        for r in results:
+            if r[0] not in seen:
+                seen.add(r[0])
+                uniq.append(r)
+        self.results = uniq[:12]
+        for title, data, icon in self.results:
+            self.listbox.add(self._build_row(title, data, icon))
+        if not self.results:
+            row = Gtk.ListBoxRow()
+            row.set_selectable(False)
+            row.set_activatable(False)
+            hint = Gtk.Label(label="输入应用名称、算式（如 2+3*4）或系统动作（游戏 / 截屏 / 帧生成）")
+            hint.get_style_context().add_class("empty-hint")
+            row.add(hint)
+            self.listbox.add(row)
+        self.listbox.show_all()
+        selectable = [r for r in self.listbox.get_children() if r.get_selectable()]
+        if selectable:
+            self.listbox.select_row(selectable[0])
+        self.lbl_footer.set_text(
+            ("%d 条结果 · " % len(self.results) if self.results else "") +
+            "↑↓ 选择 · Enter 打开 · Esc 关闭")
+
+    def on_key(self, _w, event):
+        name = Gdk.keyval_name(event.keyval)
+        rows = [r for r in self.listbox.get_children() if r.get_selectable()]
+        if name == "Escape":
+            self.close()
+            return True
+        if name in ("Down", "Up") and rows:
+            sel = self.listbox.get_selected_row()
+            idx = rows.index(sel) if sel in rows else (-1 if name == "Down" else 0)
+            idx = (idx + (1 if name == "Down" else -1)) % len(rows)
+            self.listbox.select_row(rows[idx])
+            return True
+        return False
+
+    def on_activate(self, _entry):
+        self.execute_selected()
+
+    def on_row_activated(self, _lb, row):
+        self.execute_row(row)
+
+    def execute_selected(self):
+        row = self.listbox.get_selected_row() or self.listbox.get_row_at_index(0)
+        if row:
+            self.execute_row(row)
+
+    def execute_row(self, row):
+        data = getattr(row, "_spot_data", None)
+        if not data:
+            return
+        q = self.entry.get_text().strip()
+        if q:
+            h = load_history()
+            if q in h:
+                h.remove(q)
+            h.insert(0, q)
+            save_history(h)
+        kind, val = data
+        if kind == "calc":
+            try:
+                Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(val, -1)
+            except Exception:
+                pass
+        elif kind == "recent":
+            self.entry.set_text(val)
+            return
+        elif kind == "app":
+            try:
+                argv = shlex.split(val)
+                if argv:
+                    subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except Exception:
+                pass
+        elif kind == "cmd":
+            cmd, need_root = val
+            launch_command(cmd, need_root)
+        self.close()
+
+
+def main():
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        print("augus-spotlight: 需要图形会话", file=sys.stderr)
+        return 1
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    try:
+        os.makedirs(runtime, exist_ok=True)
+    except OSError:
+        pass
+    lock_path = os.path.join(runtime, "augus-spotlight.lock")
+    lock_fd = open(lock_path, "w")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        # 已有实例：唤醒它而不是再开一个窗口
+        try:
+            with open(lock_path, encoding="utf-8") as fh:
+                pid = int((fh.read() or "0").strip())
+            if pid > 0:
+                os.kill(pid, signal.SIGUSR1)
+        except (OSError, ValueError):
+            pass
+        lock_fd.close()
+        return 0
+    lock_fd.write(str(os.getpid()))
+    lock_fd.flush()
+    win = SpotlightWindow()
+    win._lock_fd = lock_fd  # noqa: SLF001 — 保持文件锁到进程退出
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

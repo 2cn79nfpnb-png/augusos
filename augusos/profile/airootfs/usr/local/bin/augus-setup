@@ -1,0 +1,990 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus OS 27 January —— 首次启动设置向导（GTK3，V1.0.0）。
+
+流程（安装完成后首次登录自动弹出）：
+  1 选择语言 → 2 国家与地区 → 3 启用 AI 智能助手（API 可选）→
+  4 默认模式 → 5 同意用户许可 → 6 完成（开源地址 + 内置软件清单）。
+
+设置写入 ~/.config/augusos/setup.json、locale.conf、license-accepted.json，并调用
+augus-mode / augus-ai / region_engine 应用；不伪造任何系统能力。
+"""
+import datetime
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+_GTK_IMPORT_ERROR = ""
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk  # noqa: E402
+except Exception as exc:  # 仅在没有 PyGObject 的宿主上触发；CLI 参数仍可用
+    _GTK_IMPORT_ERROR = str(exc)
+
+    class _DummyWindow:  # 供 SetupWindow 类定义占位；真正构造窗口前会在 main() 报错
+        pass
+
+    class _DummyGtk:
+        Window = _DummyWindow
+
+    Gtk = _DummyGtk
+    Gdk = None
+
+SCRIPT_DIR = os.path.dirname(os.path.realpath(__file__))
+for _p in (os.path.normpath(os.path.join(SCRIPT_DIR, "..", "lib", "augusos")),
+           "/usr/local/lib/augusos"):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+try:
+    import region_engine  # noqa: E402
+except Exception:  # noqa: BLE001
+    region_engine = None
+
+APP_NAME = "Augus OS 27 January"
+VERSION = "V1.0.0"
+BIN_DIR = os.environ.get("AUGUS_BIN_DIR", "/usr/local/bin")
+TUTORIAL_PATH = "/usr/share/doc/augusos/AugusOS_安装后设置教程.txt"
+TUTORIAL_CANDIDATES = [
+    TUTORIAL_PATH,
+    os.path.normpath(os.path.join(SCRIPT_DIR, "..", "..", "..", "..", "..", "AugusOS_安装后设置教程.txt")),
+    os.path.normpath(os.path.join(SCRIPT_DIR, "..", "..", "..", "..", "..", "..", "AugusOS_安装后设置教程.txt")),
+]
+
+
+def find_tutorial():
+    for p in TUTORIAL_CANDIDATES:
+        if os.path.exists(p):
+            return p
+    return TUTORIAL_PATH
+OPEN_SOURCE_FALLBACK = (
+    "https://github.com/2cn79nfpnb-png/augusos\n"
+    "项目账号：GitHub 2cn79nfpnb-png · Gitee augus_sheng（源码许可证：GPL-2.0）"
+)
+LANGUAGES = [
+    ("zh_CN", "简体中文 (zh_CN.UTF-8) · 推荐"),
+    ("en_US", "English (en_US.UTF-8)"),
+]
+MODES = [
+    ("work", "工作模式（Work）· 日常办公，尽可能降低 CPU/GPU 开销省电"),
+    ("game", "游戏模式（Game）· 强调度保障游戏资源，仅连接电源时可用"),
+    ("studio", "工作站模式（Studio）· 极限性能，拉满 CPU/GPU，仅连接电源时可用"),
+    ("root", "开发者 / Root 模式 · 解除限制、默认可执行系统级操作，会降低安全性"),
+    ("server", "服务器模式（Server）· 纯命令行，无图形桌面（重启后生效）"),
+]
+LICENSE_TEXT = """Augus OS 27 January · 用户许可协议（V1.0.0）
+====================================================================
+请在使用本系统前阅读以下条款。继续使用或点击“我已阅读并同意”即表示你理解并接受本协议。
+
+一、软件性质
+1. Augus OS 27 January（版本 V1.0.0）是基于 Ubuntu 22.04 LTS 用户态与开源组件构建的社区
+   Linux 发行版，包含项目自研脚本、主题、配置，以及大量第三方开源软件。
+2. 第三方软件各自遵循其原许可证（GPL、LGPL、MIT、Apache-2.0、MPL 等）；项目自有脚本与
+   主题的许可证以公开发布源码仓库中的 LICENSE 文件为准（未发布前随源码包说明）。
+3. 本系统按“现状”提供，不附带任何明示或暗示的担保；作者不对数据丢失、系统损坏、
+   业务中断或第三方索赔承担责任。请在安装前备份重要数据。
+
+二、高阶模式与数据风险
+1. Root 模式会解除多项系统限制，默认可执行包括删除系统文件在内的任意操作；Server 模式
+   会关闭图形桌面；Game / Studio 模式仅在连接电源时可用。启用这些模式造成的一切后果由
+   用户自行承担。
+2. 系统默认启用防火墙（ufw）、AppArmor 等安全机制；切换到 Root 模式或修改策略后安全性
+   可能下降。请勿在不可信网络或生产设备上随意启用 Root 模式。
+
+三、AI 智能助手与 API
+1. 启用 AI 智能助手为可选功能，不会自动启用。启用时由用户自行填写第三方 OpenAI 兼容
+   服务的 API Key、Base URL 与模型名；API Key 仅保存在当前用户权限 600 的本地配置文件中。
+2. AI 对话/代码请求会发送给用户选择的 API 服务商；网络费用、数据处理与隐私规则由用户与
+   服务商约定，与本系统无关。可选择“暂不使用”，不影响其他功能。
+
+四、地区与区域模拟
+1. 区域模拟仅改变本机软件可读取的地区画像（时区、语言、区域格式、本机定位 API 与仅本机
+   可见的 RFC 5737 文档模拟 IP 画像）。
+2. 纯本机软件不能改变公网出口 IP，不能替代 VPN/代理，也不能让远端网站判定为用户位于异地。
+3. 使用区域模拟及联网服务时，用户应遵守所在地区法律法规、运营商规则与网站服务条款。
+
+五、开源与无官方支持声明
+1. 本系统为个人/社区项目，不提供商业 SLA 或官方售后；问题反馈与源码获取以公开仓库为准。
+2. 文中提及的 Linux、Ubuntu、Firefox、LibreOffice 等名称与商标归各自权利人所有。
+3. 如不同意本协议任何条款，请不要继续使用；可选择关闭本向导并卸载/停止使用系统。
+"""
+
+CSS = b"""
+window.augus-setup {
+    background-color: rgba(14, 16, 28, 0.97);
+    color: #F5F5F7;
+    font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif;
+}
+.sidebar {
+    background-color: rgba(255,255,255,0.045);
+    border-right: 1px solid rgba(255,255,255,0.10);
+    padding: 24px 18px;
+}
+.side-title { font-size: 20px; font-weight: 800; color: #FFFFFF; }
+.side-sub { font-size: 12px; color: rgba(235,235,245,0.55); }
+.step { font-size: 13px; color: rgba(235,235,245,0.55); padding: 7px 10px; border-radius: 10px; }
+.step.active { background-color: rgba(10,132,255,0.25); color: #FFFFFF; font-weight: 700; }
+.step.done { color: rgba(100,210,255,0.85); }
+.page { padding: 30px 36px 18px 36px; }
+.title { font-size: 28px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 14px; color: rgba(235,235,245,0.70); }
+.panel {
+    background-color: rgba(255,255,255,0.065);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 16px;
+    padding: 16px 18px;
+}
+.hint { font-size: 12px; color: rgba(235,235,245,0.60); }
+.warn { font-size: 12px; color: #FFB4A2; }
+.error { font-size: 13px; color: #FF8A80; }
+.ok { font-size: 13px; color: #7EE787; }
+.primary { background-image: none; background-color: #0A84FF; color: #FFFFFF; border-radius: 12px; padding: 9px 22px; font-weight: 700; }
+.secondary { background-image: none; background-color: rgba(255,255,255,0.10); color: #F5F5F7; border-radius: 12px; padding: 9px 20px; }
+.footer { font-size: 12px; color: rgba(235,235,245,0.45); }
+"""
+
+
+def now():
+    return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def setup_dir():
+    return os.environ.get("AUGUS_SETUP_DIR") or os.path.expanduser("~/.config/augusos")
+
+
+def setup_file():
+    return os.path.join(setup_dir(), "setup.json")
+
+
+def load_setup():
+    try:
+        with open(setup_file(), "r", encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_json_private(path, data):
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, mode=0o700, exist_ok=True)
+    tmp = path + ".tmp.%d" % os.getpid()
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def get_open_source_url():
+    url = (os.environ.get("AUGUS_OPEN_SOURCE_URL") or "").strip()
+    if url:
+        return url
+    for p in ("/etc/augusos/about.json",):
+        try:
+            with open(p, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            u = str(d.get("open_source_url", "")).strip()
+            if u:
+                return u
+        except Exception:  # noqa: BLE001
+            pass
+    return OPEN_SOURCE_FALLBACK
+
+
+BUILTIN_GROUPS = [
+    ("系统与桌面", "Linux 6.8 HWE 内核 · Ubuntu 22.04 LTS 用户态 · Xfce 4.16 · picom 毛玻璃 · "
+                  "Plank Dock · LightDM · fcitx5 拼音输入法 · Liquid Glass 时间感知主题"),
+    ("Augus 自研应用", "augus 命令中心 · Augus Hub 控制中心 · 欢迎中心 · 灵动岛（含帧生成开关）· "
+                       "Augus 快捷指令 · AUGUS 快速使用 · Augus 区域模拟 · 主题引擎 · "
+                       "五模式引擎（Work/Game/Studio/Root/Server）· 多 Wi-Fi 聚合 · 系统级帧生成"),
+    ("浏览器与网络", "Firefox（Mozilla 官方中文版，非 Snap）· FileZilla · Remmina（RDP/VNC）· "
+                     "Transmission · Deluge · yt-dlp"),
+    ("办公与文本", "LibreOffice Writer / Calc / Impress / Draw / Math / Base · GNOME Text Editor · "
+                   "Mousepad · Vim · Nano"),
+    ("图形与影音", "GIMP · Inkscape · Drawing · ImageMagick · Shotwell · eog / Ristretto · Cheese · "
+                   "VLC · mpv · SMPlayer · Rhythmbox · Parole · Audacious · QuodLibet · ffmpeg / GStreamer"),
+    ("文件与终端", "Thunar（归档/卷管理/缩略图）· Engrampa · Xarchiver · Xfce Terminal · xterm · Tmux"),
+    ("系统工具", "Synaptic · GDebi · Timeshift · GParted · GNOME Disks · Baobab · GNOME Usage · "
+                 "Deja Dup · Seahorse · btop · htop · neofetch · nmtui · gnome-system-monitor · "
+                 "Calamares 安装器"),
+    ("日历与工具", "GNOME Calendar · Clocks · Weather · Calculator · Characters · Font Viewer · "
+                   "Logs · Maps"),
+    ("AI 编程助手", "OpenCode 1.19.6（augus-code / oc）· 预置 NVIDIA Nemotron 3.5 Lightning 30B A3B，"
+                    "可在本向导或 augus-setup 中改为自己的 OpenAI 兼容 API"),
+]
+
+
+def run_cmd(cmd, env=None, timeout=30):
+    try:
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           text=True, timeout=timeout, env=env)
+        return p.returncode, (p.stdout or "").strip(), (p.stderr or "").strip()
+    except Exception as exc:  # noqa: BLE001
+        return 127, "", str(exc)
+
+
+def bin_path(name):
+    local = os.path.join(BIN_DIR, name)
+    if os.path.exists(local):
+        return local
+    return shutil.which(name) or name
+
+
+class SetupWindow(Gtk.Window):
+    STEP_NAMES = ["① 语言", "② 国家与地区", "③ AI 智能助手", "④ 默认模式", "⑤ 用户许可", "⑥ 完成"]
+    PAGE_KEYS = ["welcome", "language", "region", "ai", "mode", "license", "finish"]
+    FIRST_STEP = {"language": 1, "region": 2, "ai": 3, "mode": 4, "license": 5, "finish": 6}
+
+    def __init__(self, first_run=False):
+        super().__init__(title="Augus OS 初始设置 · V1.0.0")
+        self.set_wmclass("augus-setup", "AugusOS-Setup")
+        self.get_style_context().add_class("augus-setup")
+        self.set_default_size(1040, 740)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+        self.first_run = first_run
+        self.state = load_setup()
+        self._applied = False
+        self._apply_report = []
+        self._current = "welcome"
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        self.add(root)
+
+        # ---------- 左侧步骤栏 ----------
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        side.set_size_request(210, -1)
+        side.get_style_context().add_class("sidebar")
+        title = Gtk.Label(label="Augus OS", xalign=0)
+        title.get_style_context().add_class("side-title")
+        sub = Gtk.Label(label="初始设置 · %s" % VERSION, xalign=0)
+        sub.get_style_context().add_class("side-sub")
+        side.pack_start(title, False, False, 0)
+        side.pack_start(sub, False, False, 10)
+        self.step_labels = []
+        for i, name in enumerate(self.STEP_NAMES):
+            lab = Gtk.Label(label=name, xalign=0)
+            lab.get_style_context().add_class("step")
+            self.step_labels.append(lab)
+            side.pack_start(lab, False, False, 0)
+        tip = Gtk.Label(label="可随时关闭窗口；\n未完成时下次登录会再次弹出。", xalign=0, wrap=True)
+        tip.get_style_context().add_class("hint")
+        side.pack_end(tip, False, False, 0)
+        root.pack_start(side, False, False, 0)
+
+        # ---------- 右侧内容 + 底部按钮 ----------
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        root.pack_start(right, True, True, 0)
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        right.pack_start(self.stack, True, True, 0)
+
+        self._build_welcome()
+        self._build_language()
+        self._build_region()
+        self._build_ai()
+        self._build_mode()
+        self._build_license()
+        self._build_finish()
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        for side_name in ("start", "end", "bottom"):
+            getattr(footer, "set_margin_" + side_name)(16)
+        self.footer_hint = Gtk.Label(label="", xalign=0)
+        self.footer_hint.get_style_context().add_class("footer")
+        footer.pack_start(self.footer_hint, True, True, 0)
+        self.btn_back = Gtk.Button()
+        self.btn_back.set_label("上一步")
+        self.btn_back.get_style_context().add_class("secondary")
+        self.btn_back.connect("clicked", self.on_back)
+        self.btn_next = Gtk.Button()
+        self.btn_next.set_label("下一步")
+        self.btn_next.get_style_context().add_class("primary")
+        self.btn_next.connect("clicked", self.on_next)
+        footer.pack_start(self.btn_back, False, False, 0)
+        footer.pack_start(self.btn_next, False, False, 0)
+        right.pack_end(footer, False, False, 0)
+
+        self._go("welcome")
+
+    # ------------------------- 页面构建 -------------------------
+    @staticmethod
+    def _set_ctx_class(widget, cls):
+        ctx = widget.get_style_context()
+        try:
+            names = list(ctx.list_classes())
+        except Exception:  # noqa: BLE001
+            names = list(getattr(ctx, "classes", []))
+        for n in names:
+            try:
+                ctx.remove_class(n)
+            except Exception:  # noqa: BLE001
+                pass
+        ctx.add_class(cls)
+
+    def _new_page(self, key):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.get_style_context().add_class("page")
+        self.stack.add_named(box, key)
+        return box
+
+    def _heading(self, box, title, subtitle):
+        t = Gtk.Label(label=title, xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label=subtitle, xalign=0, wrap=True)
+        s.get_style_context().add_class("subtitle")
+        box.pack_start(t, False, False, 0)
+        box.pack_start(s, False, False, 0)
+
+    def _build_welcome(self):
+        box = self._new_page("welcome")
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+        logo = Gtk.Image.new_from_icon_name("augusos", Gtk.IconSize.DIALOG)
+        logo.set_pixel_size(88)
+        hero.pack_start(logo, False, False, 0)
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        t = Gtk.Label(label="欢迎使用 Augus OS 27 January", xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label="%s · 安装完成后的 6 步基础设置" % VERSION, xalign=0)
+        s.get_style_context().add_class("subtitle")
+        titles.pack_start(t, False, False, 0)
+        titles.pack_start(s, False, False, 0)
+        hero.pack_start(titles, True, True, 0)
+        box.pack_start(hero, False, False, 8)
+
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.get_style_context().add_class("panel")
+        intro = Gtk.Label(
+            label="接下来会依次完成：\n"
+                  "  1. 选择语言（简体中文 / English）\n"
+                  "  2. 选择国家与地区（写入区域画像的基础地区）\n"
+                  "  3. 启用 AI 智能助手（可选；启用时填写 OpenAI 兼容 API，或选择不使用）\n"
+                  "  4. 选择默认启动模式（Work / Game / Studio / Root / Server）\n"
+                  "  5. 阅读并同意用户许可协议\n"
+                  "  6. 查看开源地址与系统内置软件清单",
+            xalign=0, wrap=True)
+        intro.get_style_context().add_class("subtitle")
+        panel.pack_start(intro, False, False, 0)
+        hint = Gtk.Label(label="所有设置只保存在当前用户配置中；涉及系统级的默认模式、语言与 AI 配置会调用对应工具应用。"
+                              "本向导不会启用 VPN，也不会修改公网网络出口。", xalign=0, wrap=True)
+        hint.get_style_context().add_class("hint")
+        panel.pack_start(hint, False, False, 0)
+        box.pack_start(panel, False, False, 0)
+
+    def _build_language(self):
+        box = self._new_page("language")
+        self._heading(box, "选择语言", "选择系统首选语言；语言偏好会写入 locale 配置，注销并重新登录后对新会话生效。")
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.get_style_context().add_class("panel")
+        lab = Gtk.Label(label="系统语言", xalign=0)
+        panel.pack_start(lab, False, False, 0)
+        self.lang_combo = Gtk.ComboBoxText()
+        for lid, text in LANGUAGES:
+            self.lang_combo.append(lid, text)
+        panel.pack_start(self.lang_combo, False, False, 0)
+        hint = Gtk.Label(label="当前向导界面固定为中文；English 需要系统已安装 en_US.UTF-8 语言包（Ubuntu 默认已含）。\n"
+                              "之后可在「系统设置 → 语言支持」或运行 sudo update-locale LANG=zh_CN.UTF-8 修改。",
+                         xalign=0, wrap=True)
+        hint.get_style_context().add_class("hint")
+        panel.pack_start(hint, False, False, 0)
+        box.pack_start(panel, False, False, 0)
+
+    def _build_region(self):
+        box = self._new_page("region")
+        self._heading(box, "选择国家与地区", "这是 Augus 区域画像的基础地区（origin）。之后可在「Augus 区域模拟」里切换目标地区与城市。")
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.get_style_context().add_class("panel")
+        lab = Gtk.Label(label="所在国家 / 地区", xalign=0)
+        panel.pack_start(lab, False, False, 0)
+        self.region_combo = Gtk.ComboBoxText()
+        self.region_ids = []
+        regions = []
+        if region_engine is not None:
+            try:
+                regions = [r for r in region_engine.all_regions() if r.get("id") != "overseas"]
+            except Exception:  # noqa: BLE001
+                regions = []
+        if not regions:
+            regions = [
+                {"id": "cn-mainland", "name": "中国大陆", "cities": []},
+                {"id": "hk", "name": "中国香港"}, {"id": "us", "name": "美国"},
+                {"id": "jp", "name": "日本"}, {"id": "sg", "name": "新加坡"},
+                {"id": "gb", "name": "英国"}, {"id": "de", "name": "德国"},
+            ]
+        for r in regions:
+            rid = r.get("id", "")
+            cities = r.get("cities") or []
+            extra = ""
+            if cities:
+                extra = " · %s · %s" % (cities[0].get("name", ""), cities[0].get("timezone", ""))
+            self.region_ids.append(rid)
+            self.region_combo.append(rid, "%s%s" % (r.get("name", rid), extra))
+        panel.pack_start(self.region_combo, True, True, 0)
+        self.region_detail = Gtk.Label(label="", xalign=0, wrap=True)
+        self.region_detail.get_style_context().add_class("subtitle")
+        panel.pack_start(self.region_detail, False, False, 0)
+        hint = Gtk.Label(label="说明：\n"
+                              "· 选择中国大陆：出于合规与设计约定，不启用区域模拟（仍可正常使用系统）。\n"
+                              "· 选择其他地区：可在「Augus 区域模拟」中进一步选择目标城市，模拟时区、语言/区域格式、"
+                              "本机定位 API 与仅本机可见的 RFC 5737 模拟 IP 画像。\n"
+                              "· 纯软件模拟不能改变公网出口 IP，也不能替代 VPN/代理；远端网站仍会看到你的真实网络来源。",
+                         xalign=0, wrap=True)
+        hint.get_style_context().add_class("hint")
+        panel.pack_start(hint, False, False, 0)
+        box.pack_start(panel, False, False, 0)
+        self.region_error = Gtk.Label(label="", xalign=0)
+        self.region_combo.connect("changed", self.on_region_changed)
+
+    def _build_ai(self):
+        box = self._new_page("ai")
+        self._heading(box, "启用 AI 智能助手", "AI 智能助手基于 OpenCode。启用需要填写 OpenAI 兼容 API；不需要时可选择暂不使用。")
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.get_style_context().add_class("panel")
+        swrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.ai_switch = Gtk.Switch()
+        self.ai_switch.set_active(False)
+        self.ai_switch.connect("notify::active", self.on_ai_switch)
+        swrow.pack_start(self.ai_switch, False, False, 0)
+        self.ai_switch_label = Gtk.Label(label="暂不使用 AI 智能助手（稍后可在 augus-setup 中重新开启）", xalign=0, wrap=True)
+        swrow.pack_start(self.ai_switch_label, True, True, 0)
+        panel.pack_start(swrow, False, False, 0)
+
+        self.ai_fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        keylab = Gtk.Label(label="API Key（必填；仅保存在当前用户 600 权限配置文件，不在界面回显）", xalign=0)
+        self.ai_key = Gtk.Entry()
+        self.ai_key.set_visibility(False)
+        self.ai_key.set_placeholder_text("例如 sk-...（选择启用后必填）")
+        urllab = Gtk.Label(label="Base URL（OpenAI 兼容端点，需包含 /v1）", xalign=0)
+        self.ai_base = Gtk.Entry()
+        self.ai_base.set_text("https://api.openai.com/v1")
+        modlab = Gtk.Label(label="模型名", xalign=0)
+        self.ai_model = Gtk.Entry()
+        self.ai_model.set_text("gpt-4o-mini")
+        for w in (keylab, self.ai_key, urllab, self.ai_base, modlab, self.ai_model):
+            self.ai_fields.pack_start(w, False, False, 0)
+        panel.pack_start(self.ai_fields, False, False, 0)
+        hint = Gtk.Label(label="· 启用后会把 provider=augus 写入 ~/.config/opencode/opencode.json，并在启用前自动备份原配置；\n"
+                              "· 停用 AI 智能助手会恢复启用前的配置，不删除系统预置文件；\n"
+                              "· 发送给 API 服务商的请求内容与费用由你与服务商约定；本系统不代为上传任何密钥。",
+                         xalign=0, wrap=True)
+        hint.get_style_context().add_class("hint")
+        panel.pack_start(hint, False, False, 0)
+        box.pack_start(panel, False, False, 0)
+        self.ai_error = Gtk.Label(label="", xalign=0)
+        self.ai_error.get_style_context().add_class("error")
+        box.pack_start(self.ai_error, False, False, 0)
+        self._sync_ai_fields()
+
+    def _build_mode(self):
+        box = self._new_page("mode")
+        self._heading(box, "选择默认模式", "选择每次开机默认进入的模式。首次设置建议选择「工作模式」，之后可在灵动岛或命令中心随时切换。")
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.get_style_context().add_class("panel")
+        lab = Gtk.Label(label="默认启动模式", xalign=0)
+        panel.pack_start(lab, False, False, 0)
+        self.mode_combo = Gtk.ComboBoxText()
+        for mid, text in MODES:
+            self.mode_combo.append(mid, text)
+        panel.pack_start(self.mode_combo, False, False, 0)
+        self.mode_detail = Gtk.Label(label="", xalign=0, wrap=True)
+        self.mode_detail.get_style_context().add_class("subtitle")
+        panel.pack_start(self.mode_detail, False, False, 0)
+        hint = Gtk.Label(label="· Game / Studio 模式仅连接电源时可用；若启动时未接电源会被模式守卫拒绝并回退到安全模式。\n"
+                              "· Root 模式默认可执行系统级操作（包括删除系统文件），系统安全性会下降。\n"
+                              "· Server 模式是纯命令行模式，重启后生效；在控制台运行 sudo augus mode work 可恢复图形桌面。",
+                         xalign=0, wrap=True)
+        hint.get_style_context().add_class("hint")
+        panel.pack_start(hint, False, False, 0)
+        box.pack_start(panel, False, False, 0)
+        self.mode_error = Gtk.Label(label="", xalign=0)
+        self.mode_combo.connect("changed", self.on_mode_changed)
+
+    def _build_license(self):
+        box = self._new_page("license")
+        self._heading(box, "用户许可协议", "请阅读以下协议；必须勾选“我已阅读并同意”才能继续完成设置。")
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_min_content_height(360)
+        tv = Gtk.TextView()
+        tv.set_editable(False)
+        tv.set_cursor_visible(False)
+        tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        tv.get_buffer().set_text(LICENSE_TEXT)
+        sw.add(tv)
+        box.pack_start(sw, True, True, 0)
+        agree_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.license_switch = Gtk.Switch()
+        self.license_switch.set_active(False)
+        self.license_switch.connect("notify::active", self.on_license_switch)
+        agree_lab = Gtk.Label(label="我已阅读并同意《Augus OS 27 January 用户许可协议》", xalign=0)
+        agree_row.pack_start(self.license_switch, False, False, 0)
+        agree_row.pack_start(agree_lab, True, True, 0)
+        box.pack_start(agree_row, False, False, 0)
+        self.license_status = Gtk.Label(label="尚未同意", xalign=0)
+        self.license_status.get_style_context().add_class("warn")
+        box.pack_start(self.license_status, False, False, 0)
+
+    def _build_finish(self):
+        box = self._new_page("finish")
+        self._heading(box, "设置完成", "以下是你的设置摘要、开源地址与系统内置软件清单。点击“完成”即可进入桌面。")
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.finish_view = Gtk.TextView()
+        self.finish_view.set_editable(False)
+        self.finish_view.set_cursor_visible(False)
+        self.finish_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sw.add(self.finish_view)
+        box.pack_start(sw, True, True, 0)
+
+    # ------------------------- 交互逻辑 -------------------------
+    def _go(self, key):
+        self._current = key
+        self.stack.set_visible_child_name(key)
+        step = self.FIRST_STEP.get(key, 0)
+        for i, lab in enumerate(self.step_labels):
+            self._set_ctx_class(lab, "step")
+            ctx = lab.get_style_context()
+            if step == i + 1:
+                ctx.add_class("active")
+            elif step > i + 1:
+                ctx.add_class("done")
+        self.btn_back.set_sensitive(True)
+        if key == "welcome":
+            self.btn_back.set_label("关闭")
+            self.btn_next.set_label("开始设置")
+            self.footer_hint.set_text("约 2 分钟 · 可随时关闭，下次登录继续")
+        elif key == "finish":
+            self.btn_back.set_label("上一步")
+            self.btn_next.set_label("完成")
+            self.footer_hint.set_text("设置已保存到 ~/.config/augusos/")
+        elif key == "license":
+            self.btn_next.set_label("同意并继续")
+            self.footer_hint.set_text("第 5 / 6 步")
+        else:
+            self.btn_back.set_label("上一步")
+            self.btn_next.set_label("下一步")
+            self.footer_hint.set_text("第 %d / 6 步" % step)
+
+    def on_back(self, _btn=None):
+        if self._current == "welcome":
+            self.destroy()
+            return
+        idx = self.PAGE_KEYS.index(self._current)
+        self._go(self.PAGE_KEYS[max(0, idx - 1)])
+
+    def on_region_changed(self, _combo=None):
+        rid = self.region_combo.get_active_id() or ""
+        if not rid:
+            self.region_detail.set_text("")
+            return
+        if rid == "cn-mainland":
+            self.region_detail.set_text("中国大陆 · Asia/Shanghai · 简体中文（zh_CN）· 人民币（CNY）· 区域模拟不启用")
+        elif region_engine is not None:
+            try:
+                r = region_engine.find_region(rid)
+                cities = r.get("cities") or []
+                c0 = cities[0] if cities else {}
+                self.region_detail.set_text(
+                    "%s · %s · %s · %s · 可选城市 %d 个" % (
+                        r.get("name", rid), c0.get("timezone", "—"), r.get("locale", "—"),
+                        r.get("currency", "—"), len(cities)))
+            except Exception as exc:  # noqa: BLE001
+                self.region_detail.set_text("地区详情不可用：%s" % exc)
+        else:
+            self.region_detail.set_text("地区 %s" % rid)
+
+    def on_ai_switch(self, sw=None, _pspec=None):
+        self._sync_ai_fields()
+
+    def _sync_ai_fields(self):
+        on = bool(self.ai_switch.get_active())
+        if on:
+            self.ai_switch_label.set_text("启用 AI 智能助手：请填写下方 API 信息")
+            if str(self.ai_key.get_text()).strip() == "" and self._existing_ai_enabled():
+                self.ai_key.set_placeholder_text("留空则保留已配置的 API Key")
+        else:
+            self.ai_switch_label.set_text("暂不使用 AI 智能助手（稍后可在 augus-setup 中重新开启）")
+        for w in (self.ai_key, self.ai_base, self.ai_model):
+            w.set_sensitive(on)
+        self.ai_error.set_text("")
+
+    def _existing_ai_enabled(self):
+        try:
+            p = subprocess.run([bin_path("augus-ai"), "status", "--json"], stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, text=True, timeout=8)
+            d = json.loads(p.stdout)
+            return bool(d.get("enabled"))
+        except Exception:  # noqa: BLE001
+            return bool(self.state.get("ai_enabled"))
+
+    def on_mode_changed(self, _combo=None):
+        mid = self.mode_combo.get_active_id() or "work"
+        info = {
+            "work": "适合日常办公、浏览与学习：在保持响应的情况下尽可能减少 CPU/GPU 开销，延长续航。",
+            "game": "强调度模式：优先给游戏分配 CPU/GPU 资源，减少不必要后台开销；仅连接电源时可用。",
+            "studio": "工作站模式：CPU/GPU 拉满、禁用省电限制；仅连接电源时可用。",
+            "root": "开发者 / Root 模式：解除多项限制、默认可执行系统级操作；方便维护，但系统安全性降低。",
+            "server": "服务器模式：纯命令行、无图形桌面；重启后进入，适合远程/服务器用途。",
+        }
+        self.mode_detail.set_text(info.get(mid, ""))
+
+    def on_license_switch(self, sw=None, _pspec=None):
+        if self.license_switch.get_active():
+            self.license_status.set_text("已同意 · 点击“同意并继续”保存")
+            self._set_ctx_class(self.license_status, "ok")
+        else:
+            self.license_status.set_text("尚未同意：必须打开开关表示同意后才能继续")
+            self._set_ctx_class(self.license_status, "warn")
+
+    def _current_values(self):
+        return {
+            "language": self.lang_combo.get_active_id() or "zh_CN",
+            "region": self.region_combo.get_active_id() or "cn-mainland",
+            "ai_enabled": bool(self.ai_switch.get_active()),
+            "ai_key": str(self.ai_key.get_text()).strip(),
+            "ai_base": str(self.ai_base.get_text()).strip(),
+            "ai_model": str(self.ai_model.get_text()).strip(),
+            "default_mode": self.mode_combo.get_active_id() or "work",
+            "license_accepted": bool(self.license_switch.get_active()),
+        }
+
+    def on_next(self, _btn=None):
+        key = self._current
+        if key == "welcome":
+            self._go("language")
+            return
+        if key == "language":
+            if not self.lang_combo.get_active_id():
+                self._go("language")
+                return
+            self._go("region")
+            return
+        if key == "region":
+            if not self.region_combo.get_active_id():
+                self.region_error.set_text("请先选择一个国家或地区。")
+                return
+            self.region_error.set_text("")
+            self._go("ai")
+            return
+        if key == "ai":
+            v = self._current_values()
+            if v["ai_enabled"]:
+                existing = self._existing_ai_enabled()
+                if not v["ai_key"] and not existing:
+                    self.ai_error.set_text("已选择启用 AI 智能助手：请填写 API Key，或关闭开关选择“暂不使用”。")
+                    return
+                if v["ai_base"] and not (v["ai_base"].startswith("http://") or v["ai_base"].startswith("https://")):
+                    self.ai_error.set_text("Base URL 必须以 http:// 或 https:// 开头。")
+                    return
+                if not v["ai_model"]:
+                    self.ai_error.set_text("请填写模型名（例如 gpt-4o-mini）。")
+                    return
+            self.ai_error.set_text("")
+            self._go("mode")
+            return
+        if key == "mode":
+            if not self.mode_combo.get_active_id():
+                self.mode_error.set_text("请选择一个默认模式。")
+                return
+            self.mode_error.set_text("")
+            self._go("license")
+            return
+        if key == "license":
+            if not self.license_switch.get_active():
+                self.license_status.set_text("尚未同意：必须打开开关表示同意后才能继续")
+                return
+            self._apply_all()
+            self._render_finish()
+            self._go("finish")
+            return
+        if key == "finish":
+            self.finish_setup()
+            return
+
+    # ------------------------- 应用设置 -------------------------
+    def _apply_all(self):
+        if self._applied:
+            return
+        v = self._current_values()
+        report = []
+        d = setup_dir()
+        os.makedirs(d, mode=0o700, exist_ok=True)
+
+        # 1) 语言偏好（当前用户）
+        loc_conf = os.path.join(d, "locale.conf")
+        env_vals = {
+            "zh_CN": {"LANG": "zh_CN.UTF-8", "LANGUAGE": "zh_CN:zh", "LC_ALL": ""},
+            "en_US": {"LANG": "en_US.UTF-8", "LANGUAGE": "en_US:en", "LC_ALL": ""},
+        }[v["language"]]
+        try:
+            with open(loc_conf, "w", encoding="utf-8") as f:
+                for k, val in env_vals.items():
+                    f.write("%s=%s\n" % (k, val))
+                f.write("# 由 augus-setup 写入；注销重新登录后生效。系统级永久设置：sudo update-locale LANG=%s\n" % env_vals["LANG"])
+            report.append("语言偏好：已写入 %s（%s）" % (loc_conf, env_vals["LANG"]))
+            # 仅当当前进程有 root 权限时才尝试系统级 update-locale；否则不弹提权对话框。
+            if os.geteuid() == 0 and shutil.which("update-locale"):
+                rc, _, err = run_cmd(["update-locale", "LANG=" + env_vals["LANG"]])
+                report.append("系统级 locale：%s" % ("已更新" if rc == 0 else "更新失败（%s）" % err[:80]))
+            else:
+                report.append("系统级 locale：未改动（需要时运行 sudo update-locale LANG=%s）" % env_vals["LANG"])
+        except OSError as exc:
+            report.append("语言偏好写入失败：%s" % exc)
+
+        # 2) 区域基础地区（origin）
+        if region_engine is not None:
+            try:
+                region_engine.set_origin(v["region"])
+                r = region_engine.find_region(v["region"])
+                report.append("国家与地区：基础地区已设为 %s（%s）" % (r.get("name", v["region"]), v["region"]))
+                if v["region"] == "cn-mainland":
+                    report.append("区域模拟：中国大陆基础地区不启用（合规设计）")
+                else:
+                    report.append("区域模拟：可在「Augus 区域模拟」中选择目标城市启用；不会改变公网出口 IP")
+            except Exception as exc:  # noqa: BLE001
+                report.append("国家与地区设置失败：%s" % exc)
+        else:
+            report.append("国家与地区：已保存偏好 %s（区域引擎不可用）" % v["region"])
+
+        # 3) AI 智能助手
+        env = os.environ.copy()
+        if v["ai_enabled"]:
+            if v["ai_key"]:
+                env["AUGUS_AI_API_KEY"] = v["ai_key"]
+            args = [bin_path("augus-ai"), "enable", "--base-url", v["ai_base"] or "https://api.openai.com/v1",
+                    "--model", v["ai_model"] or "gpt-4o-mini"]
+            if not v["ai_key"]:
+                args.append("--keep-existing-key")
+            rc, out, err = run_cmd(args, env=env, timeout=20)
+            if rc == 2 and "--keep-existing-key" in args:
+                # 已启用且留空 API Key：保留现有密钥，仅更新 Base URL / 模型
+                rc, out, err = run_cmd([bin_path("augus-ai"), "enable", "--base-url", v["ai_base"] or "https://api.openai.com/v1",
+                                        "--model", v["ai_model"] or "gpt-4o-mini"], env=env, timeout=20)
+            if rc == 0:
+                report.append("AI 智能助手：已启用（OpenCode provider=augus，模型 %s）" % (v["ai_model"] or "gpt-4o-mini"))
+            else:
+                report.append("AI 智能助手：启用失败（%s）" % (err or out or "未知错误"))
+        else:
+            rc, out, err = run_cmd([bin_path("augus-ai"), "disable"], env=env, timeout=15)
+            report.append("AI 智能助手：暂不使用%s" % ("（已恢复启用前配置）" if rc == 0 else "（停用调用失败：%s）" % (err or out)))
+
+        # 4) 默认启动模式
+        mode = v["default_mode"]
+        rc, out, err = run_cmd([bin_path("augus-mode"), "default", mode], timeout=20)
+        applied_mode = rc == 0
+        if not applied_mode and shutil.which("pkexec"):
+            rc2, out2, err2 = run_cmd(["pkexec", bin_path("augus-mode"), "default", mode], timeout=45)
+            if rc2 == 0:
+                applied_mode = True
+                out, err = out2, err2
+        if applied_mode:
+            report.append("默认模式：%s（已写入开机默认配置）" % mode)
+        else:
+            report.append("默认模式：%s（写入系统配置失败，需要管理员权限；可稍后运行 sudo augus-mode default %s）" % (mode, mode))
+
+        # 5) 许可协议
+        accepted_at = now()
+        lic_hash = hashlib.sha256(LICENSE_TEXT.encode("utf-8")).hexdigest()
+        try:
+            save_json_private(os.path.join(d, "license-accepted.json"), {
+                "version": VERSION, "accepted": True, "accepted_at": accepted_at, "license_sha256": lic_hash,
+            })
+            report.append("用户许可协议：已同意（%s）" % accepted_at)
+        except OSError as exc:
+            report.append("用户许可记录写入失败：%s" % exc)
+
+        state = {
+            "version": VERSION,
+            "language": v["language"],
+            "region": v["region"],
+            "ai_enabled": v["ai_enabled"],
+            "default_mode": mode,
+            "license_accepted": True,
+            "license_accepted_at": accepted_at,
+            "license_sha256": lic_hash,
+            "completed_at": now(),
+            "open_source_url": get_open_source_url(),
+            "updated_at": now(),
+        }
+        try:
+            save_json_private(setup_file(), state)
+            self.state = state
+        except OSError as exc:
+            report.append("设置记录写入失败：%s" % exc)
+        self._apply_report = report
+        self._applied = True
+
+    def _render_finish(self):
+        v = self._current_values() if not self._applied else {
+            "language": self.state.get("language", ""), "region": self.state.get("region", ""),
+            "ai_enabled": self.state.get("ai_enabled", False),
+            "default_mode": self.state.get("default_mode", ""),
+        }
+        # 以实际保存的 state 为准展示摘要
+        st = self.state
+        lines = []
+        lines.append("【设置摘要】")
+        lines.append("  语言：%s" % st.get("language", ""))
+        lines.append("  国家与地区：%s" % st.get("region", ""))
+        lines.append("  AI 智能助手：%s" % ("已启用（OpenAI 兼容 API）" if st.get("ai_enabled") else "暂不使用"))
+        lines.append("  默认模式：%s" % st.get("default_mode", ""))
+        lines.append("  用户许可：已同意（%s）" % st.get("license_accepted_at", ""))
+        lines.append("  设置文件：%s" % setup_file())
+        lines.append("")
+        lines.append("【应用结果】")
+        for item in (self._apply_report or []):
+            lines.append("  · " + item)
+        lines.append("")
+        lines.append("【开源地址】")
+        for ln in get_open_source_url().splitlines():
+            lines.append("  " + ln)
+        lines.append("")
+        lines.append("【内置软件清单】")
+        for name, apps in BUILTIN_GROUPS:
+            lines.append("  ▸ %s：%s" % (name, apps))
+        lines.append("")
+        lines.append("完整图文说明/命令手册请阅读：%s" % TUTORIAL_PATH)
+        self.finish_view.get_buffer().set_text("\n".join(lines))
+
+    def finish_setup(self):
+        d = setup_dir()
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        for marker in ("first-run-done", "setup-complete"):
+            try:
+                with open(os.path.join(d, marker), "w", encoding="utf-8") as f:
+                    f.write(now() + "\n")
+            except OSError:
+                pass
+        # 完成设置后打开欢迎中心，便于继续安装/体检；不阻塞本窗口退出
+        if not os.environ.get("AUGUS_SETUP_NO_SPAWN"):
+            try:
+                subprocess.Popen([bin_path("augusos-welcome")], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            except Exception:  # noqa: BLE001
+                pass
+        self.destroy()
+
+
+def load_defaults(win):
+    """把已有 setup.json 与当前环境回填到界面控件。"""
+    st = load_setup()
+    # 语言
+    lang = st.get("language") or "zh_CN"
+    if lang in [x[0] for x in LANGUAGES]:
+        win.lang_combo.set_active_id(lang)
+    else:
+        win.lang_combo.set_active_id("zh_CN")
+    # 地区：优先已有 setup，其次 region_engine 当前 origin
+    rid = st.get("region")
+    if not rid and region_engine is not None:
+        try:
+            rid = region_engine.current_origin()
+        except Exception:  # noqa: BLE001
+            rid = None
+    if rid not in win.region_ids:
+        rid = "cn-mainland" if "cn-mainland" in win.region_ids else (win.region_ids[0] if win.region_ids else None)
+    if rid:
+        win.region_combo.set_active_id(rid)
+    win.on_region_changed()
+    # 模式
+    mode = st.get("default_mode") or "work"
+    if mode not in [x[0] for x in MODES]:
+        mode = "work"
+    win.mode_combo.set_active_id(mode)
+    win.on_mode_changed()
+    # AI：回填 Base URL/模型（API Key 留空，不回显）
+    ai_base, ai_model, ai_on = "https://api.openai.com/v1", "gpt-4o-mini", bool(st.get("ai_enabled"))
+    try:
+        p = subprocess.run([bin_path("augus-ai"), "status", "--json"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, timeout=8)
+        d = json.loads(p.stdout)
+        if d.get("enabled"):
+            ai_on = True
+            ai_base = d.get("base_url") or ai_base
+            ai_model = d.get("model") or ai_model
+            if isinstance(ai_model, str) and "/" in ai_model and ai_model.startswith(str(d.get("provider", "")) + "/"):
+                ai_model = ai_model.split("/", 1)[1]
+    except Exception:  # noqa: BLE001
+        pass
+    win.ai_base.set_text(ai_base)
+    win.ai_model.set_text(ai_model)
+    win.ai_switch.set_active(ai_on)
+    win._sync_ai_fields()
+    # 许可：每次打开向导都要求重新明确同意（不预勾选）
+    win.license_switch.set_active(False)
+    win.on_license_switch()
+
+
+def show_state():
+    st = load_setup()
+    print(json.dumps(st, ensure_ascii=False, indent=2))
+    return 0
+
+
+def reset_setup():
+    """仅清理向导状态，不删除 AI/区域等实际配置；用于重新跑向导。"""
+    d = setup_dir()
+    for name in ("setup.json", "first-run-done", "setup-complete"):
+        try:
+            os.unlink(os.path.join(d, name))
+        except OSError:
+            pass
+    print("已清理设置向导状态；下次运行 augus-setup 将重新进入向导。")
+    return 0
+
+
+def main():
+    import argparse
+    ap = argparse.ArgumentParser(prog="augus-setup", description="Augus OS 27 January 首次启动设置向导")
+    ap.add_argument("--first-run", action="store_true", help="首次登录自动启动时使用（完成后写入标记）")
+    ap.add_argument("--print-tutorial", action="store_true", help="打印安装后设置教程路径（存在时一并输出正文）")
+    ap.add_argument("--show-state", action="store_true", help="以 JSON 输出当前设置向导状态")
+    ap.add_argument("--reset", action="store_true", help="清理向导标记，下次重新运行")
+    ap.add_argument("--version", action="version", version="Augus Setup %s" % VERSION)
+    args = ap.parse_args()
+    if args.show_state:
+        return show_state()
+    if args.reset:
+        return reset_setup()
+    if args.print_tutorial:
+        tp = find_tutorial()
+        print("安装后设置教程：%s" % tp)
+        try:
+            with open(tp, "r", encoding="utf-8") as f:
+                print(f.read())
+        except OSError:
+            print("（教程文件尚未安装到该路径；请查看源码包中的 AugusOS_安装后设置教程.txt）")
+        return 0
+    if _GTK_IMPORT_ERROR:
+        print("augus-setup 需要 GTK3（PyGObject）。错误: %s" % _GTK_IMPORT_ERROR, file=sys.stderr)
+        print("提示：--show-state / --print-tutorial / --reset 可在无 GTK 环境下使用。", file=sys.stderr)
+        return 1
+    win = SetupWindow(first_run=args.first_run)
+    load_defaults(win)
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

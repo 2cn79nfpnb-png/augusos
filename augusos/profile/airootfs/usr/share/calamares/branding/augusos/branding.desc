@@ -1,0 +1,86 @@
+# Augus OS 27 —— Calamares 品牌配置 v2
+#
+# 定义安装器的外观、欢迎信息、幻灯片。
+# 液态玻璃风格 · 深色主题
+
+# 品牌名称
+productName: "Augus OS 27 January"
+
+# 短名称（用于窗口标题）
+shortProductName: Augus OS
+
+# 版本
+version: "V1.0.0"
+
+# 短版本
+shortVersion: "V1.0.0"
+
+# 厂商
+vendor: Augus OS Project
+
+# URL（项目早期阶段，暂无官网与社区）
+homepageUrl: ""
+supportUrl: ""
+bugUrl: ""
+
+# 欢迎页左侧的 logo（宽高比建议 1:1，PNG）
+productLogo: square-logo.png
+
+# 欢迎页右侧的主图（建议 500x500 PNG，透明背景）
+productIcon: main-icon.png
+
+# 各语言欢迎信息
+welcomeStyleCalamares: true
+
+# 字体
+font: Noto Sans CJK SC 12
+
+# 幻灯片（安装过程显示）
+slideshow: "show.qml"
+
+# 安装完成后的提示
+strings:
+  welcomeMessage: "欢迎使用 Augus OS 27"
+  supportUrl:
+    - "Augus OS 目前处于早期阶段，暂无官网与社区"
+    - "如有问题，请通过源代码仓库反馈"
+
+# 图片资源
+images:
+  welcome: welcome.svg
+  install: install.svg
+  partition: partition.svg
+  users: users.svg
+  summary: summary.svg
+  finished: finished.svg
+
+# 颜色主题（Liquid Glass 增强版）
+colors:
+  background: "#050714"
+  surface: "#0A0E24"
+  surfaceElevated: "#0F1228"
+  primary: "#0A84FF"
+  accent: "#5E5CE6"
+  secondaryAccent: "#32D6E8"
+  text: "#FFFFFF"
+  textSecondary: "#8B92A8"
+  textTertiary: "#5A6070"
+  separator: "#1A1F30"
+  success: "#30D158"
+  warning: "#FFD60A"
+  error: "#FF453A"
+
+# 样式：Liquid Glass v2
+style:
+  sidebarMode: dark
+  windowMode: dark
+  blur: true
+  blurRadius: 40
+  cornerRadius: 16
+  cornerRadiusSmall: 8
+  borderWidth: 1
+  borderColor: "#1A1F30"
+  shadowRadius: 24
+  shadowOpacity: 0.45
+  animationDuration: 300
+  animationEasing: "OutCubic"

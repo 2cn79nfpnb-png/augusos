@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""AUGUS 快速使用 —— 兼容 Windows / macOS 快捷键的快捷键兼容中心（GTK3）。"""
+
+import os
+import subprocess
+import sys
+import threading
+
+LIB = os.environ.get("AUGUS_LIB_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "augusos")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+import keymap_engine as ke  # noqa: E402
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+CSS = b"""
+window.quwin {
+    background-image: linear-gradient(150deg, rgba(16,18,36,0.98), rgba(8,10,22,0.98) 58%, rgba(36,18,58,0.96));
+    color: #F5F5F7;
+    font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif;
+}
+.title { font-size: 26px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.65); }
+.footer { font-size: 12px; color: rgba(235,235,245,0.62); }
+.panel {
+    background-image: linear-gradient(160deg, rgba(255,255,255,0.10), rgba(255,255,255,0.035) 55%, rgba(100,210,255,0.05));
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 22px; padding: 16px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.20);
+}
+.side-title { font-size: 14px; font-weight: 700; color: rgba(245,245,247,0.92); }
+.dim { font-size: 12px; color: rgba(235,235,245,0.55); }
+button.pill {
+    background-color: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 999px; padding: 8px 16px;
+    color: #F5F5F7; font-size: 13px; font-weight: 600;
+}
+button.pill:hover { background-color: rgba(10,132,255,0.32); border-color: rgba(100,210,255,0.7); }
+button.pill.active { background-color: #0A84FF; border-color: #64D2FF; color: #FFFFFF; }
+button.pill.primary { background-color: rgba(10,132,255,0.75); border-color: rgba(100,210,255,0.75); }
+button.pill:hover.primary { background-color: #0A84FF; }
+button.pill:disabled { color: rgba(235,235,245,0.35); background-color: rgba(255,255,255,0.04); }
+button.keycard {
+    background-color: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.085);
+    border-radius: 14px; padding: 9px 11px;
+}
+button.keycard:hover { background-color: rgba(10,132,255,0.26); border-color: rgba(100,210,255,0.65); }
+.keycap {
+    background-color: rgba(255,255,255,0.13);
+    border: 1px solid rgba(255,255,255,0.22);
+    border-bottom-width: 3px; border-bottom-color: rgba(0,0,0,0.36);
+    border-radius: 8px; padding: 3px 7px; margin: 0 1px;
+    font-family: "JetBrains Mono", "Hack", "Noto Sans Mono", monospace;
+    font-size: 12px; font-weight: 800; color: #FFFFFF;
+}
+.keycap.blue { border-bottom-color: rgba(10,132,255,0.8); }
+.key-title { font-size: 13px; font-weight: 700; color: #FFFFFF; }
+.key-desc { font-size: 11px; color: rgba(235,235,245,0.6); }
+.chip {
+    background-color: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 999px; padding: 3px 10px;
+    font-size: 11px; color: rgba(235,235,245,0.78);
+}
+.hero {
+    background-image: linear-gradient(135deg, rgba(10,132,255,0.28), rgba(191,90,242,0.18));
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 16px; padding: 11px 14px;
+}
+.hero-title { font-size: 16px; font-weight: 800; color: #FFFFFF; }
+.hero-sub { font-size: 12px; color: rgba(235,235,245,0.72); }
+button.action {
+    background-color: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 14px; padding: 9px 10px;
+}
+button.action:hover { background-color: rgba(191,90,242,0.30); border-color: rgba(214,150,255,0.7); }
+.action-ico { font-size: 18px; font-weight: 700; color: #FFFFFF; }
+.action-title { font-size: 12px; font-weight: 700; color: #FFFFFF; }
+entry {
+    background-color: rgba(255,255,255,0.08);
+    color: #F5F5F7;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 10px; padding: 7px 10px;
+    caret-color: #FFFFFF;
+}
+entry:focus { border-color: rgba(100,210,255,0.8); }
+"""
+
+
+def _label(text="", cls=None, xalign=0, wrap=False, max_chars=80, ellipsize=False):
+    lbl = Gtk.Label(label=text)
+    lbl.set_xalign(xalign)
+    if cls:
+        for c in cls.split():
+            lbl.get_style_context().add_class(c)
+    if wrap:
+        lbl.set_line_wrap(True)
+        lbl.set_max_width_chars(max_chars)
+    if ellipsize:
+        lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        lbl.set_max_width_chars(max_chars)
+    return lbl
+
+
+def _clear(container):
+    for child in list(container.get_children()):
+        container.remove(child)
+
+
+class QuickUseWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="AUGUS 快速使用")
+        self.set_wmclass("augus-quickuse", "AugusOS-QuickUse")
+        self.get_style_context().add_class("quwin")
+        self.set_default_size(1180, 760)
+        self.set_size_request(980, 640)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        self.current = ke.current_profile()
+        self.profile_buttons = {}
+        self.bindings = []
+        self._busy = False
+
+        self._build_ui()
+        self.refresh_all()
+        self.show_all()
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, "set_margin_" + side)(18)
+        self.add(root)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        try:
+            img = Gtk.Image.new_from_icon_name("augusos", Gtk.IconSize.DIALOG)
+            img.set_pixel_size(48)
+            head.pack_start(img, False, False, 0)
+        except Exception:  # noqa: BLE001
+            pass
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        titles.pack_start(_label("AUGUS 快速使用", "title"), False, False, 0)
+        titles.pack_start(_label("兼容 Windows 与 macOS 快捷键 · 一键切换系统级键位方案", "subtitle"), False, False, 0)
+        head.pack_start(titles, True, True, 0)
+        self.btn_shortcuts = Gtk.Button(label="⌘ 打开快捷指令")
+        self.btn_shortcuts.get_style_context().add_class("pill")
+        self.btn_shortcuts.get_style_context().add_class("primary")
+        self.btn_shortcuts.connect("clicked", lambda *_: self.run_action("shortcuts", "打开 Augus 快捷指令"))
+        head.pack_end(self.btn_shortcuts, False, False, 0)
+        root.pack_start(head, False, False, 0)
+
+        # 方案切换条
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
+        bar.pack_start(_label("系统级快捷键方案", "side-title"), False, False, 0)
+        for name in ("windows", "macos", "augus"):
+            p = ke.PROFILES[name]
+            btn = Gtk.Button(label="%s · %s" % (p["short_label"], p["label"]))
+            btn.get_style_context().add_class("pill")
+            btn.set_tooltip_text(p["tagline"])
+            btn.connect("clicked", lambda _b, n=name: self.choose_profile(n))
+            bar.pack_start(btn, False, False, 0)
+            self.profile_buttons[name] = btn
+        self.lbl_applied = _label("", "dim")
+        self.lbl_applied.set_line_wrap(True)
+        self.lbl_applied.set_max_width_chars(40)
+        self.lbl_applied.set_xalign(1.0)
+        bar.pack_end(self.lbl_applied, True, True, 4)
+        root.pack_start(bar, False, False, 0)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        root.pack_start(body, True, True, 0)
+
+        # ---------- 左：当前方案快捷键速查 ----------
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        left.get_style_context().add_class("panel")
+        left.set_hexpand(True)
+        lhead = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.lbl_keys_title = _label("快捷键速查", "side-title")
+        lhead.pack_start(self.lbl_keys_title, False, False, 0)
+        self.lbl_keys_count = _label("", "chip")
+        lhead.pack_start(self.lbl_keys_count, False, False, 0)
+        left.pack_start(lhead, False, False, 0)
+        self.search_entry = Gtk.Entry()
+        self.search_entry.set_placeholder_text("搜索快捷键、动作名称…")
+        self.search_entry.connect("changed", lambda *_: self.refresh_bindings())
+        left.pack_start(self.search_entry, False, False, 0)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_vexpand(True)
+        self.bind_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        sw.add(self.bind_box)
+        left.pack_start(sw, True, True, 0)
+        self.lbl_method = _label("", "dim", wrap=True, max_chars=70)
+        left.pack_start(self.lbl_method, False, False, 0)
+        body.pack_start(left, True, True, 0)
+
+        # ---------- 右：快速动作 + 说明 ----------
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        right.get_style_context().add_class("panel")
+        right.set_size_request(390, -1)
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        hero.get_style_context().add_class("hero")
+        self.hero_title = _label("", "hero-title")
+        self.hero_sub = _label("", "hero-sub", wrap=True, max_chars=38)
+        hero.pack_start(self.hero_title, False, False, 0)
+        hero.pack_start(self.hero_sub, False, False, 0)
+        right.pack_start(hero, False, False, 0)
+        right.pack_start(_label("快速动作 · 点击立即执行", "side-title"), False, False, 0)
+        act_sw = Gtk.ScrolledWindow()
+        act_sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        act_sw.set_vexpand(True)
+        self.act_grid = Gtk.Grid(column_homogeneous=True, row_spacing=7, column_spacing=7)
+        act_sw.add(self.act_grid)
+        right.pack_start(act_sw, True, True, 0)
+        for i, act in enumerate(ke.QUICK_ACTIONS):
+            btn = Gtk.Button()
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            btn.get_style_context().add_class("action")
+            btn.set_tooltip_text(act["desc"])
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            box.pack_start(_label(act["icon"], "action-ico", xalign=0.5), False, False, 0)
+            box.pack_start(_label(act["title"], "action-title", xalign=0.5, ellipsize=True, max_chars=12), False, False, 0)
+            btn.add(box)
+            btn.connect("clicked", lambda _b, a=act: self.run_action(a["action"], a["title"]))
+            self.act_grid.attach(btn, i % 2, i // 2, 1, 1)
+        right.pack_start(_label("说明：Windows 方案把 Win 键映射为 Super（等同 Cmd），覆盖 Win+E/D/R/S/I/A/L、Ctrl+Shift+Esc、Win+方向键等；macOS 方案覆盖 Cmd+Space/Q/W/M/H/,/Shift+3/4/5 等；应用内快捷键仍由各应用自己决定。", "dim", wrap=True, max_chars=38), False, False, 0)
+        body.pack_start(right, False, False, 0)
+
+        self.lbl_status = _label("就绪", "footer")
+        root.pack_start(self.lbl_status, False, False, 0)
+
+    # ------------------------------------------------------------------ data / render
+    def set_status(self, text):
+        self.lbl_status.set_text(text)
+
+    def refresh_all(self):
+        st = ke.status(include_bindings=False)
+        self.current = st["profile"]
+        prof = ke.PROFILES[self.current]
+        for name, btn in self.profile_buttons.items():
+            ctx = btn.get_style_context()
+            if name == self.current:
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
+        self.hero_title.set_text("当前：%s（%s）" % (prof["label"], prof["short_label"]))
+        self.hero_sub.set_text(prof["tagline"])
+        if st["configured"]:
+            how = "xfconf 立即生效" if st["method"] == "xfconf" else "XML · 重新登录 Xfce 会话后生效"
+            self.lbl_applied.set_text("已应用 %d 项系统级快捷键\n写入方式：%s" % (st["binding_count"], how))
+            self.lbl_method.set_text("已由 AUGUS 快速使用接管系统级快捷键；切换方案会自动清除旧方案并写入新方案。")
+        else:
+            self.lbl_applied.set_text("尚未应用方案（默认 Augus 原生键位）\n点上方任意方案即可启用")
+            self.lbl_method.set_text("点上方 Windows / macOS 方案即可写入 Xfce 桌面全局快捷键；随时可切回 Augus 原生。")
+        self.refresh_bindings()
+
+    def refresh_bindings(self):
+        st = ke.status(include_bindings=True)
+        self.bindings = st["bindings"]
+        _clear(self.bind_box)
+        q = self.search_entry.get_text().strip().lower() if hasattr(self, "search_entry") else ""
+        shown = 0
+        for b in self.bindings:
+            hay = (" ".join(b["keys"]) + " " + b["title"] + " " + b["desc"] + " " + b.get("category", "")).lower()
+            if q and q not in hay:
+                continue
+            shown += 1
+            btn = Gtk.Button()
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            btn.get_style_context().add_class("keycard")
+            btn.set_tooltip_text("点击执行：%s" % b["desc"])
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=11)
+            caps = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=3)
+            caps.set_size_request(190, -1)
+            for k in b["keys"]:
+                cap = Gtk.Label(label=k)
+                cap.get_style_context().add_class("keycap")
+                if k in ("Win", "Cmd", "Super"):
+                    cap.get_style_context().add_class("blue")
+                caps.pack_start(cap, False, False, 0)
+            row.pack_start(caps, False, False, 0)
+            txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            txt.pack_start(_label(b["title"], "key-title", ellipsize=True, max_chars=18), False, False, 0)
+            txt.pack_start(_label(b["desc"], "key-desc", ellipsize=True, max_chars=28), False, False, 0)
+            row.pack_start(txt, True, True, 0)
+            row.pack_end(_label("▸", "dim", xalign=1.0), False, False, 0)
+            btn.add(row)
+            btn.connect("clicked", lambda _b, act=b: self.run_action(act["action"], act["title"]))
+            self.bind_box.pack_start(btn, False, False, 0)
+        if shown == 0:
+            self.bind_box.pack_start(_label("没有匹配的快捷键", "dim", xalign=0.5), False, False, 0)
+        self.bind_box.show_all()
+        self.lbl_keys_count.set_text("%d 项" % shown)
+
+    def choose_profile(self, name):
+        if self._busy:
+            return
+        self._busy = True
+        self.set_status("正在写入 %s 方案的系统级快捷键…" % ke.PROFILES[name]["short_label"])
+
+        def worker():
+            try:
+                st = ke.apply_profile(name)
+                GLib.idle_add(self._profile_done, name, st, None)
+            except Exception as exc:  # noqa: BLE001
+                GLib.idle_add(self._profile_done, name, None, str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _profile_done(self, name, st, err):
+        self._busy = False
+        if err:
+            self.set_status("切换失败: %s" % err)
+            return False
+        self.search_entry.set_text("")
+        self.refresh_all()
+        prof = ke.PROFILES[name]
+        if st["failed"]:
+            self.set_status("已切换到 %s（%d 项成功，%d 项失败）" % (prof["label"], st["applied"], st["failed"]))
+        elif st["method"] == "xfconf":
+            self.set_status("已切换到 %s · %d 项系统级快捷键立即生效" % (prof["label"], st["applied"]))
+        else:
+            self.set_status("已切换到 %s · 已写入 Xfce 配置（重新登录会话后生效）" % prof["label"])
+        return False
+
+    def run_action(self, action, title):
+        if self._busy:
+            return
+        self._busy = True
+        self.set_status("执行中：%s …" % title)
+
+        def worker():
+            try:
+                p = subprocess.run(["/usr/local/bin/augus-quickuse-helper", action],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
+                msg = ((p.stdout or "") + (p.stderr or "")).strip()
+                ok = p.returncode == 0
+            except Exception as exc:  # noqa: BLE001
+                ok, msg = False, str(exc)
+            GLib.idle_add(self._action_done, action, title, ok, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _action_done(self, action, title, ok, msg):
+        self._busy = False
+        short = msg.splitlines()[-1] if msg else ""
+        if len(short) > 70:
+            short = short[:67] + "…"
+        self.set_status("%s %s%s" % ("✓" if ok else "✗", title, (" · " + short) if short else ""))
+        if action == "quickuse":
+            return False
+        return False
+
+
+def main():
+    win = QuickUseWindow()
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

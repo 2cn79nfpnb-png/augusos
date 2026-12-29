@@ -1,0 +1,301 @@
+# Augus OS 27 January
+
+**开源仓库：<https://github.com/2cn79nfpnb-png/augusos>（GPL-2.0）**
+
+> 一个不靠模仿任何一家发行版取胜的桌面 Linux：**时间感知的液态玻璃界面**、**开箱即用的中文体验**、**会给自己打分的系统体检**，以及一个能说会道的 `augus` 命令中心。
+>
+> **版本策略：版本号永久固定为 `V1.0.0`，后续只做功能完善与修复，不再升级版本号。**
+
+| 项目 | 内容 |
+|---|---|
+| 版本 | **V1.0.0**（版本号永久冻结，不升级） |
+| 基础 | Ubuntu 22.04 LTS (jammy) 用户态 + Debian live-boot/casper 架构 |
+| 内核 | **Linux 6.8 HWE**（`linux-generic-hwe-22.04`，比 Ubuntu 22.04 原版 5.15 新 3 个次版本系列） |
+| 桌面 | Xfce 4.16 + picom（dual_kawase 毛玻璃）+ Plank Dock + LightDM，叠加自研 Liquid Glass 主题层 |
+| 镜像 | `out/augusos-V1.0.0-amd64.iso`（BIOS + UEFI 双启动 Live ISO，含 Calamares 安装器） |
+| 默认账户 | 用户 `augus` / 密码 `augus`（Live 自动登录，sudo 免密）；`root` / `augus` |
+| 语言 / 时区 | 简体中文 / Asia/Shanghai / fcitx5 输入法（拼音） |
+
+---
+
+## 1. 它和别的发行版有什么不一样
+
+### 1.1 时间感知的液态玻璃（Augus Theme Engine）
+
+别的系统换主题要你手动点，Augus OS 的桌面是**活的**：
+
+| 时段 | 模式 | 壁纸 | 外观 |
+|---|---|---|---|
+| 05:00 – 08:00 | `dawn` 晨曦 | 淡紫玫瑰金玻璃圆环 | 亮色玻璃 |
+| 08:00 – 17:00 | `day` 晴昼 | 浅蓝水滴玻璃 | 亮色玻璃 |
+| 17:00 – 20:00 | `dusk` 暮光 | 紫红琥珀落日玻璃球 | 暗色玻璃 |
+| 20:00 – 05:00 | `night` 深夜 | 深蓝液态玻璃环面 | 暗色玻璃 |
+
+- 后台守护进程 `augus-theme-engine --daemon` 每 5 分钟检查一次，跨时段自动切换壁纸、GTK 主题、面板不透明度、终端配色、暗色开关。
+- 想手动锁定？`augus theme night`（或 `augus theme auto` 回到自动）。
+- 亮/暗两套主题：`AugusOS-LiquidGlass`（暗）与 `AugusOS-LiquidGlass-Light`（亮），均为“半透明面板 + 冷白描边 + 系统蓝强调色”的玻璃质感。
+
+### 1.2 Augus Hub 控制中心（`augus-hub`）
+
+一个 GTK3 写的仪表盘，把“系统到底健不健康”摆到你面前：
+
+- 大大的 **健康评分 /100**（绿 ≥90，黄 ≥70，红 <70）
+- **10 项真实体检**：防火墙、AppArmor、APT 源、自动安全更新、待装更新、磁盘、内存、关键服务、时间同步、负载
+- **一键修复**：缺什么补什么（启动 ufw、启用 AppArmor、修复源、清理缓存），需要管理员权限时走 polkit 弹窗
+- **主题模式一键切换**：自动 / 晨曦 / 晴昼 / 暮光 / 深夜
+- **防火墙开关**、系统更新、Timeshift 快照、Calamares 安装、系统设置、欢迎中心
+
+### 1.3 `augus` 命令中心
+
+图形界面之外，终端里一条命令解决所有事：
+
+```bash
+augus status            # 一眼看清：模型、内核、内存、磁盘、防火墙、主题、更新数
+augus doctor            # 10 项体检 + 评分
+augus doctor --plain    # 机器可读输出：SCORE|92 / 1|防火墙|ufw active …
+augus fix               # 一键修复（sudo augus fix）
+augus theme dusk        # auto|dawn|day|dusk|night|light|dark|next
+augus update            # 刷新 APT 并升级
+augus clean             # 清 APT 缓存、缩略图缓存、journal
+augus apps              # 列出内置应用
+augus version           # 版本与构建信息
+```
+
+配套的 shell 别名（写进 `~/.bashrc`）：`augus-install`、`welcome`、`theme`、`update`、`ll`、`oc`、`augus-code`。
+
+### 1.4 内置 AI 编程助手：OpenCode（仅 Augus OS 预装预配）
+
+- 预装 **OpenCode 1.19.6**（单文件 ELF，位于 `/usr/local/bin/opencode`，仅依赖 glibc），在终端直接输入 `opencode` 或别名 `oc` 即可使用，无需任何安装。
+- **大模型已配置好**：用户骨架里的 `~/.config/opencode/opencode.json`（权限 600）预置了 NVIDIA NIM 提供方与模型 **`nvidia/nemotron-3.5-lightning-30b-a3b`**（配置 `model` 字段写为 `nvidia/nvidia/nemotron-3.5-lightning-30b-a3b`，首个 `nvidia/` 为 provider；Nemotron 3.5 Lightning 30B A3B，131072 token 上下文 / 16384 输出，支持 tool_call），走 `@ai-sdk/openai-compatible`，默认指向本机大模型网关 `http://127.0.0.1:8787/v1`（key 已写入配置文件，不在文档/日志中出现）。
+- **入口**：
+  - 终端：`opencode` / `oc`，或 `augus-code`（自动切到 `~/Projects`）
+  - 桌面与 Dock：应用「OpenCode AI 编程助手」（新徽标图标），Plank Dock 第 13 项
+  - 启动目录：`~/Projects`（首次登录自动创建）
+- **本地模型中继**：airootfs 内置 `/usr/local/bin/augus-nim-relay`（Python，监听 `127.0.0.1:8787`，把请求转发 NVIDIA API）；`augus-code` 启动器会在中继未运行时自动读取配置里的 key 并拉起中继，因此装到真机后只需联网即可直接用（不把 key 写入文档/脚本，运行时从 0600 配置读取）。
+- **网关不可达时**：直接编辑 `~/.config/opencode/opencode.json` 的 `provider.nvidia.options.baseURL` / `apiKey`，或临时用 `OPENCODE_CONFIG` 指向另一份配置，即可接任意 OpenAI 兼容端点；Augus Hub 的「AI 助手」检查会提示配置是否存在、权限是否为 600。
+- **保密**：`opencode.json` 只放在 `/etc/skel/.config/opencode/`（600），登录后复制给 `augus` 用户；分享镜像给他人前请删除该文件（`rm /etc/skel/.config/opencode/opencode.json` 后重打 ISO）。
+
+### 1.5 五模式引擎 · Root 性能档 · Server 纯命令行 · 灵动岛 · 多 Wi-Fi · 系统级帧生成
+
+- **五模式引擎 `augus-mode`**：`Work`（默认省电）、`Game`（仅插电，性能调度）、`Studio`（仅插电，工作站极限）、`Root`（无护栏开发者模式：停 AppArmor/ufw、放开 sysctl、root SSH、无过期）、`Server`（V1.0.0 新增，纯命令行服务器模式）。声明式配置在 `/etc/augusos/modes/*.conf`，切换前快照原值，退出/切换时完整还原；`augus-mode-guard` 守护拔电 1 秒内自动降级回 Work（Root / Server 无过期计时）。
+- **Root 性能档（V1.0.0）**：在 Root 模式内可随时切换 `powersave`（省电：powersave governor / 低功耗 EPP / no_turbo / 30fps 合成器）与 `performance`（性能：performance governor / 高性能 EPP / 144fps 合成器 / 关闭 vsync）；支持 `sudo augus mode power powersave|performance`、`augus-mode power`、`augus mode root --power performance`，以及灵动岛 / Augus Hub / Spotlight 按钮。切换只重放 Root 的 power 档并保留无护栏配置，退出 Root 仍按原始基线完整还原；上次选择写入 `/etc/augusos/root-power.conf` 下次沿用。
+- **Server 纯命令行（V1.0.0）**：`sudo augus mode server` 进入 headless 模式：以 `ConditionPathExists=!` drop-in 锁住显示管理器、`systemctl set-default multi-user.target` 并延迟 isolate 关闭桌面；仅保留 tty 登录（Live 账号 `augus` / 密码 `augus`）、网络、SSH、`augus` CLI。`sudo augus mode work`（或其他模式）会移除锁、恢复默认 target 并拉起 display-manager。`sudo augus mode default server` 可设为开机默认；BIOS isolinux 与 UEFI GRUB 菜单均新增「Server 模式（纯命令行）」独立启动项（`systemd.unit=multi-user.target`）。
+- **命令**：`augus mode [work|game|studio|root|server|status] [--dry-run]`、`augus mode power [status|powersave|performance]`、`augus-mode server --default`。
+- **灵动岛 `augus-island`**：桌面顶部正中黑色毛玻璃胶囊（GTK3 + Cairo，208×38 收起 / 500×356 展开，点击穿透形状裁剪）。收起态显示模式徽标（含 Server 的 `SV / Server CLI`）与帧生成/多 Wi-Fi 指示点；展开可一键切换五模式、仅在 Root 模式显示「Root 性能档：省电 / 性能」开关、开关系统级帧生成、调音量、看电量/CPU/内存/链路数，并提供搜索 / 截屏 / 控制中心 / 锁屏快捷按钮。`augus island [show|hide|toggle|on|off]`，配置 `~/.config/augusos/island.conf`。
+- **多 Wi-Fi 聚合 `augus-netd` + `augus-net`**：自动发现 Wi-Fi/有线/USB 网卡并采集 SSID/频段/信道/信号/IP/网关/RTT，支持 `smart|balance|mptcp|failover|turbo`（turbo 仅 Studio）五种策略，生成 nexthop 加权 ECMP/主备路由计划（`augus net plan`；`apply --yes` 才下发），`wifi scan/connect` 走 NetworkManager。单块无线网卡只能连一个 AP，真正多 Wi-Fi 需 ≥2 块无线网卡。
+- **系统级帧生成 `augus-framegen`**：系统控制面 + 合成器全屏直通/去垂直同步 + 会话帧节拍环境 + 守护进程全屏检测；`on/off/toggle`、`set quality|balanced|performance`、`multiplier 2-4`，默认仅全屏应用生效。**灵动岛展开卡右侧有「帧生成」开关**，收起态显示绿色 `2x` 指示点。真实中间帧插值最终依赖 GPU 驱动或应用支持，本模块不伪造硬件帧率翻倍。
+
+### 1.5.1 V1.0.0 功能打磨（一）（源码已并入 airootfs）
+
+- **Augus Hub 专属控制面板**：在控制中心内直接切换 Work / Game / Studio / Root / Server（当前模式高亮），Root 模式时额外显示「Root 性能档：省电 / 性能」快捷切换（V1.0.0），开关系统级帧生成并选择 quality / balanced / performance 档位，切换智能/均衡/MPTCP/故障切换/Turbo 网络策略，以及展开/收起灵动岛；同时修掉刷新时重复跑一次 `augus doctor` 的问题。
+- **Spotlight 更完整**：新增单实例锁与 `SIGUSR1` 唤醒，重复启动只唤起已有窗口；系统动作改用 `pkexec`，普通用户也能弹出授权；Xfce 骨架配置新增 `Super+Space` 快捷键。
+- **灵动岛修复与补全**：新增「搜索」快捷按钮；修复「截屏」按钮调用不存在的 `augus capture screenshot`，改为已预装的 `xfce4-screenshooter`。
+
+### 1.5.2 V1.0.0 性能与 UI 升级（源码已并入 airootfs）
+
+- **系统品牌统一**：显示名称统一为 **Augus OS 27 January**，覆盖 `os-release`、`lsb-release`、GRUB 菜单、Calamares 安装器、欢迎中心、Hub、欢迎横幅、桌面入口与 README/目标书。
+- **灵动岛性能**：非 Root 模式空闲时不再 60ms 重绘，仅窗口动画和 Root 红色呼吸描边触发绘制；收起态跳过全部控件刷新与 `pactl` 子进程轮询，电源状态改为 4 秒节流。
+- **守护进程降耗**：`augus-framegen-daemon` 在帧生成关闭时完全不调用 `xprop`，状态无变化不写 `active.json`；`augus-mode-guard` 仅在状态变化或 30 秒心跳时写盘；`augus-netd` 默认轮询间隔调至 10 秒。
+- **Spotlight 索引缓存**：`.desktop` 应用列表只在目录 mtime 变化或 60 秒后重扫，连续打字查询耗时从重复文件扫描降为内存匹配；新增中文 Comment/Keywords 搜索和匹配排序。
+- **UI 美化**：灵动岛增加模式色液态玻璃染色、顶部高光、玻璃渐变徽标、CPU / 内存渐变仪表条；Hub 增加渐变面板、版本徽章、自定义 Switch 与圆角下拉框；Spotlight 改为 680×460 玻璃面板，带品牌搜索栏、应用/动作图标、双行结果与底部快捷键提示。
+
+### 1.5.3 V1.0.0 模式扩展（源码已并入 airootfs）
+
+- **Root 模式性能档**：`root.conf` 改为 `[power.powersave]` / `[power.performance]` 双档；`augus-mode power status|powersave|performance` + `augus mode power ...` 可即时切换，状态写入 `state.json` 的 `power_profile` / `power_label` / `power_profiles`，选择同时落到 `/run/augusos/mode/power` 和 `/etc/augusos/root-power.conf`，下次进入 Root 自动沿用。
+- **Server 第五模式**：新增 `etc/augusos/modes/server.conf`；模式引擎新增 `headless=true` 处理：快照原默认 target、安装显示管理器 headless drop-in 与 `/etc/augusos/headless.lock`、切 `multi-user.target`、延迟 1.2 秒 isolate（先写完状态再关图形会话）；退出 Server 时自动清锁、`daemon-reload`、恢复原 target 并拉起 `display-manager.service`。`augus-mode-guard` 不会对 Server 做 AC 降级。
+- **入口覆盖**：灵动岛五按钮 + Root 性能档行；Augus Hub 五模式按钮 + Root 性能档行；Spotlight 增加 Server 与 Root 性能档动作；`augus` 命令中心支持 `mode server|sv` 和 `mode power`；`augus doctor` 识别 Server 与 Root 当前性能档；BIOS/UEFI 启动菜单增加 Server 纯命令行入口。
+
+### 1.5.4 V1.0.0 快捷指令与快速使用（源码已并入 airootfs）
+
+- **Augus 快捷指令（类 macOS 快捷指令）**：新增 `augus-shortcuts` CLI 与 `augus-shortcuts-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-Shortcuts`）。数据保存在 `~/.config/augusos/shortcuts/shortcuts.json`，内置 5 条示例（专注工作 / 游戏加速 / 夜色玻璃 / 快速截图 / 问候输入）。支持 **19 种动作块**：切换五模式、帧生成开关与档位、Liquid Glass 主题、多链路网络策略、灵动岛、打开应用 / 网址 / 文件、Shell 命令、桌面通知、询问输入、设置变量、等待、音量、屏幕亮度、截屏、锁屏、嵌套运行其他快捷指令；支持 `{{变量}}` 模板、运行输入弹窗、嵌套最多 5 层、dry-run、JSON 导入导出，以及给快捷指令绑定 Xfce 全局快捷键（实时会话走 `xfconf-query`，否则回写 `xfce4-keyboard-shortcuts.xml`，重新登录后生效）。CLI：`augus-shortcuts list|show|run|import|export|delete|seed|bind|last|types|gui`，命令中心入口 `augus shortcuts ...`。
+- **AUGUS 快速使用（兼容 Windows / macOS 快捷键）**：新增 `augus-quickuse` CLI、`augus-quickuse-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-QuickUse`）与 X11 动作助手 `augus-quickuse-helper`。三套系统级键位方案：**Windows 兼容 16 项**（Win+E/D/R/S/I/A/L、Ctrl+Shift+Esc、Win+方向键平铺/最大化、Win+Tab 等）、**macOS 兼容 13 项**（Cmd+Space/Q/W/M/H/`,`、Shift+3/4/5 截图、Ctrl+Cmd+Q 锁屏等）、**Augus 原生 6 项**；Win / Cmd 均映射为 `Super`。切换方案时先清理全部受管键位再写入新方案，状态记录在 `~/.config/augusos/quickuse/state.json`。助手实现 19 个动作（文件管理器、显示桌面切换、聚焦搜索、控制中心、设置、任务管理器、锁屏、fcitx5 中英切换、关闭/最小化/最大化/左右半屏平铺窗口、全屏/区域/工具截图、Alt+Tab 切换器等）；GUI 提供键帽速查卡片（可点击执行、可搜索）、19 个快速动作网格和方案一键切换。CLI：`augus-quickuse status|use windows|macos|augus|list|run <动作>|profiles|open`，命令中心入口 `augus quickuse ...`。
+- **入口与集成**：新增桌面入口 `augusos-shortcuts.desktop` / `augusos-quickuse.desktop`、Plank Dock 第 13/14 项；全尺寸 `augusos-shortcuts` / `augusos-quickuse` 图标从主徽标派生；Xfce 骨架快捷键新增 `Super+Shift+K` 打开快捷指令、`Super+Shift+U` 打开 AUGUS 快速使用；`augus help` 与子命令已接入 `shortcuts` / `quickuse`。
+- **验证**：`shortcuts_engine` 真实执行测试（input → setvar → shell → notify、嵌套快捷指令、dry-run、绑定/清除热点、删除后 reseed）通过；`keymap_engine` 在隔离目录下验证三方案切换与 XML 清理/写入通过；`augus-quickuse-helper` 以伪造的 `xdotool/xprop/wmctrl/fcitx5-remote/xfce4-screenshooter` 逐项验证 16 个动作调用通过；两个 GTK 界面在无头 GTK stub 下验证列表/搜索/新建/编辑/排序/删除/运行/导出导入/绑定快捷键/方案切换/动作回调通过；`py_compile` 与 `bash -n` 通过。真实 Xfce/X11 会话中的渲染与 xfconf 即时生效仍待 ISO 实机验证。
+
+### 1.5.5 V1.0.0 区域模拟（软件级地区环境模拟）
+
+- **定位与规则**：新增 `augus-region` CLI、`augus-region-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-Region`）、`region_engine.py` 与 `etc/augusos/region/regions.json`。基础地区（`origin`）为中国大陆时不启用区域模拟；基础地区改为中国香港或其他非中国大陆地区后，可选择目标地区与详细城市启用模拟（例如基础地区选中国香港 → 模拟美国洛杉矶）。**它不是 VPN**：只模拟本机软件环境，不代理网络流量，不能让远端网站看到异地源 IP。
+- **可选地区与城市**：内置 **44 个可选地区、121 个城市**（另有 `overseas` 基础地区标记）：中国大陆 4（北京/上海/深圳/广州）、中国香港 5（中环/尖沙咀/旺角/沙田/荃湾）、美国 10（纽约/洛杉矶/旧金山/芝加哥/西雅图/迈阿密/达拉斯/波士顿/华盛顿特区/檀香山）、日本 5（东京/大阪/京都/札幌/福冈）、英国 3、德国 4、法国 3、加拿大 3、澳大利亚 4、韩国 3、中国台湾 3、新加坡 1，以及荷兰、意大利、西班牙、俄罗斯、印度、巴西、墨西哥、土耳其、阿联酋、泰国、越南、马来西亚、印度尼西亚、菲律宾、新西兰、爱尔兰、瑞士、瑞典、挪威、波兰、南非、阿根廷、智利、埃及、以色列、葡萄牙、希腊、捷克、奥地利、比利时、丹麦、芬兰等 32 个地区（各 2~3 个主要城市）。支持常见别名：`uk`→`gb`、`usa`→`us`、`nyc`/`la`/`sf`、`bangalore`→`bengaluru`、`hcmc`→`ho-chi-minh-city` 等；所有城市 IP 均为 RFC 5737 文档保留地址且互不重复。
+- **模拟内容**：按所选城市/地区生成并应用画像——时区 `TZ`、语言与区域格式（`LANG` / `LC_TIME` / `LC_NUMERIC` / `LC_MONETARY` / `LC_MEASUREMENT`，本机未生成对应 locale 时仅写入提示环境变量而不破坏原语言）、货币与货币符号、日期格式、度量制、精确经纬度，并生成 `~/.config/augusos/region/env.sh`、`geo.json` 与独立 Firefox 模拟配置（`geo.provider.network.url` 指向本机 `http://127.0.0.1:8756/v1/geolocate`）。
+- **本机定位模拟服务**：`augus-region serve` 在 `127.0.0.1:8756` 提供 `GET /geo`、`/geolocate`、`/v1/geolocate`、`/json`、`/ip`、`/health`，支持 Mozilla / Google Geolocation 返回格式与通用地理 JSON；后台服务**动态读取最新状态**，切换城市无需重启端口；`augus-region browser` 自动确保服务运行并用独立 Firefox profile 打开模拟坐标地图；`augus-region use` 自动拉起后台服务。
+- **CLI**：`augus-region status | regions | cities <地区> | origin [地区|auto] | use <地区> [城市] [--system] [--no-server] | off [--stop-server] | whereami | env [--json] | geo | verify [--online] [--json] | run -- <命令> | serve [--port] | browser [--url] | gui`；命令中心入口 `augus region ...`。`run` 只给单个子进程注入 `TZ` / locale / `AUGUS_*` 环境变量，适合 `augus-region run -- bash`、`python3` 等；`verify` 检查环境文件、geo.json、Firefox 配置、Mock 服务实际返回；加 `--online` 会对比真实公网出口 IP，并明确提示“与模拟文档地址不同是预期结果”。
+- **系统时区安全回滚**：`--system` 以 root 尝试 `timedatectl set-timezone`（失败时回退 `/etc/localtime` 软链），在 `state.json` 记录 `original_timezone`；切换目标若继续 `--system` 不覆盖原始时区，不带 `--system` 切换或 `off`/停止模拟时自动恢复原时区；非 root 或失败时明确标注未修改系统时区。
+- **图形应用**：顶部基础地区选择（改回中国大陆会自动禁用并停止模拟），目标地区/城市联动并支持恢复时同步当前生效档案，实时画像预览（时区、语言、坐标、货币、模拟 IP），开始/停止（运行中切换城市会同步更新本机定位服务返回的经纬度）、启动模拟 Firefox、运行本机验证、运行日志与接口说明。
+- **集成**：Augus Hub 新增「Augus 区域模拟 / 快捷指令 / 快速使用 / Spotlight」快速入口；Spotlight 系统动作可搜索并打开区域模拟、快捷指令、快速使用；欢迎中心新增对应卡片；`augus` 命令中心 `region` 子命令接入 `run` / `verify`。
+- **诚实边界（不能替代 VPN）**：本功能只模拟系统/软件层面的地区环境与本机定位 API，**不能改变公网出口 IP**；`simulated_ip` 是 RFC 5737 文档地址，仅本机可见；任何按真实 TCP 源地址判断地区的网站/流媒体/账号风控仍会看到真实公网 IP。若要让远端看到真实异地 IP，必须通过代理、VPN 或节点中继——纯本机软件无法让远端服务器把其他 IP 视为你的来源，任何“不借助节点/代理就能伪装公网 IP”的说法都不成立。
+- **验证**：`region_engine` / CLI 实测通过：中国大陆基础地区拒绝模拟（退出码 2）、中国香港基础地区模拟美国洛杉矶/日本东京成功、**运行中直接切换日本→美国后 `/v1/geolocate` 返回新城市坐标**、`env.sh`/`geo.json`/`user.js` 正确生成、`verify` 全项通过、`verify --online` 正确显示真实出口 IP 与模拟地址不同、`run --no-server -- python3 -c ...` 正确注入 `TZ`/`AUGUS_REGION_CITY`/`AUGUS_SIMULATED_IP`、`off` 后 HTTPS/geo 端点返回 404、Firefox user.js 关闭地理定位、`--stop-server` 后端口关闭；时区应用/切换/停止/失败路径用 mock 验证通过；GTK3 界面在无头 stub 下验证门禁切换、城市联动、预览更新、运行中改城市同步服务端点、新窗口恢复生效档案、验证按钮与停止清理全部通过。真实 Xfce/X11 渲染与 Firefox 实机访问仍待 ISO 实机验证。
+
+### 1.5.6 V1.0.0 全应用质量修复
+
+- **修复致命启动崩溃**：`augus-island` 与 `augus-spotlight` 的 CSS 加载把 `b"""..."""`（bytes）再次 `.encode()`，在 Python 3 必然抛 `AttributeError: 'bytes' object has no attribute 'encode'`；已去掉多余的 `.encode()`，并用无头 GTK stub 实测两个主窗口可初始化（灵动岛、Spotlight 搜索与计算器/新增系统动作正常）。
+- **Spotlight 桌面入口补全**：`augusos-spotlight.desktop` 原先缺少 `Icon`、中文名、`Comment[zh_CN]`、`Keywords`、`StartupNotify`、`StartupWMClass`；已补齐并设置窗口 WMClass，系统动作新增区域模拟/快捷指令/快速使用。
+- **Hub / 欢迎中心入口补齐**：Hub 增加应用快捷入口行与版本脚注；欢迎中心增加区域模拟、快捷指令、快速使用三张卡片并扩大默认窗口避免 3 行卡片拥挤。
+- **状态信息补全**：`augus status` 增加版本行 `Augus OS 27 January · V1.0.0`；`augus-region` 帮助与 `augus help` 同步列出 `verify` / `run` / 44 个可选地区 121 城市。
+- **无头验证**：`augus-hub`、`augusos-welcome`、`augus-shortcuts-gui`、`augus-quickuse-gui`、`augus-region-gui`、`augus-spotlight`、`augus-island` 均在 GTK stub 下完成导入/实例化或核心逻辑测试；仍需真实 Xfce/X11 实机点验。
+
+### 1.5.7 V1.0.0 首次启动设置向导与 AI 助手配置
+
+- **六步设置向导 `augus-setup`**（GTK3，WMClass `AugusOS-Setup`，1040×740）：首次登录约 3 秒后自动弹出（`augusos-session-init` 检测无 `first-run-done`/`setup-complete` 时启动 `augus-setup --first-run`），左侧 6 步进度 + 右侧 Stack 页面：
+  1. **语言**：简体中文 `zh_CN` / English `en_US`，写入 `~/.config/augusos/locale.conf`；root 下调用 `update-locale`，普通用户完成页提示 `sudo update-locale LANG=…`。
+  2. **国家与地区**：列出 `region_engine` 的 44 个可选地区（代表城市/时区/locale/货币/城市数），调用 `region_engine.set_origin()`；中国大陆不启用区域模拟，非大陆可后续在「Augus 区域模拟」里选目标城市；界面明确“不改变公网出口 IP、不能替代 VPN”。
+  3. **AI 智能助手（可选）**：开关默认关闭；打开后填 API Key（隐藏输入）、Base URL（默认 `https://api.openai.com/v1`）、模型（默认 `gpt-4o-mini`）；启用时无 Key 阻止下一步并提示；已启用后重跑向导可留空 Key 沿用旧密钥；关闭开关会恢复启用前 OpenCode 配置。
+  4. **默认模式**：Work / Game / Studio / Root / Server 五项及说明，调用 `augus-mode default <模式>`（失败尝试 `pkexec`，仍失败给出 sudo 命令）。
+  5. **用户许可**：滚动展示《Augus OS 27 January 用户许可协议（V1.0.0）》全文，必须打开同意开关才能继续；写入 `license-accepted.json`（含 `accepted_at`/`license_sha256`）与 `setup.json`。
+  6. **完成页**：设置摘要、应用结果、开源地址、9 类内置软件清单与教程路径；点击完成写 `first-run-done`/`setup-complete` 并打开欢迎中心。开源地址从 `/etc/augusos/about.json` 的 `open_source_url` 读取，指向公开仓库 **<https://github.com/2cn79nfpnb-png/augusos>**（GPL-2.0）。
+- **AI 配置助手 `augus-ai`**：`status [--json]` / `enable [--api-key|AUGUS_AI_API_KEY] [--base-url] [--model] [--keep-existing-key]` / `disable` / `test [--online]`。首次启用前把 `~/.config/opencode/opencode.json` 备份为 `opencode.json.pre-augus-ai.bak`，在配置中增加 provider `augus`（`@ai-sdk/openai-compatible`）并把 `model` 改为 `augus/<模型>`；配置与 `ai.json` 均 600，`ai.json` 不保存明文 Key，状态与测试输出不回显完整 Key；停用恢复备份并删除备份。
+- **入口**：`augusos-setup.desktop`（设置菜单「Augus 初始设置」）、`augus setup ...`、`augus ai ...`；`augusos-session-init` 首启优先向导（向导缺失时回退欢迎中心）。
+- **教程**：`AugusOS_安装后设置教程.txt`（并安装到 `/usr/share/doc/augusos/`），含六步逐步说明、实际写入文件、AI API 示例、模式表、许可全文、开源地址如实说明、内置软件完整清单、常见问题与诚实边界。
+- **验证**：GTK stub 逻辑测试覆盖 7 个 Stack 页面、AI 无 Key 阻止、启用后保留旧 Key、停用恢复原配置、44 地区选择、默认模式写入、许可记录、完成页内容与完成标记；`augus-ai` 隔离实测启用/保留密钥/状态/测试/停用恢复均通过；真实 Xfce 会话与最终 ISO 尚未人工点验。
+
+### 1.6 安全基线（默认加固）
+
+- `ufw` 默认 **拒绝全部入站**，仅放行必要出站
+- **AppArmor** 启用，对浏览器、LibreOffice 等强制访问控制
+- **unattended-upgrades** 自动打安全补丁（Live 环境会后台静默禁用，安装到硬盘后生效）
+- polkit 规则让 `augus` 用户组可以免密执行安装器/修复工具（Live 体验优先），服务器场景建议移除 `50-augusos-admin.pkla`
+- `root` 与 `augus` 均设置密码，LightDM 自动登录仅作用于 Live 镜像
+
+---
+
+## 2. 内置应用一览（发行版该有的，一个不少）
+
+| 类别 | 应用 |
+|---|---|
+| 浏览器 | Firefox（Mozilla 官方 zh-CN 版，安装到 `/opt/firefox`，非 snap） |
+| 办公 | LibreOffice Writer / Calc / Impress / Draw / Math / Base（中文界面、Colibre 图标） |
+| 文本 | 文本编辑器（GNOME Text Editor）、Mousepad、Vim、Nano |
+| 文件 | Thunar（归档插件、卷管理、Tumbler 缩略图）、Engrampa、Xarchiver |
+| 终端 | Xfce Terminal（半透明玻璃皮肤）、xterm、Tmux |
+| 图形 | GIMP（含插件）、Inkscape、Drawing、ImageMagick、Shotwell、eog / Ristretto、Cheese |
+| 影音 | VLC、mpv、SMPlayer、Rhythmbox、Parole、Audacious、QuodLibet、ffmpeg + GStreamer 全编解码 |
+| 通讯/传输 | FileZilla、Remmina（RDP/VNC）、Transmission、Deluge、yt-dlp |
+| 系统工具 | Synaptic、GDebi、Timeshift、GParted、GNOME Disks、Baobab、GNOME Usage、Deja Dup、Seahorse、btop、htop、neofetch、nmtui、gnome-system-monitor |
+| 日历/工具 | GNOME Calendar、Clocks、Weather、Calculator、Characters、Font Viewer、Logs、Maps |
+| 输入法 | fcitx5 + 拼音 + 中文云拼音候选，`Ctrl+Space` 切换 |
+| 自动化 | Augus 快捷指令（`augus-shortcuts-gui` / `augus-shortcuts`）：类 macOS 快捷指令，19 种动作块、变量、嵌套、全局快捷键、导入导出 |
+| 快捷键 | AUGUS 快速使用（`augus-quickuse-gui` / `augus-quickuse`）：Windows / macOS / Augus 三套系统级键位方案 + 19 个快速动作 |
+| 区域模拟 | Augus 区域模拟（`augus-region-gui` / `augus-region`）：非中国大陆基础地区下模拟海外地区与城市（时区/语言/定位 API/模拟 IP 画像，不改变公网出口 IP） |
+| 初始设置 | Augus 初始设置（`augus-setup`）：语言 → 国家与地区 → AI 智能助手（API 可选）→ 默认模式 → 用户许可 → 完成页（开源地址 + 内置软件清单） |
+| 安装 | Calamares 图形安装器（中文向导，支持 alongside / erase / manual 分区） |
+| AI 编程 | OpenCode 1.19.6（预配置 NVIDIA Nemotron 3.5 Lightning 30B A3B，Dock「OpenCode AI 编程助手」，命令 `opencode` / `oc` / `augus-code`）；`augus-ai` 可写入自己的 OpenAI 兼容 API，或停用恢复预置配置 |
+
+启动器（Plank Dock）默认 16 项：控制中心、欢迎中心、Thunar、Firefox、终端、文本编辑器、计算器、VLC、GIMP、LibreOffice Writer、软件商店、安装 Augus OS、OpenCode AI 编程助手、Augus 快捷指令、AUGUS 快速使用、Augus 区域模拟。
+
+---
+
+## 3. 首次开机你会看到什么
+
+1. **GRUB 菜单**：Augus OS Liquid Glass 主题字样与 6.8 内核；5 秒后自动进入。
+2. **Plymouth 启动动画**：深蓝底 + 玻璃质感 Augus OS 徽标 + 旋转加载环。
+3. **LightDM 登录**：自动以 `augus` 登录；锁屏/换用户时是 Liquid Glass 背景 + 新徽标头像。
+4. **桌面**：四个时段壁纸之一铺满，无桌面图标；顶部一条 34px 半透明“悬浮玻璃”面板（左：Augus OS 徽标菜单、时钟；右：音量、托盘、显示桌面、会话）；底部 Plank 居中 Dock（放大动画 + 玻璃底）。
+5. **窗口**：标题栏为 Breeze 玻璃风，右上角关闭/最小化/最大化；所有 GTK 应用共用 Liquid Glass 主题；终端 78% 透明。
+6. **约 3 秒后**弹出 **Augus OS 初始设置**向导（6 步：选择语言 → 选择国家与地区 → 启用 AI 智能助手（可填 API 或选择不使用）→ 选择默认模式 → 同意用户许可 → 完成页查看开源地址与内置软件清单）。
+7. 点击“完成”后自动打开 **Augus OS 欢迎中心**（9 张卡片：安装到硬盘 / 控制中心 / 切换外观 / 系统更新 / 系统设置 / 终端 / 区域模拟 / 快捷指令 / 快速使用 + 系统信息条）；之后登录不再自动弹向导。完整操作见 `AugusOS_安装后设置教程.txt`。
+
+---
+
+## 4. 从源码构建
+
+### 4.1 环境
+
+- Ubuntu 22.04 或更新版本的 x86_64 机器，root/sudo，≥ 12 GB 空闲磁盘，可访问 Ubuntu 软件源与 `download.mozilla.org`
+- `scripts/host-setup-ubuntu.sh` 会幂等安装宿主机依赖（debootstrap、squashfs-tools、xorriso、grub-efi-amd64-bin、qemu-system-x86、ovmf 等），并把 `/etc/apt/sources.list` 切换到阿里云镜像（若原源不可达），同时生成 `grub-pc` 二进制以支持 BIOS 启动
+
+```bash
+cd augusos
+sudo bash scripts/host-setup-ubuntu.sh        # 宿主依赖
+sudo bash scripts/build-ubuntu.sh             # 9 阶段完整构建
+```
+
+### 4.2 流水线 9 个阶段
+
+| # | 阶段 | 说明 |
+|---|---|---|
+| 0 | `check_env` | 检查工具、磁盘、内存 |
+| 1 | `debootstrap` | `debootstrap jammy minbase`，先 `--rbind /dev`，容器里用 `container=lxc` 跳过 mknod |
+| 2 | `packages` | chroot 安装 367 个包（6.8 HWE 内核 + casper + Xfce + 全部应用）；中断后可自动续跑 |
+| 3 | `overlay` | rsync `profile/airootfs/` → 执行 `customize_airootfs.sh`、`02-user-home.sh` |
+| 4 | `firefox` | 从 Mozilla 下载 Firefox zh-CN tar 包到 `/opt/firefox` |
+| 5 | `cleanup_rootfs` | 清缓存、apt lists、machine-id 等 |
+| 6 | `squashfs` | `mksquashfs -comp zstd -Xcompression-level 15` 生成 `live/filesystem.squashfs` |
+| 7 | `bootloaders` | isolinux（BIOS）+ grub-mkstandalone 的 `BOOTX64.EFI`（UEFI 16 MB efi.img），写 `grub.cfg` / `isolinux.cfg`，卷标 `AUGUSOS_271` |
+| 8 | `iso` | `xorriso` 生成混合 ISO（可 dd / Ventoy / 虚拟机直挂） |
+| 9 | `verify` | 校验文件、体积、引导项 |
+
+常用参数：
+
+```bash
+sudo bash scripts/build-ubuntu.sh --stage=packages   # 只跑到指定阶段（断点调试）
+sudo bash scripts/build-ubuntu.sh --clean            # 清掉 work-ubuntu 重来
+sudo bash scripts/build-ubuntu.sh --with-macos-de    # 额外把 macos-de 源码放进 /usr/share/macos-de-src
+```
+
+每个成功阶段都会写 `work-ubuntu/.stage-<name>` 标记，重复运行自动跳过。
+
+### 4.3 源码目录
+
+```
+augusos/
+├── scripts/
+│   ├── build-ubuntu.sh            # 现行 9 阶段构建流水线（jammy + 6.8 HWE）
+│   ├── host-setup-ubuntu.sh       # 幂等宿主机依赖恢复
+│   └── build-ubuntu-livebuild.legacy.sh  # 旧 live-build 路线（已弃用）
+├── profile/
+│   ├── packages.jammy             # 367 个包清单
+│   ├── airootfs/                  # 覆盖进 rootfs 的全部文件
+│   │   ├── etc/                   # os-release、lightdm、xfconf、picom、polkit、fcitx5…
+│   │   ├── usr/local/bin/         # augus、augus-hub、augus-theme-engine、augusos-welcome、augus-region、augus-* 应用
+│   │   ├── usr/local/lib/augusos/ # 快捷指令/快速使用/区域模拟 Python 引擎
+│   │   ├── usr/share/themes/      # AugusOS-LiquidGlass（暗）/ -Light（亮）
+│   │   ├── usr/share/backgrounds/augusos/   # 四时段壁纸
+│   │   ├── usr/share/icons/hicolor/…/apps/augusos.png|svg   # 新徽标
+│   │   └── root/{customize_airootfs.sh,02-user-home.sh}
+│   └── efiboot / syslinux         # 引导配置
+├── out/                           # 构建产物 ISO
+└── work-ubuntu/                   # 构建工作区（rootfs、ISO 树）
+```
+
+---
+
+## 5. 运行与安装
+
+```bash
+# QEMU 冒烟（无 KVM 用 TCG，2 GB 内存起）
+qemu-system-x86_64 -m 2048 -smp 2 -cpu max -vga std \
+  -cdrom out/augusos-V1.0.0-amd64.iso
+
+# 真机：dd 到 U 盘，或直接丢进 Ventoy
+sudo dd if=out/augusos-V1.0.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=fsync
+```
+
+- 桌面双击 **“安装 Augus OS”** 或欢迎中心第一张卡片启动 Calamares。
+- 要保留设置与文件？给 U 盘/磁盘加一个卷标为 `casper-rw` 的 ext4 分区即可获得持久化 Live。
+- Live 中内存 ≥ 4 GB 时 casper 会把 squashfs 复制到内存运行（拔盘也能用）。
+
+---
+
+## 6. 徽标
+
+用户手绘草图（A 顶、B 左底、C 右底、D 底中、E 右上；蓝线 AB、AC、DC，橙线 DE）→ 多轮迭代 → 最终选定 **AI 玻璃质感版**：摆正的瘦长三角形，两条斜竖严格平行，橙线贴近底横，右下收尾延长。已生成 16–1024 px 全尺寸 PNG 与内嵌 SVG，替换了系统徽标、应用库图标、LightDM 头像、Calamares 品牌图与 Plymouth 主题标识。
+
+---
+
+## 7. 现状与诚实说明
+
+- ✅ 可构建：`build-ubuntu.sh` 全流程在本仓库完成（jammy rootfs → squashfs → BIOS/UEFI 双引导 ISO）。
+- ✅ 已落地：6.8 HWE 内核、Liquid Glass 暗/亮主题、四时段壁纸与主题引擎、欢迎中心、Augus Hub、`augus` CLI、Plank Dock、picom 毛玻璃、fcitx5 中文输入法、Calamares 中文安装器、367 包应用集。
+- ✅ V1.0.0 版本号冻结：系统版本统一为 **V1.0.0**（`augus` / `augus-island` / `augus-mode` / `augus-shortcuts` / `augus-quickuse` / `augusos-welcome` / `os-release` / `lsb-release` / Calamares 品牌 / ISO 文件名 `augusos-V1.0.0-amd64.iso` / 文档），后续只做功能完善，不再升级版本号。
+- ✅ V1.0.0 核心功能（源码已入 airootfs，待重打 ISO 实机验证）：五模式引擎 `augus-mode` + `augus-mode-guard`（Work / Game / Studio / Root / Server，Root 可切省电/性能档）、灵动岛 `augus-island`（含帧生成开关与 Root 性能档）、多 Wi-Fi 聚合 `augus-netd`/`augus-net`、系统级帧生成 `augus-framegen` + 守护进程；**Augus 快捷指令**（`augus-shortcuts` + GUI）与 **AUGUS 快速使用**（`augus-quickuse` + GUI + helper，Windows / macOS 系统级快捷键兼容）；**Augus 区域模拟**（`augus-region` + GUI + 本机模拟定位服务）；开发目标书已更新到 V1.0.0（`AugusOS_开发目标_四模式与灵动岛.txt`）。
+- ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 6 项）与 19 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
+- ✅ V1.0.0 首次设置向导：`augus-setup`（6 步向导 + 许可 + 完成页）、`augus-ai`（OpenAI 兼容 API 启用/停用恢复/状态/测试，密钥 600 且不回显）、`augus setup` / `augus ai` 子命令、`augusos-setup.desktop`、session-init 首启接入、`/etc/augusos/about.json` 与完整教程 `AugusOS_安装后设置教程.txt`；GTK stub 逻辑测试与 augus-ai 隔离测试通过，真实 Xfce 会话与 ISO 待验证；开源仓库已发布：**<https://github.com/2cn79nfpnb-png/augusos>**（GPL-2.0）。
+- ⚠️ **macos-de（独立 Rust/Smithay Wayland 合成器，约 5.6 万行，原仓库另一子项目）未作为主桌面交付**：其 `compositor` crate 仍有 125 个编译错误（wgpu 38、drm 25、gles 20、winit 18 等），`shell`/`theme`/`installer` 可通过 `cargo check`，`installer` 中的 waydroid 兼容模块已重写。它保留在源码中作为实验性路线，不打包进 ISO（除非 `--with-macos-de`）。
+- ⚠️ QEMU TCG（无 KVM）下流畅度较低属正常现象，真机/有 KVM 的机器上 picom 走 GLX 硬件加速。
+
+---
+
+## 8. 开源与许可证
+
+- 源码仓库：<https://github.com/2cn79nfpnb-png/augusos>
+- 项目自有脚本、主题与配置：GNU General Public License v2.0（见仓库根目录 `LICENSE`）。
+- 第三方软件（Ubuntu 组件、Firefox、LibreOffice、OpenCode 等）遵循各自原许可证；预置的 `etc/skel/.config/opencode/opencode.json` 含 API Key，不进入公开仓库，镜像外传前必须删除。

@@ -1,0 +1,14 @@
+[Unit]
+Description=Augus OS Multi-WiFi Link Aggregation Daemon
+After=NetworkManager.service network.target
+Wants=NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/augus-netd
+Restart=always
+RestartSec=3
+# 仅 root 运行；策略修改通过 augus-net / polkit
+
+[Install]
+WantedBy=multi-user.target

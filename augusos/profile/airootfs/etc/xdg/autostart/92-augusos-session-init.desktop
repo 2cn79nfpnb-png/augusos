@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Augus OS Session Init
+Comment=壁纸、主题、首次启动欢迎中心
+Exec=/usr/local/bin/augusos-session-init
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-Phase=Application

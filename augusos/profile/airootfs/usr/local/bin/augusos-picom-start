@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Augus OS Liquid Glass —— 启动 picom 毛玻璃合成器（失败自动重试，再失败则降级为仅阴影）
+# 支持 --restart 重载；系统级帧生成开启时追加 unredir-if-possible（全屏直通）
+CONF="/etc/xdg/augusos/picom.conf"
+mkdir -p "$HOME/.config/augusos" "$HOME/.cache/augusos"
+LOG="$HOME/.cache/augusos/picom.log"
+FRAMEGEN_STATE="/run/augusos/framegen/state.json"
+
+if [ "${1:-}" = "--restart" ]; then
+    pkill -x picom >/dev/null 2>&1 || true
+    sleep 0.4
+fi
+
+if [ -f "$FRAMEGEN_STATE" ] && command -v python3 >/dev/null 2>&1; then
+    if python3 -c 'import json,sys;sys.exit(0 if json.load(open("/run/augusos/framegen/state.json")).get("enabled") else 1)' 2>/dev/null; then
+        CONF="$HOME/.config/augusos/picom-framegen.conf"
+        { cat /etc/xdg/augusos/picom.conf; printf '\nvsync = false;\nunredir-if-possible = true;\n'; } > "$CONF"
+    fi
+fi
+
+if pgrep -x picom >/dev/null 2>&1; then exit 0; fi
+
+for i in 1 2 3; do
+    nohup picom --experimental-backends --config "$CONF" >>"$LOG" 2>&1 &
+    sleep 1.5
+    if pgrep -x picom >/dev/null 2>&1; then exit 0; fi
+done
+
+# 降级：关闭模糊，仅保留阴影 + 圆角
+sed -e 's/^blur-background = true;/blur-background = false;/' "$CONF" \
+    > "$HOME/.config/augusos/picom-fallback.conf"
+nohup picom --config "$HOME/.config/augusos/picom-fallback.conf" >>"$LOG" 2>&1 &
+exit 0

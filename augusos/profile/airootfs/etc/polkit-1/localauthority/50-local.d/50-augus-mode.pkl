@@ -1,0 +1,11 @@
+[Identity]
+Identity=unix-group:augus
+
+[Mode]
+AllowAny=no
+
+[org.augusos.Mode]
+Action=SwitchMode
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes

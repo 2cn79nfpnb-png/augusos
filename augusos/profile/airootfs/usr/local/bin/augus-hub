@@ -1,0 +1,606 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus OS 27 January —— Augus 控制中心 (GTK3)
+
+一个只属于 Augus OS 的一站式仪表盘：
+  · 实时健康评分（调用 `augus doctor` 的真实检查）
+  · 逐项体检结果列表
+  · 一键修复 / 重新体检
+  · 时间感知液态玻璃主题：自动 / 晨曦 / 晴昼 / 暮光 / 深夜
+  · 防火墙开关、系统更新、Timeshift 快照、安装系统、系统设置
+"""
+import json
+import os
+import subprocess
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gtk, Gdk, GLib  # noqa: E402
+
+AUGUS = "/usr/local/bin/augus"
+
+CSS = b"""
+window.hub {
+    background-image: linear-gradient(155deg, rgba(15,18,34,0.97), rgba(8,10,20,0.97));
+    color: #F5F5F7;
+    font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif;
+}
+.title    { font-size: 27px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.65); }
+.version-chip {
+    background-image: linear-gradient(135deg, rgba(10,132,255,0.34), rgba(100,210,255,0.18));
+    border: 1px solid rgba(100,210,255,0.42);
+    border-radius: 999px; padding: 6px 13px;
+    color: #D8F1FF; font-size: 12px; font-weight: 700;
+}
+.panel {
+    background-image: linear-gradient(160deg, rgba(255,255,255,0.10), rgba(255,255,255,0.035) 55%, rgba(10,132,255,0.05));
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 20px;
+    padding: 18px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.18);
+}
+.score-num { font-size: 64px; font-weight: 800; color: #30D158; }
+.score-num.warn { color: #FFD60A; }
+.score-num.bad  { color: #FF453A; }
+.score-den { font-size: 18px; color: rgba(235,235,245,0.55); }
+.score-label { font-size: 15px; font-weight: 700; }
+.row { padding: 6px 4px; }
+.row-name { font-size: 13px; font-weight: 700; }
+.row-detail { font-size: 12px; color: rgba(235,235,245,0.62); }
+.ok-mark { color: #30D158; font-size: 15px; font-weight: 800; }
+.bad-mark { color: #FF453A; font-size: 15px; font-weight: 800; }
+button.pill {
+    background-color: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 999px;
+    padding: 8px 16px;
+    color: #F5F5F7;
+    font-size: 13px;
+    font-weight: 600;
+}
+button.pill:hover { background-color: rgba(10,132,255,0.32); border-color: rgba(100,210,255,0.7); }
+button.pill.primary { background-color: #0A84FF; border-color: #0A84FF; }
+button.pill.primary:hover { background-color: #3399FF; }
+button.pill.active { background-color: rgba(10,132,255,0.55); border-color: #64D2FF; }
+button.pill.danger { background-color: rgba(255,69,58,0.28); border-color: rgba(255,105,97,0.6); }
+button.pill:disabled { background-color: rgba(255,255,255,0.035); border-color: rgba(255,255,255,0.06); color: rgba(235,235,245,0.28); }
+switch {
+    background-color: rgba(255,255,255,0.14);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 999px;
+    min-width: 42px; min-height: 22px;
+    padding: 2px;
+}
+switch:checked { background-color: #30D158; border-color: #30D158; }
+switch slider {
+    background-color: #FFFFFF; border-radius: 999px;
+    min-width: 20px; min-height: 20px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.35);
+}
+combobox button {
+    background-color: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 999px; padding: 5px 12px;
+    color: #F5F5F7; font-size: 12px;
+}
+combobox menu, combobox menu menuitem {
+    background-color: #141827; color: #F5F5F7;
+}
+combobox menu menuitem:hover { background-color: rgba(10,132,255,0.45); }
+separator { background-color: rgba(255,255,255,0.10); min-height: 1px; }
+.footer { font-size: 11px; color: rgba(235,235,245,0.42); }
+"""
+
+
+def run(cmd, timeout=8):
+    """同步执行并返回 stdout 文本（失败返回空串）"""
+    try:
+        out = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             timeout=timeout, text=True, errors="replace")
+        return out.stdout
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def spawn(cmd):
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[augus-hub] spawn {cmd}: {exc}", file=sys.stderr)
+
+
+class HubWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Augus OS 控制中心")
+        self.set_wmclass("augus-hub", "AugusOS-Hub")
+        self.get_style_context().add_class("hub")
+        self.set_default_size(1060, 700)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{side}")(26)
+        self.add(root)
+
+        # ---------- 标题栏 ----------
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        logo = Gtk.Image.new_from_icon_name("augusos", Gtk.IconSize.DIALOG)
+        logo.set_pixel_size(56)
+        head.pack_start(logo, False, False, 0)
+        tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t = Gtk.Label(label="Augus OS 控制中心", xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label="Augus Hub · 五模式 · Root 性能档 · 灵动岛 · 多链路 · 区域模拟 · 快捷指令 · 健康体检 · 液态玻璃主题", xalign=0)
+        s.get_style_context().add_class("subtitle")
+        tbox.pack_start(t, False, False, 0)
+        tbox.pack_start(s, False, False, 0)
+        head.pack_start(tbox, True, True, 0)
+        ver = Gtk.Label(label="Augus OS 27 January · V1.0.0")
+        ver.get_style_context().add_class("version-chip")
+        ver.set_valign(Gtk.Align.CENTER)
+        head.pack_end(ver, False, False, 0)
+        root.pack_start(head, False, False, 4)
+
+        # ---------- 主体：左评分卡 + 右检查列表 ----------
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        root.pack_start(body, True, True, 0)
+
+        # 左：评分卡
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        left.get_style_context().add_class("panel")
+        left.set_size_request(270, -1)
+        sc = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        snum_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        self.score_num = Gtk.Label(label="--")
+        self.score_num.get_style_context().add_class("score-num")
+        den = Gtk.Label(label="/100", yalign=1.0)
+        den.get_style_context().add_class("score-den")
+        snum_row.pack_start(self.score_num, False, False, 0)
+        snum_row.pack_start(den, False, False, 0)
+        snum_row.set_halign(Gtk.Align.CENTER)
+        self.score_label = Gtk.Label(label="正在体检…")
+        self.score_label.get_style_context().add_class("score-label")
+        self.score_label.set_halign(Gtk.Align.CENTER)
+        sc.pack_start(snum_row, False, False, 0)
+        sc.pack_start(self.score_label, False, False, 2)
+        left.pack_start(sc, False, False, 6)
+
+        desc = Gtk.Label(label="评分来自 10 项真实系统检查：防火墙、AppArmor、安全源、自动更新、待装更新、磁盘、内存、服务健康、时间同步、负载。")
+        desc.set_line_wrap(True)
+        desc.set_max_width_chars(28)
+        desc.get_style_context().add_class("row-detail")
+        desc.set_xalign(0)
+        left.pack_start(desc, False, False, 2)
+        left.pack_start(Gtk.Separator(), False, False, 6)
+
+        self.btn_rescan = Gtk.Button(label="重新体检")
+        self.btn_rescan.get_style_context().add_class("pill")
+        self.btn_rescan.get_style_context().add_class("primary")
+        self.btn_rescan.connect("clicked", lambda *_: self.refresh())
+        left.pack_start(self.btn_rescan, False, False, 0)
+
+        self.btn_fix = Gtk.Button(label="一键修复（管理员）")
+        self.btn_fix.get_style_context().add_class("pill")
+        self.btn_fix.connect("clicked", self.on_fix)
+        left.pack_start(self.btn_fix, False, False, 0)
+
+        self.fw_btn = Gtk.Button(label="防火墙：检测中…")
+        self.fw_btn.get_style_context().add_class("pill")
+        self.fw_btn.connect("clicked", self.on_fw_toggle)
+        left.pack_start(self.fw_btn, False, False, 0)
+
+        # 右：检查列表
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        right.get_style_context().add_class("panel")
+        rtitle = Gtk.Label(label="系统体检明细", xalign=0)
+        rtitle.get_style_context().add_class("score-label")
+        right.pack_start(rtitle, False, False, 0)
+
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_vexpand(True)
+        self.checks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        sw.add(self.checks_box)
+        right.pack_start(sw, True, True, 0)
+        body.pack_start(left, False, False, 0)
+        body.pack_start(right, True, True, 0)
+
+        # ---------- Augus 专属控制：五模式 / Root 性能档 / 帧生成 / 多链路 / 灵动岛 ----------
+        quick = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        quick.get_style_context().add_class("panel")
+        qhead = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        qt = Gtk.Label(label="Augus 控制", xalign=0)
+        qt.get_style_context().add_class("score-label")
+        self.lbl_mode = Gtk.Label(label="模式读取中…", xalign=1)
+        self.lbl_mode.get_style_context().add_class("row-detail")
+        qhead.pack_start(qt, False, False, 0)
+        qhead.pack_end(self.lbl_mode, False, False, 0)
+        quick.pack_start(qhead, False, False, 0)
+
+        mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.mode_buttons = {}
+        for key, label, tip in (
+                ("work", "Work 工作", "安静省电，低发热长续航"),
+                ("game", "Game 游戏", "强调度、低中间开销（仅接电源）"),
+                ("studio", "Studio 工作站", "性能拉满（仅接电源）"),
+                ("root", "Root 无护栏", "解除限制，可执行任何操作（高风险）"),
+                ("server", "Server 命令行", "纯命令行服务器模式：关闭桌面与显示管理器，返回图形请运行 sudo augus mode work")):
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("pill")
+            if key == "root":
+                b.get_style_context().add_class("danger")
+            b.set_tooltip_text(tip)
+            b.connect("clicked", self.on_mode, key)
+            self.mode_buttons[key] = b
+            mode_row.pack_start(b, True, True, 0)
+        quick.pack_start(mode_row, False, False, 0)
+
+        # Root 专属性能档：仅 Root 模式显示
+        self.root_power_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        rp_lbl = Gtk.Label(label="Root 性能档")
+        rp_lbl.get_style_context().add_class("row-detail")
+        self.root_power_row.pack_start(rp_lbl, False, False, 0)
+        self.root_power_buttons = {}
+        for key, label, tip in (
+                ("powersave", "省电", "Root 省电档：低频 / 低功耗 EPP / 30fps 合成器"),
+                ("performance", "性能", "Root 性能档：满频 / 高性能 EPP / 144fps 合成器")):
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("pill")
+            b.set_tooltip_text(tip)
+            b.connect("clicked", self.on_root_power, key)
+            self.root_power_buttons[key] = b
+            self.root_power_row.pack_start(b, False, False, 0)
+        rp_hint = Gtk.Label(label="即时生效 · 退出 Root 后保持下次沿用，安全基线不改变")
+        rp_hint.get_style_context().add_class("row-detail")
+        self.root_power_row.pack_start(rp_hint, False, False, 4)
+        self.root_power_row.show_all()
+        self.root_power_row.set_no_show_all(True)
+        self.root_power_row.set_visible(False)
+        quick.pack_start(self.root_power_row, False, False, 0)
+
+        ctl_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        fl = Gtk.Label(label="帧生成")
+        ctl_row.pack_start(fl, False, False, 0)
+        self.fg_switch = Gtk.Switch()
+        self.fg_switch.set_valign(Gtk.Align.CENTER)
+        self.fg_switch.set_tooltip_text("系统级帧生成开关（与灵动岛同步）")
+        self.fg_switch.connect("notify::active", self.on_framegen_switch)
+        ctl_row.pack_start(self.fg_switch, False, False, 0)
+        self.fg_mode = Gtk.ComboBoxText()
+        for key, label in (("quality", "画质优先"), ("balanced", "均衡"), ("performance", "性能优先")):
+            self.fg_mode.append(key, label)
+        self.fg_mode.set_tooltip_text("帧生成质量档位")
+        self.fg_mode.connect("changed", self.on_framegen_mode)
+        ctl_row.pack_start(self.fg_mode, False, False, 0)
+
+        nl = Gtk.Label(label="网络策略")
+        ctl_row.pack_start(nl, False, False, 8)
+        self.net_mode = Gtk.ComboBoxText()
+        for key, label in (("smart", "智能"), ("balance", "均衡"), ("mptcp", "MPTCP"),
+                           ("failover", "故障切换"), ("turbo", "Turbo（仅 Studio）")):
+            self.net_mode.append(key, label)
+        self.net_mode.set_tooltip_text("多 Wi-Fi / 多链路聚合策略")
+        self.net_mode.connect("changed", self.on_net_mode)
+        ctl_row.pack_start(self.net_mode, False, False, 0)
+
+        self.island_btn = Gtk.Button(label="灵动岛")
+        self.island_btn.get_style_context().add_class("pill")
+        self.island_btn.set_tooltip_text("展开 / 收起灵动岛")
+        self.island_btn.connect("clicked", lambda *_: spawn(["/usr/local/bin/augus-island-ctl", "toggle"]))
+        ctl_row.pack_end(self.island_btn, False, False, 0)
+        self.lbl_quick = Gtk.Label(label="", xalign=0)
+        self.lbl_quick.get_style_context().add_class("row-detail")
+        quick.pack_start(ctl_row, False, False, 0)
+        quick.pack_start(self.lbl_quick, False, False, 0)
+        root.pack_start(quick, False, False, 0)
+
+        # ---------- 底部：主题模式 ----------
+        theme_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tl = Gtk.Label(label="液态玻璃主题")
+        tl.get_style_context().add_class("score-label")
+        theme_row.pack_start(tl, False, False, 6)
+        self.theme_buttons = {}
+        for mode, label in [("auto", "自动"), ("dawn", "晨曦"), ("day", "晴昼"),
+                            ("dusk", "暮光"), ("night", "深夜")]:
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("pill")
+            b.connect("clicked", self.on_theme, mode)
+            theme_row.pack_start(b, False, False, 0)
+            self.theme_buttons[mode] = b
+        root.pack_start(theme_row, False, False, 0)
+
+        # ---------- 底部：其他操作 ----------
+        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for label, cb in [("系统更新", self.on_update), ("创建快照", self.on_snapshot),
+                          ("安装 Augus OS", self.on_install), ("系统设置", self.on_settings),
+                          ("欢迎中心", lambda *_: spawn(["/usr/local/bin/augusos-welcome"]))]:
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("pill")
+            b.connect("clicked", cb)
+            act_row.pack_start(b, False, False, 0)
+        root.pack_start(act_row, False, False, 0)
+
+        app_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for label, cmd in [("Augus 区域模拟", "/usr/local/bin/augus-region-gui"),
+                           ("Augus 快捷指令", "/usr/local/bin/augus-shortcuts-gui"),
+                           ("AUGUS 快速使用", "/usr/local/bin/augus-quickuse-gui"),
+                           ("Augus Spotlight", "/usr/local/bin/augus-spotlight")]:
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("pill")
+            b.connect("clicked", lambda _b, c=cmd: spawn([c]))
+            app_row.pack_start(b, False, False, 0)
+        root.pack_start(app_row, False, False, 0)
+
+        footer = Gtk.Label(
+            label="Augus OS 27 January · V1.0.0 · augus 命令中心提供同样的功能（augus doctor / augus status / augus region / augus theme）",
+            xalign=0)
+        footer.get_style_context().add_class("footer")
+        root.pack_start(footer, False, False, 0)
+
+        self._updating_quick = False
+        self._quick_ready = False
+        self.refresh()
+        GLib.timeout_add_seconds(60, self._auto_refresh)
+
+    # ---------------- 数据刷新 ----------------
+    def refresh(self):
+        plain = run([AUGUS, "doctor", "--plain"], timeout=20)
+        score = None
+        rows = []
+        for line in plain.splitlines():
+            if line.startswith("SCORE|"):
+                try:
+                    score = int(line.split("|")[1])
+                except ValueError:
+                    pass
+                continue
+            parts = line.split("|")
+            if len(parts) >= 3:
+                rows.append((parts[0] == "1", parts[1], "|".join(parts[2:])))
+        self._render_score(score)
+        for child in self.checks_box.get_children():
+            self.checks_box.remove(child)
+        for ok, name, detail in rows:
+            self.checks_box.pack_start(self._check_row(ok, name, detail), False, False, 0)
+        self.checks_box.show_all()
+        self._refresh_firewall(rows)
+        self._refresh_theme_mode()
+        self._refresh_quick()
+        return False
+
+    def _render_score(self, score):
+        ctx = self.score_num.get_style_context()
+        for c in ("warn", "bad"):
+            ctx.remove_class(c)
+        if score is None:
+            self.score_num.set_text("--")
+            self.score_label.set_text("体检失败")
+            return
+        self.score_num.set_text(str(score))
+        if score >= 90:
+            self.score_label.set_text("非常健康 · 系统状态优秀")
+        elif score >= 70:
+            ctx.add_class("warn")
+            self.score_label.set_text("基本良好 · 有几项可以改进")
+        else:
+            ctx.add_class("bad")
+            self.score_label.set_text("需要关注 · 建议运行一键修复")
+
+    @staticmethod
+    def _check_row(ok, name, detail):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        row.get_style_context().add_class("row")
+        mark = Gtk.Label(label="✓" if ok else "✗")
+        mark.get_style_context().add_class("ok-mark" if ok else "bad-mark")
+        mark.set_valign(Gtk.Align.START)
+        row.pack_start(mark, False, False, 0)
+        txt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        n = Gtk.Label(label=name, xalign=0)
+        n.get_style_context().add_class("row-name")
+        d = Gtk.Label(label=detail, xalign=0)
+        d.get_style_context().add_class("row-detail")
+        d.set_line_wrap(True)
+        d.set_max_width_chars(56)
+        txt.pack_start(n, False, False, 0)
+        txt.pack_start(d, False, False, 0)
+        row.pack_start(txt, True, True, 0)
+        return row
+
+    def _refresh_firewall(self, rows=None):
+        active = False
+        if rows is not None:
+            for _ok, name, _detail in rows:
+                if name.startswith("防火墙"):
+                    active = bool(_ok)
+                    break
+        else:
+            st = run([AUGUS, "doctor", "--plain"], timeout=8)
+            for line in st.splitlines():
+                if "防火墙" in line:
+                    active = line.startswith("1|")
+                    break
+        self._fw_active = active
+        ctx = self.fw_btn.get_style_context()
+        if active:
+            self.fw_btn.set_label("防火墙：已开启（点击关闭）")
+            ctx.remove_class("danger")
+        else:
+            self.fw_btn.set_label("防火墙：已关闭（点击开启）")
+            ctx.add_class("danger")
+
+    def _refresh_theme_mode(self):
+        mode = "auto"
+        try:
+            with open(os.path.expanduser("~/.config/augusos/theme-mode"), encoding="utf-8") as fh:
+                mode = fh.read().strip() or "auto"
+        except OSError:
+            pass
+        for m, b in self.theme_buttons.items():
+            ctx = b.get_style_context()
+            if m == mode:
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
+
+    @staticmethod
+    def _json_cmd(cmd):
+        out = run(cmd, timeout=8)
+        try:
+            data = json.loads(out)
+            return data if isinstance(data, dict) else {}
+        except (ValueError, TypeError):
+            return {}
+
+    @staticmethod
+    def _run_priv(args, timeout=25):
+        """优先无提示 sudo；失败再走 pkexec。返回是否成功。"""
+        for prefix in (["sudo", "-n"], ["pkexec"]):
+            try:
+                cp = subprocess.run(prefix + list(args), stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=timeout)
+                if cp.returncode == 0:
+                    return True
+            except Exception:  # noqa: BLE001
+                pass
+        return False
+
+    def _refresh_quick(self):
+        if self._updating_quick:
+            return
+        mode_st = self._json_cmd(["/usr/local/bin/augus-mode", "status", "--json"])
+        cur = mode_st.get("current") or "work"
+        label = mode_st.get("label") or cur
+        for key, btn in self.mode_buttons.items():
+            ctx = btn.get_style_context()
+            if key == cur:
+                ctx.add_class("active")
+            else:
+                ctx.remove_class("active")
+        power_prof = mode_st.get("power_profile") or ""
+        power_label = mode_st.get("power_label") or ""
+        mode_txt = "当前：%s%s" % (label, " · 无护栏" if cur == "root" else "")
+        if cur == "root" and power_prof:
+            mode_txt += " · 性能档 %s" % (power_label or power_prof)
+        self.lbl_mode.set_text(mode_txt)
+        is_root = cur == "root"
+        self.root_power_row.set_visible(is_root)
+        if is_root:
+            for key, btn in self.root_power_buttons.items():
+                ctx = btn.get_style_context()
+                if key == power_prof:
+                    ctx.add_class("active")
+                else:
+                    ctx.remove_class("active")
+
+        fg = self._json_cmd(["/usr/local/bin/augus-framegen", "status", "--json"])
+        fg_on = bool(fg.get("enabled"))
+        fg_m = fg.get("mode") or "balanced"
+        fg_x = fg.get("multiplier") or 1
+        net = self._json_cmd(["/usr/local/bin/augus-net", "status", "--json"])
+        net_m = net.get("mode") or "smart"
+
+        self._updating_quick = True
+        try:
+            self.fg_switch.set_active(fg_on)
+            if fg_m in ("quality", "balanced", "performance"):
+                self.fg_mode.set_active_id(fg_m)
+            if self.net_mode.get_active_id() != net_m:
+                self.net_mode.set_active_id(net_m)
+        finally:
+            self._updating_quick = False
+        self.lbl_quick.set_text(
+            "帧生成 %s · %sx · %s · 网络策略 %s（%s，在线链路 %s/%s）" % (
+                "开启" if fg_on else "关闭", fg_x, fg_m, net_m,
+                net.get("effective_mode") or "-", net.get("up_links", 0),
+                net.get("total_links", 0)))
+
+    def _auto_refresh(self):
+        self.refresh()
+        return True
+
+    # ---------------- 事件 ----------------
+    def on_fix(self, *_):
+        out = run(["pkexec", AUGUS, "fix"], timeout=60)
+        self.refresh()
+
+    def on_fw_toggle(self, *_):
+        if getattr(self, "_fw_active", False):
+            spawn(["pkexec", "ufw", "--force", "disable"])
+        else:
+            spawn(["pkexec", "ufw", "--force", "enable"])
+        GLib.timeout_add_seconds(2, self.refresh)
+
+    def on_theme(self, _btn, mode):
+        run([AUGUS, "theme", mode], timeout=10)
+        self._refresh_theme_mode()
+
+    def on_mode(self, _btn, key):
+        self._run_priv([AUGUS, "mode", key])
+        self._refresh_quick()
+
+    def on_root_power(self, _btn, key):
+        if key not in ("powersave", "performance"):
+            return
+        self._run_priv([AUGUS, "mode", "power", key])
+        self._refresh_quick()
+
+    def on_framegen_switch(self, sw, _pspec):
+        if self._updating_quick:
+            return
+        want_on = sw.get_active()
+        ok = self._run_priv(["/usr/local/bin/augus-framegen", "on" if want_on else "off"])
+        if not ok:
+            self._updating_quick = True
+            sw.set_active(not want_on)
+            self._updating_quick = False
+        self._refresh_quick()
+
+    def on_framegen_mode(self, combo):
+        if self._updating_quick:
+            return
+        key = combo.get_active_id()
+        if key:
+            self._run_priv(["/usr/local/bin/augus-framegen", "set", key])
+            self._refresh_quick()
+
+    def on_net_mode(self, combo):
+        if self._updating_quick:
+            return
+        key = combo.get_active_id()
+        if key:
+            self._run_priv([AUGUS, "net", "mode", key])
+            self._refresh_quick()
+
+    def on_update(self, *_):
+        spawn(["xfce4-terminal", "--title=Augus OS 系统更新", "--hold", "-e",
+               "bash -c 'sudo apt update && sudo apt full-upgrade -y'"])
+
+    def on_snapshot(self, *_):
+        spawn(["pkexec", "timeshift-gtk"])
+
+    def on_install(self, *_):
+        spawn(["pkexec", "calamares"])
+
+    def on_settings(self, *_):
+        spawn(["xfce4-settings-manager"])
+
+
+def main():
+    win = HubWindow()
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

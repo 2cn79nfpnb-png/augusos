@@ -1,0 +1,10 @@
+# 不进入公开仓库的二进制/产物/密钥
+opencode
+opencode.json
+*.pre-augus-ai.bak
+*.bak
+__pycache__/
+*.pyc
+out/
+work-ubuntu/
+.tmp-tool-results/

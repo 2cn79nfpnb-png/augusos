@@ -1,0 +1,18 @@
+[Unit]
+Description=Augus OS Auto-Install Trigger
+ConditionKernelCommandLine=augos.auto=1
+DefaultDependencies=no
+Before=systemd-user-sessions.service
+After=systemd-udevd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/augus-auto-install-trigger
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/console
+TTYReset=yes
+TTYVHangup=yes
+
+[Install]
+WantedBy=multi-user.target

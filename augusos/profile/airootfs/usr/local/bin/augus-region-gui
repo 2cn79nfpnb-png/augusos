@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus 区域模拟 —— 软件级地区环境模拟图形应用（GTK3，V1.0.0）。"""
+
+import os
+import sys
+import threading
+import time
+
+LIB = os.environ.get("AUGUS_LIB_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "augusos")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+import region_engine as re_  # noqa: E402
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+CSS = b"""
+window.regwin {
+    background-image: linear-gradient(150deg, rgba(12,16,34,0.98), rgba(7,9,21,0.98) 58%, rgba(18,36,58,0.96));
+    color: #F5F5F7;
+    font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif;
+}
+.title { font-size: 26px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.65); }
+.footer { font-size: 12px; color: rgba(235,235,245,0.62); }
+.panel {
+    background-image: linear-gradient(160deg, rgba(255,255,255,0.10), rgba(255,255,255,0.035) 55%, rgba(100,210,255,0.05));
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 22px; padding: 16px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.20);
+}
+.bar {
+    background-color: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 16px; padding: 10px 14px;
+}
+.side-title { font-size: 14px; font-weight: 700; color: rgba(245,245,247,0.92); }
+.big-title { font-size: 22px; font-weight: 800; color: #FFFFFF; }
+.dim { font-size: 12px; color: rgba(235,235,245,0.56); }
+.value { font-size: 13px; font-weight: 600; color: #FFFFFF; }
+.mono { font-family: "JetBrains Mono", "Hack", "Noto Sans Mono", monospace; font-size: 12px; color: #D8F1FF; }
+.chip {
+    background-color: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 999px; padding: 4px 12px;
+    font-size: 12px; color: rgba(235,235,245,0.82);
+}
+.chip.ok { background-color: rgba(48,209,88,0.20); border-color: rgba(48,209,88,0.55); color: #C8FFD8; }
+.chip.no { background-color: rgba(255,69,58,0.20); border-color: rgba(255,105,97,0.55); color: #FFD0CC; }
+button.pill {
+    background-color: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 999px; padding: 8px 16px;
+    color: #F5F5F7; font-size: 13px; font-weight: 600;
+}
+button.pill:hover { background-color: rgba(10,132,255,0.32); border-color: rgba(100,210,255,0.7); }
+button.pill.primary { background-color: #0A84FF; border-color: #0A84FF; color: #FFFFFF; }
+button.pill.primary:hover { background-color: #3399FF; }
+button.pill.danger { background-color: rgba(255,69,58,0.28); border-color: rgba(255,105,97,0.62); }
+button.pill:disabled { color: rgba(235,235,245,0.3); background-color: rgba(255,255,255,0.035); }
+entry, combobox button {
+    background-color: rgba(255,255,255,0.08);
+    color: #F5F5F7;
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 10px; padding: 6px 10px;
+}
+textview.view, textview text {
+    background-color: rgba(0,0,0,0.18);
+    color: #E8F3FF;
+    border-radius: 12px;
+}
+.hero {
+    background-image: linear-gradient(135deg, rgba(10,132,255,0.28), rgba(48,209,88,0.16));
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 16px; padding: 11px 14px;
+}
+.hero-title { font-size: 17px; font-weight: 800; color: #FFFFFF; }
+.hero-sub { font-size: 12px; color: rgba(235,235,245,0.72); }
+.ipbox {
+    background-color: rgba(0,0,0,0.22);
+    border: 1px solid rgba(100,210,255,0.28);
+    border-radius: 12px; padding: 9px 11px;
+}
+"""
+
+
+def _label(text="", cls=None, xalign=0, wrap=False, max_chars=80):
+    lbl = Gtk.Label(label=text)
+    lbl.set_xalign(xalign)
+    if cls:
+        for c in cls.split():
+            lbl.get_style_context().add_class(c)
+    if wrap:
+        lbl.set_line_wrap(True)
+        lbl.set_max_width_chars(max_chars)
+    return lbl
+
+
+def _clear(container):
+    for child in list(container.get_children()):
+        container.remove(child)
+
+
+class RegionWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Augus 区域模拟")
+        self.set_wmclass("augus-region", "AugusOS-Region")
+        self.get_style_context().add_class("regwin")
+        self.set_default_size(1160, 780)
+        self.set_size_request(980, 660)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        self.catalog = re_.load_catalog()
+        self.regions = re_.all_regions(self.catalog)
+        self._server = None
+        self._thread = None
+        self._busy = False
+
+        self._build_ui()
+        self.refresh_all()
+        self._log("欢迎使用 Augus 区域模拟 %s。软件级模拟不会改变公网出口 IP。" % re_.VERSION)
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self):
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, "set_margin_" + side)(18)
+        self.add(root)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        try:
+            img = Gtk.Image.new_from_icon_name("augusos", Gtk.IconSize.DIALOG)
+            img.set_pixel_size(46)
+            head.pack_start(img, False, False, 0)
+        except Exception:  # noqa: BLE001
+            pass
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        titles.pack_start(_label("Augus 区域模拟", "title"), False, False, 0)
+        titles.pack_start(_label("软件级地区环境模拟 · 时区 / 语言 / 区域格式 / 定位 API / 模拟 IP 画像（%s）" % re_.VERSION, "subtitle"), False, False, 0)
+        head.pack_start(titles, True, True, 0)
+        head.pack_end(_label("版本永久冻结 · V1.0.0", "dim"), False, False, 0)
+        root.pack_start(head, False, False, 0)
+
+        # 基础地区条
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=9)
+        bar.get_style_context().add_class("bar")
+        bar.pack_start(_label("当前地区（基础地区）", "side-title"), False, False, 0)
+        self.origin_combo = Gtk.ComboBoxText()
+        for r in self.regions:
+            self.origin_combo.append(r["id"], "%s · %s" % (r["name"], r["name_en"]))
+        self.origin_combo.set_hexpand(False)
+        bar.pack_start(self.origin_combo, False, False, 0)
+        self.btn_origin = Gtk.Button(label="应用基础地区")
+        self.btn_origin.get_style_context().add_class("pill")
+        self.btn_origin.connect("clicked", lambda *_: self.on_apply_origin())
+        bar.pack_start(self.btn_origin, False, False, 0)
+        self.lbl_gate = _label("", "chip")
+        bar.pack_end(self.lbl_gate, False, False, 0)
+        root.pack_start(bar, False, False, 0)
+        self.lbl_reason = _label("", "dim", wrap=True, max_chars=110)
+        root.pack_start(self.lbl_reason, False, False, 0)
+
+        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        root.pack_start(body, True, True, 0)
+
+        # 左侧：目标地区 / 城市 / 预览 / 操作
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        left.get_style_context().add_class("panel")
+        left.set_size_request(430, -1)
+        left.pack_start(_label("模拟目标", "side-title"), False, False, 0)
+
+        rrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        rrow.pack_start(_label("目标地区", "dim"), False, False, 0)
+        self.region_combo = Gtk.ComboBoxText()
+        for r in self.regions:
+            if r.get("base_only") or not (r.get("cities") or []):
+                continue
+            self.region_combo.append(r["id"], "%s · %s" % (r["name"], r["name_en"]))
+        self.region_combo.set_hexpand(True)
+        self.region_combo.connect("changed", lambda *_: self.on_region_changed())
+        rrow.pack_start(self.region_combo, True, True, 0)
+        left.pack_start(rrow, False, False, 0)
+
+        crow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        crow.pack_start(_label("目标城市", "dim"), False, False, 0)
+        self.city_combo = Gtk.ComboBoxText()
+        self.city_combo.set_hexpand(True)
+        self.city_combo.connect("changed", lambda *_: self.update_preview())
+        crow.pack_start(self.city_combo, True, True, 0)
+        left.pack_start(crow, False, False, 0)
+
+        # 预览卡片
+        pv = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        pv.get_style_context().add_class("bar")
+        pv.pack_start(_label("模拟画像预览", "side-title"), False, False, 0)
+        grid = Gtk.Grid(column_spacing=12, row_spacing=5)
+        self.lbl_preview = {}
+        rows = [
+            ("region", "目标地区"), ("city", "目标城市"), ("tz", "时区"),
+            ("locale", "语言 / 区域"), ("coords", "经纬度"), ("currency", "货币 / 度量"),
+        ]
+        for i, (key, title) in enumerate(rows):
+            grid.attach(_label(title, "dim"), 0, i, 1, 1)
+            val = _label("—", "value", wrap=True, max_chars=34)
+            grid.attach(val, 1, i, 1, 1)
+            self.lbl_preview[key] = val
+        pv.pack_start(grid, False, False, 0)
+        ipbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        ipbox.get_style_context().add_class("ipbox")
+        ipbox.pack_start(_label("模拟 IP 画像（仅本机可见）", "dim"), False, False, 0)
+        self.lbl_ip = _label("—", "mono")
+        ipbox.pack_start(self.lbl_ip, False, False, 0)
+        self.lbl_ip_note = _label(re_.load_catalog().get("note", ""), "dim", wrap=True, max_chars=44)
+        ipbox.pack_start(self.lbl_ip_note, False, False, 0)
+        pv.pack_start(ipbox, False, False, 0)
+        left.pack_start(pv, False, False, 0)
+
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_start = Gtk.Button(label="▶ 开始模拟")
+        self.btn_start.get_style_context().add_class("pill")
+        self.btn_start.get_style_context().add_class("primary")
+        self.btn_start.connect("clicked", lambda *_: self.on_start())
+        btns.pack_start(self.btn_start, True, True, 0)
+        self.btn_stop = Gtk.Button(label="■ 停止模拟")
+        self.btn_stop.get_style_context().add_class("pill")
+        self.btn_stop.get_style_context().add_class("danger")
+        self.btn_stop.connect("clicked", lambda *_: self.on_stop())
+        btns.pack_start(self.btn_stop, True, True, 0)
+        left.pack_start(btns, False, False, 0)
+
+        self.btn_browser = Gtk.Button(label="用模拟定位启动 Firefox")
+        self.btn_browser.get_style_context().add_class("pill")
+        self.btn_browser.connect("clicked", lambda *_: self.on_browser())
+        left.pack_start(self.btn_browser, False, False, 0)
+        self.btn_verify = Gtk.Button(label="运行本机验证")
+        self.btn_verify.get_style_context().add_class("pill")
+        self.btn_verify.connect("clicked", lambda *_: self.on_verify())
+        left.pack_start(self.btn_verify, False, False, 0)
+        self.lbl_server = _label("本机定位服务：未启动", "dim", wrap=True, max_chars=48)
+        left.pack_start(self.lbl_server, False, False, 0)
+        body.pack_start(left, False, False, 0)
+
+        # 右侧：状态 / 日志 / 边界说明
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        right.get_style_context().add_class("panel")
+        right.set_hexpand(True)
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hero.get_style_context().add_class("hero")
+        self.lbl_active = _label("当前未启用区域模拟", "hero-title", wrap=True, max_chars=46)
+        self.lbl_active_sub = _label("在上方选择基础地区与目标城市后，点击「开始模拟」。", "hero-sub", wrap=True, max_chars=52)
+        hero.pack_start(self.lbl_active, False, False, 0)
+        hero.pack_start(self.lbl_active_sub, False, False, 0)
+        right.pack_start(hero, False, False, 0)
+
+        right.pack_start(_label("本机定位服务接口（127.0.0.1）", "side-title"), False, False, 0)
+        self.lbl_endpoints = _label("GET /geo · /geolocate · /v1/geolocate · /json · /ip · /health", "mono", wrap=True, max_chars=64)
+        right.pack_start(self.lbl_endpoints, False, False, 0)
+
+        right.pack_start(_label("运行日志", "side-title"), False, False, 0)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+        sw.set_vexpand(True)
+        self.log_view = Gtk.TextView()
+        self.log_view.set_editable(False)
+        self.log_view.set_cursor_visible(False)
+        self.log_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self.log_view.get_style_context().add_class("view")
+        sw.add(self.log_view)
+        right.pack_start(sw, True, True, 0)
+
+        boundary = _label(
+            "诚实边界：本功能只能模拟系统与软件层面的地区环境（时区、语言/区域格式、货币、坐标、浏览器 Geolocation API 与一个仅本机可见的 RFC 5737 文档模拟 IP 画像）。"
+            "它不能更改公网出口 IP，任何远端网站按真实 TCP 源地址判断的地区仍是你的真实网络所在地；若要让远端看到真实异地 IP，必须通过代理、VPN 或节点中继。",
+            "dim", wrap=True, max_chars=72)
+        right.pack_start(boundary, False, False, 0)
+        body.pack_start(right, True, True, 0)
+
+        self.lbl_status = _label("就绪", "footer")
+        root.pack_start(self.lbl_status, False, False, 0)
+
+    # ------------------------------------------------------------------ helpers
+    def _log(self, msg):
+        line = "[%s] %s\n" % (time.strftime("%H:%M:%S"), msg)
+        buf = self.log_view.get_buffer()
+        end = buf.get_end_iter()
+        buf.insert(end, line)
+        try:
+            mark = buf.create_mark(None, buf.get_end_iter(), False)
+            self.log_view.scroll_mark_onscreen(mark)
+            buf.delete_mark(mark)
+        except Exception:  # noqa: BLE001
+            pass
+        self.lbl_status.set_text(msg)
+
+    def _set_gate_style(self, allowed):
+        ctx = self.lbl_gate.get_style_context()
+        ctx.remove_class("ok")
+        ctx.remove_class("no")
+        ctx.add_class("ok" if allowed else "no")
+
+    def refresh_all(self):
+        st = re_.status(self.catalog)
+        self.origin_combo.set_active_id(st["origin_id"])
+        allowed = st["can_simulate"]
+        self.lbl_gate.set_text("✓ 可启用区域模拟" if allowed else "✗ 中国大陆地区不启用")
+        self._set_gate_style(allowed)
+        self.lbl_reason.set_text(st["reason"])
+        self.btn_start.set_sensitive(allowed)
+        prof = st.get("profile") if st.get("enabled") else None
+        self.btn_stop.set_sensitive(bool(prof))
+        self.btn_browser.set_sensitive(bool(prof))
+        if prof:
+            self.lbl_active.set_text("● 模拟运行中：%s · %s" % (prof["region_name"], prof["city_name"]))
+            self.lbl_active_sub.set_text("时区 %s · %s · 坐标 %s, %s · 模拟 IP %s" % (
+                prof["timezone"], prof["lang"], prof["lat"], prof["lng"], prof["simulated_ip"]))
+            # 恢复/刷新时让目标下拉与当前生效档案一致，避免界面显示与真实状态不一致
+            if self.region_combo.get_active_id() != prof["region_id"]:
+                self.region_combo.set_active_id(prof["region_id"])
+                self._fill_cities(prof["region_id"])
+            if self.city_combo.get_active_id() != prof["city_id"]:
+                self.city_combo.set_active_id(prof["city_id"])
+        else:
+            self.lbl_active.set_text("当前未启用区域模拟")
+            self.lbl_active_sub.set_text("选择基础地区与目标城市后，点击「开始模拟」。")
+        if re_.server_running(st["port"]):
+            self.lbl_server.set_text("本机定位服务：运行中  http://127.0.0.1:%d/" % st["port"])
+        else:
+            self.lbl_server.set_text("本机定位服务：未启动")
+        # 目标地区默认值
+        if self.region_combo.get_active_id() is None:
+            preferred = "us"
+            if st["origin_id"] == "us":
+                preferred = "jp"
+            ids = [r["id"] for r in self.regions if not r.get("base_only") and (r.get("cities") or [])]
+            self.region_combo.set_active_id(preferred if preferred in ids else ids[0])
+            self._fill_cities(preferred if preferred in ids else ids[0])
+        self.update_preview()
+
+    def _fill_cities(self, region_id):
+        self.city_combo.remove_all()
+        try:
+            cities = re_.region_cities(region_id, self.catalog)
+        except Exception as exc:  # noqa: BLE001
+            self._log("读取城市失败: %s" % exc)
+            return
+        first = None
+        for c in cities:
+            self.city_combo.append(c["id"], "%s · %s" % (c["name"], c.get("name_en", "")))
+            if first is None:
+                first = c["id"]
+        if first:
+            self.city_combo.set_active_id(first)
+
+    def on_region_changed(self):
+        rid = self.region_combo.get_active_id()
+        if rid:
+            self._fill_cities(rid)
+            self.update_preview()
+
+    def update_preview(self):
+        rid = self.region_combo.get_active_id()
+        cid = self.city_combo.get_active_id()
+        if not rid:
+            return
+        try:
+            region = re_.find_region(rid, self.catalog)
+            city = re_.find_city(cid, region, self.catalog) if cid else re_.region_cities(region, self.catalog)[0]
+        except Exception as exc:  # noqa: BLE001
+            self._log("预览失败: %s" % exc)
+            return
+        tz = city.get("timezone") or region.get("timezone") or ""
+        self.lbl_preview["region"].set_text("%s · %s" % (region["name"], region.get("name_en", "")))
+        self.lbl_preview["city"].set_text("%s · %s" % (city["name"], city.get("name_en", "")))
+        self.lbl_preview["tz"].set_text(tz)
+        self.lbl_preview["locale"].set_text("%s · %s" % (region.get("locale", ""), region.get("lang", "")))
+        self.lbl_preview["coords"].set_text("%s, %s" % (city.get("lat"), city.get("lng")))
+        self.lbl_preview["currency"].set_text("%s %s · %s" % (region.get("currency", ""), region.get("currency_symbol", ""),
+                                                           region.get("measure", "")))
+        self.lbl_ip.set_text("%s   （RFC 5737 文档保留地址）" % city.get("ip", "-"))
+        self.lbl_ip_note.set_text(self.catalog.get("note", ""))
+
+    # ------------------------------------------------------------------ actions
+    def on_apply_origin(self):
+        if self._busy:
+            return
+        oid = self.origin_combo.get_active_id()
+        if not oid:
+            return
+        try:
+            re_.set_origin(oid, self.catalog)
+        except re_.RegionError as exc:
+            self._log("设置基础地区失败: %s" % exc)
+            return
+        st = re_.status(self.catalog)
+        if not st["can_simulate"] and st["enabled"]:
+            re_.stop_simulation()
+            self._stop_local_server()
+            self._log("基础地区改为「%s」：中国大陆不启用模拟，已停止当前模拟。" % st["origin_name"])
+        else:
+            self._log("基础地区已设为「%s」（%s）。%s" % (st["origin_name"], st["origin_id"], st["reason"]))
+        self.refresh_all()
+
+    def _stop_local_server(self):
+        srv = self._server
+        self._server = None
+        if srv is not None:
+            try:
+                srv.shutdown()
+                srv.server_close()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            re_.stop_background_server()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def on_start(self):
+        if self._busy:
+            return
+        rid = self.region_combo.get_active_id()
+        cid = self.city_combo.get_active_id()
+        if not rid:
+            self._log("请选择目标地区")
+            return
+        try:
+            prof = re_.simulate(rid, cid, self.catalog)
+        except re_.RegionError as exc:
+            self._log("无法启用模拟: %s" % exc)
+            self.refresh_all()
+            return
+        # 启动/更新本机定位服务
+        port = prof.get("port") or re_.DEFAULT_PORT
+        if self._server is not None:
+            if re_.server_running(port):
+                # 线程服务保存的是静态 profile，切换目标后必须同步更新
+                try:
+                    self._server.profile = prof
+                    self._log("定位模拟服务已切换到新目标: http://127.0.0.1:%d/" % port)
+                except Exception:  # noqa: BLE001
+                    self._server = None
+            else:
+                self._server = None
+        if self._server is None:
+            if not re_.server_running(port):
+                try:
+                    srv, _t = re_.start_thread_server(port, profile=prof)
+                    self._server = srv
+                    self._log("定位模拟服务已启动: http://127.0.0.1:%d/" % port)
+                except OSError as exc:
+                    if re_.server_running(port):
+                        self._log("检测到端口 %d 已有定位服务在运行，直接复用（后台服务会动态读取最新状态）" % port)
+                    else:
+                        self._log("定位模拟服务启动失败: %s" % exc)
+            else:
+                self._log("检测到端口 %d 已有定位服务在运行，直接复用（后台服务会动态读取最新状态）" % port)
+        self._log("已启用区域模拟：%s · %s（%s, %s）模拟 IP 画像 %s" % (
+            prof["region_name"], prof["city_name"], prof["lat"], prof["lng"], prof["simulated_ip"]))
+        self._log("注意：公网出口 IP 未改变；模拟 IP 为 RFC 5737 文档地址。")
+        self.refresh_all()
+
+    def on_stop(self):
+        if self._busy:
+            return
+        try:
+            re_.stop_simulation()
+        except Exception as exc:  # noqa: BLE001
+            self._log("停止失败: %s" % exc)
+            return
+        self._stop_local_server()
+        self._log("已停止区域模拟，公网网络环境未被修改。")
+        self.refresh_all()
+
+    def on_browser(self):
+        if self._busy:
+            return
+        prof = re_.active_profile()
+        if not prof:
+            self._log("请先启用一个区域模拟")
+            return
+        self._busy = True
+        self._log("正在启动模拟定位 Firefox…")
+
+        def worker():
+            try:
+                res = re_.launch_browser(prof)
+                GLib.idle_add(self._browser_done, res, None)
+            except Exception as exc:  # noqa: BLE001
+                GLib.idle_add(self._browser_done, None, str(exc))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_verify(self):
+        if self._busy:
+            return
+        res = re_.verify()
+        self._log("本机验证：%s" % ("全部通过" if res.get("ok") else "存在未通过项"))
+        for c in res.get("checks", []):
+            self._log("  %s %s：%s" % ("✓" if c["ok"] else "✗", c["name"], c["detail"]))
+        self._log("提示：运行 augus-region verify --online 可对照真实公网出口 IP。")
+
+    def _browser_done(self, res, err):
+        self._busy = False
+        if err:
+            self._log("启动模拟浏览器失败: %s" % err)
+        else:
+            self._log("已启动模拟定位 Firefox（PID %s），定位端点 %s" % (res.get("pid"), res.get("geo_url")))
+            self._log("提示：该 Firefox 仅覆盖 Geolocation API；按公网 IP 判定的网站仍看到真实 IP。")
+        return False
+
+
+def main():
+    win = RegionWindow()
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

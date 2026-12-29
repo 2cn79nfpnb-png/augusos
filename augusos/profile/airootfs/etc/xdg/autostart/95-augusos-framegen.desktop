@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Augus OS FrameGen Daemon
+Comment=系统级帧生成：全屏检测与状态广播
+Exec=/usr/local/bin/augus-framegen-daemon
+OnlyShowIn=XFCE;
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

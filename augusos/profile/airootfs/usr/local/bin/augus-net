@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+# Augus OS 27 January —— 多 Wi-Fi 并发链路聚合网络 CLI（Augus Multi-WiFi）
+# 用法:
+#   augus-net status [--json]          聚合状态总览
+#   augus-net links                    每块链路详情（SSID/频段/信道/信号/IP/权重/网关）
+#   augus-net mode [smart|balance|mptcp|failover|turbo]
+#   augus-net policy get|set <key> <value>
+#   augus-net wifi scan [iface]
+#   augus-net wifi connect <iface> <ssid> [password]
+#   augus-net plan | apply             查看 / 下发路由计划（nexthop 加权 ECMP）
+#   augus-net doctor                   依赖与硬件能力检查
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+CONF = os.environ.get("AUGUS_NET_CONF", "/etc/augusos/net/net.conf")
+RUN_DIR = os.environ.get("AUGUS_NET_RUN", "/run/augusos/net")
+STATUS = os.path.join(RUN_DIR, "status.json")
+PLAN = os.path.join(RUN_DIR, "plan.json")
+MODE_FILE = os.path.join(RUN_DIR, "mode")
+MODE_STATE = "/run/augusos/mode/current"
+NETD = os.path.join(os.path.dirname(os.path.abspath(__file__)), "augus-netd")
+if not os.path.exists(NETD):
+    NETD = "/usr/local/bin/augus-netd"
+VALID_MODES = ("smart", "balance", "mptcp", "failover", "turbo")
+MODE_DESC = {
+    "smart": "智能分流：游戏走低延迟、下载走高带宽、网页走稳定链路",
+    "balance": "负载均衡：加权 ECMP，逐流按权重分配到各链路",
+    "mptcp": "MPTCP 多子流聚合：单连接多链路传输（需服务端/隧道支持）",
+    "failover": "冗余热备：主链路故障时切换到备用链路",
+    "turbo": "极速：全链路全开（仅 Studio 工作站模式可用）",
+}
+C_BOLD = "\033[1m" if sys.stdout.isatty() else ""
+C_RESET = "\033[0m" if sys.stdout.isatty() else ""
+C_YELLOW = "\033[33m" if sys.stdout.isatty() else ""
+C_RED = "\033[31m" if sys.stdout.isatty() else ""
+
+
+def run(cmd, timeout=6):
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+    except Exception as e:
+        return 1, "", str(e)
+
+
+def read_file(path, default=""):
+    try:
+        return open(path, encoding="utf-8").read().strip()
+    except OSError:
+        return default
+
+
+def ensure_status():
+    try:
+        with open(STATUS, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        if os.path.exists(NETD):
+            run(["timeout", "8", NETD, "--once"], timeout=10)
+        try:
+            with open(STATUS, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {"links": [], "mode": "smart", "up_links": 0, "total_links": 0,
+                    "note": "守护进程尚未生成状态（请运行 sudo systemctl start augus-netd）"}
+
+
+def set_conf_key(section, key, value):
+    lines, out, cur, found = [], [], "", False
+    try:
+        lines = open(CONF, encoding="utf-8").read().splitlines()
+    except OSError:
+        pass
+    for line in lines:
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            if cur == section and not found:
+                out.append("%s=%s" % (key, value))
+                found = True
+            cur = s[1:-1].strip()
+        elif cur == section and "=" in s and s.split("=", 1)[0].strip() == key:
+            out.append("%s=%s" % (key, value))
+            found = True
+            continue
+        out.append(line)
+    if cur == section and not found:
+        out.append("%s=%s" % (key, value))
+        found = True
+    if not found:
+        if out and out[-1].strip():
+            out.append("")
+        out.append("[%s]" % section)
+        out.append("%s=%s" % (key, value))
+    os.makedirs(os.path.dirname(CONF), exist_ok=True)
+    tmp = CONF + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write("\n".join(out) + "\n")
+    os.replace(tmp, CONF)
+
+
+def cmd_status(args):
+    st = ensure_status()
+    if "--json" in args:
+        print(json.dumps(st, ensure_ascii=False, indent=1))
+        return 0
+    print(C_BOLD + "Augus Multi-WiFi 多链路聚合网络" + C_RESET)
+    print("  策略模式   %s（实际生效: %s）" % (st.get("mode", "-"), st.get("effective_mode", "-")))
+    if st.get("note"):
+        print("  提示       %s" % st["note"])
+    print("  链路       %d 块网卡 / %d 条在线 / %d 条 Wi-Fi 在线" % (
+        st.get("total_links", 0), st.get("up_links", 0), st.get("wifi_up", 0)))
+    if not st.get("can_multi_wifi"):
+        print(C_YELLOW + "  ! 仅检测到 1 块（或 0 块）无线网卡：单块 Wi-Fi 同一时刻只能连接一个 AP。" + C_RESET)
+        print("    真正的多 Wi-Fi 同时连接需要 >=2 块独立无线网卡（内置 + USB 网卡），也可把有线/USB 共享纳入链路池。")
+    for l in st.get("links", []):
+        dot = "●" if l.get("state") == "up" else "○"
+        extra = []
+        if l.get("type") == "wifi":
+            extra.append(l.get("ssid") or "未连接")
+            if l.get("band"):
+                extra.append("%s/CH%s" % (l["band"], l.get("channel") or "?"))
+            if l.get("signal_dbm") is not None:
+                extra.append("%s dBm" % l["signal_dbm"])
+        if l.get("rtt_ms") is not None:
+            extra.append("RTT %sms" % l["rtt_ms"])
+        print("  %s %-8s %-8s w=%s  %s  %s" % (dot, l.get("interface"), l.get("type"),
+                                               l.get("weight"), l.get("ipv4") or "-", " · ".join(extra)))
+    print("  控制面状态 %s" % STATUS)
+    return 0
+
+
+def cmd_links(args):
+    st = ensure_status()
+    for l in st.get("links", []):
+        print(json.dumps(l, ensure_ascii=False))
+    return 0
+
+
+def cmd_mode(args):
+    if not args:
+        st = ensure_status()
+        print("当前网络策略模式: %s" % st.get("mode", "smart"))
+        for k, v in MODE_DESC.items():
+            print("  %-9s %s" % (k, v))
+        return 0
+    m = args[0]
+    if m not in VALID_MODES:
+        print("未知模式: %s（可选: %s）" % (m, " / ".join(VALID_MODES)))
+        return 1
+    desk = read_file(MODE_STATE, "work") or "work"
+    if m == "turbo" and desk != "studio":
+        print(C_YELLOW + "turbo 极速模式仅 Studio 工作站模式可用（当前桌面模式: %s）。" + C_RESET)
+        print("请先切换: sudo augus mode studio（需连接电源）")
+        return 2
+    os.makedirs(RUN_DIR, exist_ok=True)
+    with open(MODE_FILE, "w", encoding="utf-8") as f:
+        f.write(m + "\n")
+    set_conf_key("general", "mode", m)
+    run(["pkill", "-HUP", "-x", "augus-netd"])
+    # 立即刷新一次状态
+    if os.path.exists(NETD):
+        run(["timeout", "8", NETD, "--once"], timeout=10)
+    print("网络策略模式已切换为: %s —— %s" % (m, MODE_DESC[m]))
+    return 0
+
+
+def cmd_policy(args):
+    if not args or args[0] == "get":
+        st = ensure_status()
+        for k, v in st.get("policies", {}).items():
+            print("%s=%s" % (k, v))
+        return 0
+    if args[0] == "set" and len(args) >= 3:
+        if os.geteuid() != 0 and not os.access(CONF, os.W_OK):
+            print("修改策略需要 root: sudo augus net policy set %s %s" % (args[1], args[2]))
+            return 1
+        set_conf_key("policies", args[1], args[2])
+        run(["pkill", "-HUP", "-x", "augus-netd"])
+        print("已设置策略: %s=%s" % (args[1], args[2]))
+        return 0
+    print("用法: augus net policy get | set <key> <value>")
+    return 1
+
+
+def cmd_wifi(args):
+    if not args or args[0] == "scan":
+        iface = args[1] if len(args) > 1 else None
+        if iface:
+            rc, out, err = run(["nmcli", "-t", "-f", "SSID,CHAN,SIGNAL", "dev", "wifi", "list",
+                                "ifname", iface, "--rescan", "yes"], timeout=12)
+        else:
+            rc, out, err = run(["nmcli", "-t", "-f", "SSID,CHAN,SIGNAL", "dev", "wifi", "list", "--rescan", "yes"], timeout=12)
+        if rc == 0:
+            print("SSID\t信道\t信号")
+            print(out or "（未发现网络）")
+            return 0
+        rc2, out2, _ = run(["iw", "dev", "scan"] + ([iface] if iface else []) if iface else ["iw", "dev", "scan"], timeout=12)
+        if rc2 == 0:
+            print("\n".join(l for l in out2.splitlines() if "SSID:" in l or "signal:" in l or "freq:" in l))
+            return 0
+        print("扫描失败：需要 NetworkManager(nmcli) 或 iw：%s" % (err or out))
+        return 1
+    if args[0] == "connect" and len(args) >= 3:
+        iface, ssid = args[1], args[2]
+        cmd = ["nmcli", "dev", "wifi", "connect", ssid, "ifname", iface]
+        if len(args) >= 4:
+            cmd += ["password", args[3]]
+        if os.geteuid() != 0:
+            cmd = ["sudo"] + cmd
+        rc, out, err = run(cmd, timeout=30)
+        if rc == 0:
+            print("已连接 %s（%s）" % (ssid, iface))
+            return 0
+        print("连接失败：%s" % (err or out))
+        return 1
+    print("用法: augus net wifi scan [iface] | connect <iface> <ssid> [password]")
+    return 1
+
+
+def cmd_plan(args):
+    try:
+        plan = json.load(open(PLAN, encoding="utf-8"))
+    except (OSError, ValueError):
+        ensure_status()
+        try:
+            plan = json.load(open(PLAN, encoding="utf-8"))
+        except (OSError, ValueError):
+            plan = {"commands": ["# 暂无计划"]}
+    print("策略模式: %s  可用链路: %s" % (plan.get("mode"), ", ".join(plan.get("links", [])) or "无"))
+    for c in plan.get("commands", []):
+        print("  " + c)
+    return 0
+
+
+def cmd_apply(args):
+    if os.geteuid() != 0:
+        print("下发路由需要 root: sudo augus net apply")
+        return 1
+    try:
+        plan = json.load(open(PLAN, encoding="utf-8"))
+    except (OSError, ValueError):
+        ensure_status()
+        plan = json.load(open(PLAN, encoding="utf-8"))
+    if "--yes" not in args:
+        print("将执行以下命令（加 --yes 确认执行；可能改变当前默认路由，建议先在实机/持久安装环境测试）：")
+        for c in plan.get("commands", []):
+            print("  " + c)
+        return 0
+    for c in plan.get("commands", []):
+        if c.strip().startswith("#") or "<app>" in c:
+            print("跳过: " + c)
+            continue
+        rc, out, err = run(c.split(), timeout=6)
+        print(("[OK] " if rc == 0 else "[FAIL] ") + c + (" :: " + (err or out) if rc else ""))
+    return 0
+
+
+def cmd_doctor(args):
+    print(C_BOLD + "Augus Multi-WiFi 体检" + C_RESET)
+    checks = []
+    for cmd, name, required in (("nmcli", "NetworkManager (nmcli)", True), ("iw", "iw 无线工具", False),
+                                ("nft", "nftables", False), ("mptcpize", "MPTCP 工具", False),
+                                ("ip", "iproute2", True)):
+        rc, _, _ = run(["which", cmd])
+        checks.append((name, rc == 0, ""))
+    thp = read_file("/proc/sys/net/mptcp/enabled", "")
+    if thp != "":
+        checks.append(("MPTCP 内核支持", True, "/proc/sys/net/mptcp/enabled=%s" % thp))
+    st = ensure_status()
+    checks.append(("多无线网卡（≥2 块）", st.get("can_multi_wifi", False),
+                   "检测到 %d 块 Wi-Fi 在线" % st.get("wifi_up", 0)))
+    checks.append(("聚合守护状态", os.path.exists(STATUS), STATUS))
+    for name, ok, detail in checks:
+        print("  [%s] %s %s" % ("✓" if ok else "·", name, detail))
+    return 0
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] == "status":
+        return cmd_status(args[1:])
+    c = args[0]
+    if c == "links":
+        return cmd_links(args[1:])
+    if c == "mode":
+        return cmd_mode(args[1:])
+    if c == "policy":
+        return cmd_policy(args[1:])
+    if c == "wifi":
+        return cmd_wifi(args[1:])
+    if c == "plan":
+        return cmd_plan(args[1:])
+    if c == "apply":
+        return cmd_apply(args[1:])
+    if c == "doctor":
+        return cmd_doctor(args[1:])
+    print(__doc__ or "用法: augus net [status|links|mode|policy|wifi|plan|apply|doctor]")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

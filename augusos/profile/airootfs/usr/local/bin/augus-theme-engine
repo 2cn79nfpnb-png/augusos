@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Augus OS 27 January —— 时间感知主题引擎
+#   · 一天四个阶段：晨曦 dawn / 晴昼 day / 暮光 dusk / 深夜 night
+#   · auto 模式下按本地时间自动切换壁纸 + GTK 主题（亮/暗）+ 面板明暗
+#   · 也支持手动锁定：augus theme dawn|day|dusk|night|light|dark|auto|next
+# 用法:
+#   augus-theme-engine --apply          应用当前阶段的主题（登录时调用）
+#   augus-theme-engine --current        输出当前阶段描述
+#   augus-theme-engine --set <mode>     设置模式并应用
+#   augus-theme-engine --daemon         前台守护循环：每 2 分钟检查阶段是否变化
+set -u
+
+XC="/usr/share/backgrounds/augusos"
+CFG="$HOME/.config/augusos"
+MODE_FILE="$CFG/theme-mode"
+LAST_FILE="$CFG/theme-last"
+LEGACY_FILE="$CFG/theme"
+mkdir -p "$CFG"
+
+DARK_GTK="AugusOS-LiquidGlass"
+LIGHT_GTK="AugusOS-LiquidGlass-Light"
+XFWM_THEME="Breeze"
+
+phase_by_hour() {
+    local h
+    h="$(date +%-H)"
+    if   [ "$h" -ge 5 ]  && [ "$h" -lt 8 ];  then echo dawn
+    elif [ "$h" -ge 8 ]  && [ "$h" -lt 17 ]; then echo day
+    elif [ "$h" -ge 17 ] && [ "$h" -lt 20 ]; then echo dusk
+    else echo night; fi
+}
+
+mode_now() {
+    local m="auto"
+    [ -f "$MODE_FILE" ] && m="$(head -1 "$MODE_FILE" 2>/dev/null | tr -d '[:space:]')"
+    case "$m" in
+        auto|dawn|day|dusk|night) echo "$m" ;;
+        *) echo auto ;;
+    esac
+}
+
+effective_phase() {
+    local m; m="$(mode_now)"
+    if [ "$m" = "auto" ]; then phase_by_hour; else echo "$m"; fi
+}
+
+phase_desc() {
+    case "$1" in
+        dawn)  echo "晨曦 · 淡紫玫瑰金亮色玻璃" ;;
+        day)   echo "晴昼 · 清透银蓝亮色玻璃" ;;
+        dusk)  echo "暮光 · 紫红琥珀落日玻璃" ;;
+        night) echo "深夜 · 深空蓝黑玻璃环面" ;;
+        *)     echo "未知" ;;
+    esac
+}
+
+phase_wallpaper() {
+    case "$1" in
+        dawn)  echo "$XC/liquid-glass-dawn.png" ;;
+        day)   echo "$XC/liquid-glass-light.png" ;;
+        dusk)  echo "$XC/liquid-glass-dusk.png" ;;
+        *)     echo "$XC/liquid-glass-dark.png" ;;
+    esac
+}
+
+phase_isdark() {
+    case "$1" in
+        dawn|day) echo 0 ;;
+        *)        echo 1 ;;
+    esac
+}
+
+has_x() { [ -n "${DISPLAY:-}" ] && command -v xfconf-query >/dev/null 2>&1; }
+
+apply_phase() {
+    local phase="$1" quiet="${2:-0}"
+    local wall gtk isdark
+    wall="$(phase_wallpaper "$phase")"
+    isdark="$(phase_isdark "$phase")"
+    if [ "$isdark" = "1" ]; then gtk="$DARK_GTK"; else gtk="$LIGHT_GTK"; fi
+
+    if has_x; then
+        # 壁纸：覆盖所有已存在的 last-image 属性（显示器名随硬件而变）
+        local props prop
+        props="$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E '^/backdrop/screen0/.*/workspace[0-9]+/last-image$' || true)"
+        if [ -n "$props" ]; then
+            echo "$props" | while read -r prop; do
+                xfconf-query -c xfce4-desktop -p "$prop" -s "$wall" 2>/dev/null || true
+            done
+        else
+            xfconf-query -c xfce4-desktop -p /backdrop/screen0/monitor0/workspace0/last-image -n -t string -s "$wall" 2>/dev/null || true
+        fi
+        # GTK / 图标主题
+        if [ -d "/usr/share/themes/$gtk" ]; then
+            xfconf-query -c xsettings -p /Net/ThemeName -s "$gtk" 2>/dev/null || true
+        fi
+        xfconf-query -c xsettings -p /Net/IconThemeName -s "Papirus-Dark" 2>/dev/null || true
+        xfconf-query -c xfwm4 -p /general/theme -s "$XFWM_THEME" 2>/dev/null || true
+        # 面板明暗
+        if [ "$isdark" = "1" ]; then
+            xfconf-query -c xfce4-panel -p /panels/dark-mode -s true 2>/dev/null || true
+        else
+            xfconf-query -c xfce4-panel -p /panels/dark-mode -s false 2>/dev/null || true
+        fi
+        # 终端配色随明暗（保持可读）
+        if [ "$isdark" = "0" ]; then
+            xfconf-query -c xfce4-terminal -p /background-mode -s TERMINAL_BACKGROUND_SOLID 2>/dev/null || true
+            xfconf-query -c xfce4-terminal -p /color-use-theme -s TRUE 2>/dev/null || true
+        else
+            xfconf-query -c xfce4-terminal -p /color-use-theme -s FALSE 2>/dev/null || true
+            xfconf-query -c xfce4-terminal -p /background-mode -s TERMINAL_BACKGROUND_TRANSPARENT 2>/dev/null || true
+            xfconf-query -c xfce4-terminal -p /background-darkness -s 0.78 2>/dev/null || true
+        fi
+    fi
+
+    echo "$phase" > "$LAST_FILE"
+    if [ "$isdark" = "1" ]; then echo dark > "$LEGACY_FILE"; else echo light > "$LEGACY_FILE"; fi
+
+    if [ "$quiet" != "1" ] && command -v notify-send >/dev/null 2>&1 && has_x; then
+        notify-send -i augusos -t 3500 "Augus OS 液态玻璃" "主题已切换为「$(phase_desc "$phase")」" 2>/dev/null || true
+    fi
+}
+
+print_current() {
+    local p; p="$(effective_phase)"
+    echo "$(phase_desc "$p")"
+}
+
+set_mode() {
+    local m="$1"
+    case "$m" in
+        auto) echo auto > "$MODE_FILE" ;;
+        dawn|day|dusk|night) echo "$m" > "$MODE_FILE" ;;
+        light) echo day > "$MODE_FILE" ;;
+        dark)  echo night > "$MODE_FILE" ;;
+        next)
+            local cur nx
+            cur="$(effective_phase)"
+            case "$cur" in
+                dawn)  nx=day ;;
+                day)   nx=dusk ;;
+                dusk)  nx=night ;;
+                *)     nx=dawn ;;
+            esac
+            echo "$nx" > "$MODE_FILE"
+            ;;
+        *) echo "未知主题模式: $m"; exit 1 ;;
+    esac
+    local p; p="$(effective_phase)"
+    apply_phase "$p" 0
+    echo "主题: $(phase_desc "$p")  （模式: $(mode_now)）"
+}
+
+case "${1:---apply}" in
+    --current) print_current ;;
+    --apply)   apply_phase "$(effective_phase)" 1 ;;
+    --set)     shift; set_mode "${1:-auto}" ;;
+    --daemon)
+        apply_phase "$(effective_phase)" 1
+        last="$(effective_phase)"
+        while true; do
+            sleep 120
+            cur="$(effective_phase)"
+            if [ "$cur" != "$last" ]; then
+                apply_phase "$cur" 0
+                last="$cur"
+            fi
+        done
+        ;;
+    *) echo "用法: augus-theme-engine [--apply|--current|--set <mode>|--daemon]"; exit 1 ;;
+esac

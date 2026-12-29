@@ -1,0 +1,8 @@
+[Identity]
+Identity=unix-group:augus
+
+[org.augusos.Net]
+Action=ManageNetwork
+ResultAny=yes
+ResultInactive=yes
+ResultActive=yes

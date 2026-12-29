@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus OS 27 January —— 欢迎中心 (GTK3)"""
+import os
+import platform
+import shutil
+import subprocess
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gtk, Gdk, GLib  # noqa: E402
+
+APP_NAME = "Augus OS"
+VERSION = "V1.0.0"
+ACCENT = "#0A84FF"
+
+CSS = b"""
+window.augus {
+    background-color: rgba(14, 16, 28, 0.94);
+    border-radius: 0;
+    color: #F5F5F7;
+    font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif;
+}
+.hero-title { font-size: 34px; font-weight: 800; color: #F5F5F7; }
+.hero-sub   { font-size: 15px; color: rgba(235,235,245,0.72); }
+.badge {
+    background-color: rgba(10,132,255,0.18);
+    color: #64D2FF;
+    border-radius: 999px;
+    padding: 4px 14px;
+    font-size: 12px;
+    font-weight: 700;
+}
+.card {
+    background-color: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 18px;
+    padding: 18px 20px;
+    color: #F5F5F7;
+    font-size: 15px;
+    font-weight: 600;
+    transition: 150ms ease;
+}
+.card:hover {
+    background-color: rgba(10,132,255,0.26);
+    border-color: rgba(100,210,255,0.65);
+}
+.card-desc { font-size: 12px; font-weight: 400; color: rgba(235,235,245,0.62); }
+.footer { font-size: 12px; color: rgba(235,235,245,0.5); }
+.spec { font-size: 13px; color: rgba(235,235,245,0.82); }
+"""
+
+
+def sh(cmd):
+    """运行命令（不阻塞 UI 线程）"""
+    try:
+        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[augusos-welcome] 启动失败 {cmd}: {exc}", file=sys.stderr)
+
+
+def read_first(path, key, default=""):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith(key + "="):
+                    return line.strip().split("=", 1)[1].strip('"')
+    except OSError:
+        pass
+    return default
+
+
+class WelcomeWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title="Augus OS 欢迎中心")
+        self.set_wmclass("augusos-welcome", "AugusOS-Welcome")
+        self.get_style_context().add_class("augus")
+        self.set_default_size(1040, 760)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(root, f"set_margin_{side}")(36)
+        self.add(root)
+
+        # ---------- 顶部 Hero ----------
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=22)
+        logo = Gtk.Image.new_from_icon_name("augusos", Gtk.IconSize.DIALOG)
+        logo.set_pixel_size(96)
+        hero.pack_start(logo, False, False, 0)
+
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        title = Gtk.Label(label="Augus OS", xalign=0)
+        title.get_style_context().add_class("hero-title")
+        sub = Gtk.Label(label=f"{VERSION} · 玻璃质感，液态灵动的 Linux 桌面", xalign=0)
+        sub.get_style_context().add_class("hero-sub")
+        badge = Gtk.Label(label="基于 Ubuntu 22.04 LTS · Xfce + Liquid Glass")
+        badge.get_style_context().add_class("badge")
+        badge.set_halign(Gtk.Align.START)
+        titles.pack_start(title, False, False, 0)
+        titles.pack_start(sub, False, False, 0)
+        titles.pack_start(badge, False, False, 2)
+        hero.pack_start(titles, True, True, 0)
+        root.pack_start(hero, False, False, 0)
+
+        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+        sep.set_opacity(0.15)
+        root.pack_start(sep, False, False, 4)
+
+        # ---------- 快捷操作卡片 ----------
+        grid = Gtk.Grid(column_spacing=16, row_spacing=16, column_homogeneous=True, row_homogeneous=True)
+        cards = [
+            ("system-software-install", "安装到硬盘", "Calamares 安装程序，保留现有系统",
+             ["pkexec", "calamares"]),
+            ("augusos", "控制中心", "Augus Hub：健康体检、主题、防火墙",
+             ["/usr/local/bin/augus-hub"]),
+            ("preferences-desktop-theme", "切换外观", "晨曦 / 晴昼 / 暮光 / 深夜 液态玻璃",
+             ["/usr/local/bin/augusos-theme-toggle"]),
+            ("system-software-update", "系统更新", "检查并安装最新安全更新",
+             ["xfce4-terminal", "--hold", "-e", "bash -c 'sudo apt update && sudo apt full-upgrade -y'"]),
+            ("preferences-system", "系统设置", "显示、声音、网络、外观与输入法",
+             ["xfce4-settings-manager"]),
+            ("utilities-terminal", "终端", "Xfce 终端（玻璃皮肤）· 试试 augus doctor",
+             ["xfce4-terminal"]),
+            ("augusos-region", "区域模拟", "软件级时区 / 语言 / 定位 API 模拟（不改变公网 IP）",
+             ["/usr/local/bin/augus-region-gui"]),
+            ("augusos-shortcuts", "快捷指令", "19 种动作块、变量、嵌套与全局快捷键",
+             ["/usr/local/bin/augus-shortcuts-gui"]),
+            ("augusos-quickuse", "快速使用", "Windows / macOS 键位方案与 19 个快速动作",
+             ["/usr/local/bin/augus-quickuse-gui"]),
+        ]
+        for idx, (icon, name, desc, cmd) in enumerate(cards):
+            btn = Gtk.Button()
+            btn.get_style_context().add_class("card")
+            btn.set_relief(Gtk.ReliefStyle.NONE)
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+            img = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
+            img.set_pixel_size(40)
+            box.pack_start(img, False, False, 0)
+            texts = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            lab = Gtk.Label(label=name, xalign=0)
+            lab.set_markup(f"<span size='large' weight='bold'>{GLib.markup_escape_text(name)}</span>")
+            d = Gtk.Label(label=desc, xalign=0, wrap=True)
+            d.get_style_context().add_class("card-desc")
+            texts.pack_start(lab, False, False, 0)
+            texts.pack_start(d, False, False, 0)
+            box.pack_start(texts, True, True, 0)
+            btn.add(box)
+            btn.connect("clicked", self.on_card_clicked, cmd)
+            grid.attach(btn, idx % 3, idx // 3, 1, 1)
+        root.pack_start(grid, True, True, 0)
+
+        # ---------- 系统信息条 ----------
+        spec = Gtk.Label(xalign=0)
+        spec.get_style_context().add_class("spec")
+        spec.set_markup(self.spec_text())
+        root.pack_start(spec, False, False, 0)
+
+        footer = Gtk.Label(
+            label="默认账号 augus · 密码 augus（可 sudo 免密）          Augus OS Project · 2026",
+            xalign=0,
+        )
+        footer.get_style_context().add_class("footer")
+        root.pack_start(footer, False, False, 0)
+
+    @staticmethod
+    def spec_text():
+        kernel = platform.release()
+        cpu = "未知 CPU"
+        try:
+            with open("/proc/cpuinfo", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("model name"):
+                        cpu = line.split(":", 1)[1].strip()
+                        break
+        except OSError:
+            pass
+        mem_gb = 0.0
+        try:
+            with open("/proc/meminfo", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("MemTotal"):
+                        mem_gb = int(line.split()[1]) / 1024 / 1024
+                        break
+        except OSError:
+            pass
+        disk = shutil.disk_usage("/")
+        return (
+            f"<b>内核</b> {GLib.markup_escape_text(kernel)}    "
+            f"<b>处理器</b> {GLib.markup_escape_text(cpu)}    "
+            f"<b>内存</b> {mem_gb:.1f} GiB    "
+            f"<b>根分区可用</b> {disk.free / 1024**3:.1f} GiB"
+        )
+
+    def on_card_clicked(self, _btn, cmd):
+        # 安装器启动后收起欢迎窗口，避免遮挡
+        if cmd[:2] == ["pkexec", "calamares"]:
+            sh(["pkexec", "env", "DISPLAY=" + (os.environ.get("DISPLAY") or ":0"),
+                "XAUTHORITY=" + (os.environ.get("XAUTHORITY") or os.path.expanduser("~/.Xauthority")),
+                "LANG=zh_CN.UTF-8", "calamares"])
+            GLib.timeout_add(800, self._quit_soft)
+        else:
+            sh(cmd)
+
+    def _quit_soft(self):
+        self.hide()
+        return False
+
+
+def main():
+    # 单实例
+    win = WelcomeWindow()
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

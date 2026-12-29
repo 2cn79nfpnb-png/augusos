@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus 区域模拟 CLI（V1.0.0）—— 软件级地区环境模拟，不改变公网出口 IP。"""
+
+import argparse
+import json
+import os
+import sys
+
+os.environ.setdefault("AUGUS_REGION_BIN", os.path.realpath(__file__))
+
+LIB = os.environ.get("AUGUS_LIB_DIR") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib", "augusos")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+import region_engine as re_  # noqa: E402
+
+
+def _print_json(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=1))
+
+
+def cmd_status(args):
+    st = re_.status()
+    if args.json:
+        _print_json(st)
+    else:
+        print(re_.summarize_status(st))
+    return 0
+
+
+def cmd_regions(args):
+    regs = re_.all_regions()
+    if args.json:
+        _print_json([{k: r.get(k) for k in ("id", "code", "name", "name_en", "locale", "currency",
+                                             "base_only")} | {"city_count": len(r.get("cities") or [])} for r in regs])
+        return 0
+    print("%s · 可选地区（%d）" % (re_.APP_NAME, len(regs)))
+    for r in regs:
+        mark = "（基础地区标记）" if r.get("base_only") else "%d 个城市" % len(r.get("cities") or [])
+        print("  %-12s %-10s %-10s %-14s %-14s %s" % (
+            r["id"], r.get("code", ""), r["name"], r.get("name_en", ""), r.get("locale", ""), mark))
+    return 0
+
+
+def cmd_cities(args):
+    reg = re_.find_region(args.region)
+    cities = re_.region_cities(reg)
+    if args.json:
+        _print_json(cities)
+        return 0
+    if not cities:
+        print("地区「%s」是基础地区标记，没有城市。" % reg["name"])
+        return 0
+    print("%s · 可选城市（%d）" % (reg["name"], len(cities)))
+    for c in cities:
+        print("  %-16s %-10s %-16s %9.4f, %10.4f  %-20s 模拟IP %s" % (
+            c["id"], c["name"], c.get("name_en", ""), c["lat"], c["lng"],
+            c.get("timezone", ""), c.get("ip", "")))
+    print("  注: 模拟 IP 为 RFC 5737 文档保留地址，仅本机模拟画像，不是真实公网 IP。")
+    return 0
+
+
+def cmd_origin(args):
+    if args.region:
+        re_.set_origin(args.region)
+        st = re_.status()
+        if not st["can_simulate"] and st["enabled"]:
+            re_.stop_simulation()
+            re_.stop_background_server()
+            st = re_.status()
+            if args.json:
+                _print_json(st)
+            else:
+                print("基础地区已改为「%s」：当前为中国大陆，已自动停止区域模拟。" % st["origin_name"])
+        elif args.json:
+            _print_json(st)
+            return 0
+        else:
+            print("基础地区已设为：%s（%s）" % (st["origin_name"], st["origin_id"]))
+            print(st["reason"])
+        return 0
+    st = re_.status()
+    if args.json:
+        _print_json({"origin_id": st["origin_id"], "origin_name": st["origin_name"],
+                     "can_simulate": st["can_simulate"], "reason": st["reason"],
+                     "detected_timezone": re_.detect_timezone()})
+    else:
+        print("当前基础地区：%s（%s）" % (st["origin_name"], st["origin_id"]))
+        print("自动检测时区：%s" % (re_.detect_timezone() or "未知"))
+        print(st["reason"])
+        print("修改基础地区：augus-region origin <地区ID|auto>（例如 augus-region origin hk）")
+    return 0
+
+
+def cmd_use(args):
+    try:
+        prof = re_.simulate(args.region, args.city, apply_system=args.system)
+    except re_.RegionError as exc:
+        print("无法启用区域模拟: %s" % exc, file=sys.stderr)
+        return 2
+    started, how = (False, "disabled")
+    if not args.no_server:
+        started, how = re_.ensure_server(prof.get("port") or re_.DEFAULT_PORT, prof)
+    if args.json:
+        st = re_.status()
+        _print_json(st)
+        return 0
+    st = re_.status()
+    print(re_.summarize_status(st))
+    if started:
+        print("定位模拟服务  已启动（%s）" % how)
+    else:
+        print("定位模拟服务  未启动（%s）；可单独运行: augus-region serve" % how)
+    if args.system and prof.get("system_timezone_applied"):
+        print("系统时区      已切换为 %s（停止模拟时会恢复原时区）" % prof["timezone"])
+    elif args.system:
+        print("系统时区      未切换（需要 root 且系统支持 timedatectl/zoneinfo）；可用 TZ / env.sh 在当前会话生效")
+    print("\n使用方法：")
+    print("  source %s   # 在当前 shell 载入模拟时区/语言/区域环境" % st["env_file"])
+    print("  augus-region run -- <命令>  # 只给这一个命令注入模拟环境（如 bash / firefox / python3）")
+    print("  augus-region browser        # 用模拟定位配置启动 Firefox")
+    print("  augus-region verify         # 检查本机模拟是否落地（--online 可对照真实出口 IP）")
+    print("  也可启动图形界面: augus-region gui")
+    print("\n注意：本功能不改变公网出口 IP；任何远端网站看到的源 IP 仍由真实网络决定。")
+    return 0
+
+
+def cmd_off(args):
+    st = re_.stop_simulation()
+    if args.stop_server:
+        re_.stop_background_server()
+    if args.json:
+        _print_json({"ok": True, "enabled": False, "updated_at": st.get("updated_at")})
+        return 0
+    print("已停止区域模拟；环境文件已清空，基础地区保持不变。")
+    return 0
+
+
+def cmd_whereami(args):
+    prof = re_.active_profile()
+    st = re_.status()
+    if args.json:
+        _print_json(prof or {"simulated": False, "origin_id": st["origin_id"],
+                             "origin_name": st["origin_name"]})
+        return 0
+    if not prof:
+        print("当前位置：%s（真实/基础地区，未启用模拟）" % st["origin_name"])
+        return 0
+    print("模拟位置：%s · %s" % (prof["region_name"], prof["city_name"]))
+    print("坐标：%s, %s；时区：%s；语言：%s" % (prof["lat"], prof["lng"], prof["timezone"], prof["lang"]))
+    print("模拟 IP 画像：%s（RFC 5737 文档地址，本机可见，非公网出口 IP）" % prof["simulated_ip"])
+    print("真实公网出口 IP 未改变。")
+    return 0
+
+
+def cmd_env(args):
+    if getattr(args, "json", False):
+        prof = re_.active_profile()
+        out = {"enabled": bool(prof), "env_file": re_.env_file(), "vars": {}}
+        if prof:
+            out["vars"] = {
+                "AUGUS_REGION_SIM": "1",
+                "AUGUS_REGION_ID": prof["region_id"],
+                "AUGUS_REGION_CODE": prof["region_code"],
+                "AUGUS_REGION_NAME": prof["region_name"],
+                "AUGUS_REGION_CITY_ID": prof["city_id"],
+                "AUGUS_REGION_CITY": prof["city_name"],
+                "AUGUS_REGION_LOCALE": prof["locale"],
+                "AUGUS_REGION_LANG": prof["lang"],
+                "AUGUS_REGION_CURRENCY": prof["currency"],
+                "AUGUS_SIMULATED_IP": prof["simulated_ip"],
+                "AUGUS_SIM_GEO_LAT": str(prof["lat"]),
+                "AUGUS_SIM_GEO_LNG": str(prof["lng"]),
+                "AUGUS_REGION_GEO_URL": prof["mock_geo_url"],
+                "TZ": prof["timezone"],
+                "LANGUAGE": prof["lang"] + ":en_US:en",
+            }
+        _print_json(out)
+        return 0
+    if os.path.exists(re_.env_file()):
+        with open(re_.env_file(), "r", encoding="utf-8") as f:
+            sys.stdout.write(f.read())
+    else:
+        print("# 尚未生成环境文件；先运行 augus-region use <地区> <城市>")
+    return 0
+
+
+def cmd_geo(args):
+    prof = re_.active_profile() or re_.load_geo_profile()
+    if not prof:
+        print("当前没有启用的区域模拟。", file=sys.stderr)
+        return 1
+    _print_json(re_.geo_payload(prof, "generic"))
+    return 0
+
+
+def cmd_serve(args):
+    try:
+        re_.serve_forever(args.port, host=args.host)
+    except OSError as exc:
+        print("无法监听 %s:%d: %s" % (args.host, args.port, exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_browser(args):
+    prof = re_.active_profile()
+    if not prof:
+        print("当前没有启用的区域模拟；先运行 augus-region use <地区> <城市>", file=sys.stderr)
+        return 1
+    try:
+        res = re_.launch_browser(prof, url=args.url)
+    except re_.RegionError as exc:
+        print("启动模拟浏览器失败: %s" % exc, file=sys.stderr)
+        return 1
+    print("已启动模拟定位 Firefox（PID %s），模拟定位端点: %s" % (res["pid"], res["geo_url"]))
+    print("说明：该 Firefox 配置只会向本机模拟服务请求经纬度；网页若按公网 IP 判断地区，仍会看到真实 IP。")
+    return 0
+
+
+def cmd_gui(args):
+    gui = os.environ.get("AUGUS_REGION_GUI") or "/usr/local/bin/augus-region-gui"
+    if not os.path.exists(gui):
+        local = os.path.join(os.path.dirname(os.path.realpath(__file__)), "augus-region-gui")
+        if os.path.exists(local):
+            gui = local
+    try:
+        os.execv(gui, [gui])
+    except OSError as exc:
+        print("无法启动图形界面: %s" % exc, file=sys.stderr)
+        return 1
+
+
+def cmd_run(args):
+    """把模拟环境注入单个命令：augus-region run -- bash / firefox / python3 ..."""
+    cmd = list(args.command or [])
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        print("用法: augus-region run -- <命令> [参数...]", file=sys.stderr)
+        return 2
+    prof = re_.active_profile()
+    if not prof:
+        print("当前没有启用的区域模拟；先运行 augus-region use <地区> <城市>", file=sys.stderr)
+        return 1
+    if not args.no_server:
+        re_.ensure_server(prof.get("port") or re_.DEFAULT_PORT, prof)
+    env = re_.child_env(prof)
+    try:
+        os.execvpe(cmd[0], cmd, env)
+    except FileNotFoundError:
+        print("找不到命令: %s" % cmd[0], file=sys.stderr)
+        return 127
+    except OSError as exc:
+        print("执行命令失败: %s" % exc, file=sys.stderr)
+        return 126
+    return 0
+
+
+def cmd_verify(args):
+    res = re_.verify(online=args.online)
+    if args.json:
+        _print_json(res)
+        return 0 if res.get("ok") else 1
+    print("%s · 本机验证（%s）" % (re_.APP_NAME, re_.VERSION))
+    for c in res.get("checks", []):
+        print("  %s %-18s %s" % ("✓" if c["ok"] else "✗", c["name"], c["detail"]))
+    if "online" in res:
+        o = res["online"]
+        if o.get("ok"):
+            print("  真实公网出口 IP  %s（来源 %s）" % (o["real_ip"], o["source"]))
+            print("  判定             %s" % o["verdict"])
+        else:
+            print("  真实公网出口 IP  无法检测（%s）" % o.get("error"))
+    print("  边界             %s" % res.get("honesty", "纯软件模拟不改变公网出口 IP。"))
+    return 0 if res.get("ok") else 1
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="augus-region", description="Augus 区域模拟 · 软件级地区环境模拟（不改变公网 IP）")
+    ap.add_argument("--version", action="version", version=re_.APP_NAME + " " + re_.VERSION)
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("status", help="查看基础地区与模拟状态")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_status)
+
+    p = sub.add_parser("regions", help="列出可选地区")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_regions)
+
+    p = sub.add_parser("cities", help="列出某地区的可选城市与模拟 IP 画像")
+    p.add_argument("region")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_cities)
+
+    p = sub.add_parser("origin", help="查看/设置基础地区（仅基础地区非中国大陆时可启用模拟）")
+    p.add_argument("region", nargs="?")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_origin)
+
+    p = sub.add_parser("use", help="启用区域模拟（选择目标地区与城市）")
+    p.add_argument("region")
+    p.add_argument("city", nargs="?")
+    p.add_argument("--system", action="store_true", help="同时尝试以 root 调用 timedatectl 修改系统时区")
+    p.add_argument("--no-server", action="store_true", help="不自动启动本机定位模拟服务")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_use)
+
+    p = sub.add_parser("off", help="停止当前区域模拟")
+    p.add_argument("--stop-server", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_off)
+
+    p = sub.add_parser("whereami", help="查看当前模拟位置")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_whereami)
+
+    p = sub.add_parser("env", help="输出可 source 的环境变量文件内容")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_env)
+
+    p = sub.add_parser("run", aliases=["exec"], help="在注入模拟环境的子进程中运行指定命令")
+    p.add_argument("--no-server", action="store_true")
+    p.add_argument("command", nargs=argparse.REMAINDER)
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("verify", aliases=["check"], help="检查模拟文件/服务/定位端点；--online 同时对照真实出口 IP")
+    p.add_argument("--online", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("geo", help="输出当前模拟位置的通用 JSON")
+    p.set_defaults(func=cmd_geo)
+
+    p = sub.add_parser("serve", help="在前台运行本机定位模拟服务")
+    p.add_argument("--port", type=int, default=int(os.environ.get("AUGUS_REGION_PORT") or re_.DEFAULT_PORT))
+    p.add_argument("--host", default=re_.HOST)
+    p.set_defaults(func=cmd_serve)
+
+    p = sub.add_parser("browser", help="用模拟定位配置启动 Firefox")
+    p.add_argument("--url", default=None)
+    p.set_defaults(func=cmd_browser)
+
+    p = sub.add_parser("gui", help="打开 Augus 区域模拟图形应用")
+    p.set_defaults(func=cmd_gui)
+
+    args = ap.parse_args()
+    if not getattr(args, "func", None):
+        args = ap.parse_args(["status"])
+    try:
+        return args.func(args)
+    except re_.RegionError as exc:
+        print("错误: %s" % exc, file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Augus OS 内置 AI 编程助手 —— OpenCode 启动器
+# 自动确保本机 NIM 中继 (127.0.0.1:8787) 已启动，再运行 OpenCode 1.19.6。
+ensure_relay() {
+    if curl -s -m 1 -o /dev/null "http://127.0.0.1:8787/v1/models" 2>/dev/null; then return 0; fi
+    local cfg="$HOME/.config/opencode/opencode.json"
+    [ -f "$cfg" ] || return 0
+    local key
+    key="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["provider"]["nvidia"]["options"].get("apiKey",""))' "$cfg" 2>/dev/null || true)"
+    [ -n "$key" ] || return 0
+    mkdir -p "$HOME/.cache/augusos"
+    if [ -x /usr/local/bin/augus-nim-relay ]; then
+        ( NIM_KEY="$key" nohup /usr/local/bin/augus-nim-relay 8787 >>"$HOME/.cache/augusos/nim-relay.log" 2>&1 & )
+    elif [ -f /home/user/Doubao/chats/38457338797405442/armrun/tools_nim_relay.py ]; then
+        ( NIM_KEY="$key" nohup python3 /home/user/Doubao/chats/38457338797405442/armrun/tools_nim_relay.py 8787 >>"$HOME/.cache/augusos/nim-relay.log" 2>&1 & )
+    fi
+    local i
+    for i in 1 2 3 4 5; do
+        sleep 0.4
+        curl -s -m 1 -o /dev/null "http://127.0.0.1:8787/v1/models" 2>/dev/null && break
+    done
+    return 0
+}
+
+ensure_relay
+
+if [ -t 1 ] && [ "${TERM:-dumb}" != "dumb" ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    cd "$HOME/Projects" 2>/dev/null || cd "$HOME" || true
+    exec /usr/local/bin/opencode "$@"
+fi
+cd "$HOME/Projects" 2>/dev/null || cd "$HOME" || true
+exec xfce4-terminal --title="OpenCode · Augus OS AI 编程助手" --geometry=118x36 \
+    --command="bash -lc 'cd \"\$HOME/Projects\" 2>/dev/null || cd \"\$HOME\"; exec /usr/local/bin/opencode'"

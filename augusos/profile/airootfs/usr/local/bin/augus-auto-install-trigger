@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Augus OS 27 —— 自动安装触发器
+#
+# 由 augos-auto-install.service 在 boot 参数 augos.auto=1 时启动。
+# 检查 boot 命令行确认后调用 augus-auto-install。
+
+set -e
+
+if ! grep -qw "augos.auto" /proc/cmdline; then
+    echo "[Augus OS] 未检测到 augos.auto 参数，跳过"
+    exit 0
+fi
+
+# 读取 AUGOS_YES 等环境变量（从 /proc/cmdline 解析）
+for arg in $(cat /proc/cmdline); do
+    case "$arg" in
+        AUGOS_DISK=*)    export AUGOS_DISK="${arg#*=}" ;;
+        AUGOS_USER=*)    export AUGOS_USER="${arg#*=}" ;;
+        AUGOS_PASS=*)    export AUGOS_PASS="${arg#*=}" ;;
+        AUGOS_HOST=*)    export AUGOS_HOST="${arg#*=}" ;;
+        AUGOS_TZ=*)      export AUGOS_TZ="${arg#*=}" ;;
+        AUGOS_LOCALE=*)  export AUGOS_LOCALE="${arg#*=}" ;;
+        AUGOS_YES=1)     export AUGOS_YES=1 ;;
+    esac
+done
+
+echo ""
+echo "================================================"
+echo " Augus OS 27 —— 自动安装模式"
+echo " 启动参数已触发无人值守安装"
+echo "================================================"
+echo "目标磁盘: ${AUGOS_DISK:-自动选择最大磁盘}"
+echo "用户名:   ${AUGOS_USER:-augus}"
+echo "主机名:   ${AUGOS_HOST:-augusos}"
+echo "时区:     ${AUGOS_TZ:-Asia/Shanghai}"
+echo "================================================"
+echo ""
+
+# 若未设置 AUGOS_YES=1，给 10 秒取消机会
+if [[ "${AUGOS_YES:-0}" != "1" ]]; then
+    echo "10 秒内按 Ctrl+C 取消..."
+    sleep 10
+    export AUGOS_YES=1
+fi
+
+# 调用实际安装脚本
+exec /usr/local/bin/augus-auto-install

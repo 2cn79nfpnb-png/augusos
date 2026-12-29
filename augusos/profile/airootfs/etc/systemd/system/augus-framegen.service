@@ -1,0 +1,12 @@
+[Unit]
+Description=Augus OS System Frame Generation init (profile env + runtime state)
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/augus-framegen session-apply
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
