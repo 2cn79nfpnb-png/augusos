@@ -343,6 +343,7 @@ class AugusIsland:
             ("🔒 锁屏", ["xflock4"], "锁定屏幕"),
             ("⚙️ 设置", ["augus-settings"], "打开 Augus 设置中心"),
             ("🗣️ 语令", ["augus-lingo-gui"], "打开 Augus 语令（中文指令台）"),
+            ("📱 远程", ["augus-remote-gui"], "打开 Augus RemoteDesk 远程桌面"),
             ("🚀 应用", ["augus-hub"], "打开 Augus Hub 应用库与控制中心"),
             ("🔍 搜索", ["augus-spotlight"], "Augus Spotlight 全局搜索（Super+Space）"),
         ):
@@ -595,6 +596,7 @@ class AugusIsland:
             ("❄️ Frost 管理器", lambda *_: self._run_detached(None, ["augus-frost-gui"])),
             ("⚡ Shift 面板", lambda *_: self._run_detached(None, ["augus-shift-gui"])),
             ("⚙️ Augus 设置", lambda *_: self._run_detached(None, ["augus-settings"])),
+            ("📱 远程桌面（RemoteDesk）", lambda *_: self._run_detached(None, ["augus-remote-gui"])),
             ("🚀 打开应用库", lambda *_: self._run_detached(None, ["augus-hub"])),
             ("📸 截屏", lambda *_: self._run_detached(None, ["xfce4-screenshooter"])),
             ("🔧 编辑灵动岛配置", lambda *_: self._run_detached(None, ["xfce4-terminal", "--", "bash", "-c", "nano ~/.config/augusos/island.conf"])),

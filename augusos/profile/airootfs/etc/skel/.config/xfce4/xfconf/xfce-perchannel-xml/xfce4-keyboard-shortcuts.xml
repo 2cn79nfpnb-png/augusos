@@ -5,6 +5,7 @@
       <property name="&lt;Super&gt;space" type="string" value="/usr/local/bin/augus-spotlight"/>
       <property name="&lt;Super&gt;&lt;Shift&gt;k" type="string" value="/usr/local/bin/augus-quickuse-helper shortcuts"/>
       <property name="&lt;Super&gt;&lt;Shift&gt;u" type="string" value="/usr/local/bin/augus-quickuse-helper quickuse"/>
+      <property name="&lt;Super&gt;&lt;Shift&gt;r" type="string" value="/usr/local/bin/augus-remote-gui"/>
     </property>
   </property>
 </channel>

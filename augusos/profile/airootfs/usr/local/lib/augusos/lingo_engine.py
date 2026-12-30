@@ -27,6 +27,7 @@ PALETTE = {
     "breathe.request": "🧬", "app.launch": "🚀",
     "egress.up": "🌐", "egress.down": "🔌", "egress.status": "📡", "egress.verify": "✅",
     "egress.doctor": "🩺", "egress.watchdog": "🛡️",
+    "remote.start": "📱", "remote.stop": "📱", "remote.control": "👁",
 }
 
 APP_ALIASES = [
@@ -42,6 +43,7 @@ APP_ALIASES = [
     (("异构调度", "shift", "任务调度"), "augus-shift-gui", "Augus Shift"),
     (("语令", "lingo"), "augus-lingo-gui", "Augus 语令"),
     (("呼吸引擎", "呼吸", "breathe", "自适应"), "augus-breathe-gui", "Augus Breathe 呼吸引擎"),
+    (("远程桌面", "远程控制", "remotedesk", "remote desk"), "augus-remote-gui", "Augus RemoteDesk 远程桌面"),
     (("灵动岛", "island"), "augus-island", "灵动岛"),
     (("终端", "terminal"), "xfce4-terminal", "终端"),
     (("文件管理器", "文件", "thunar"), "thunar", "文件管理器"),
@@ -414,6 +416,30 @@ def _parse_breathe(raw, t):
                    detail="调用 augus-breathe request 只读诊断并生成可编辑提案；执行修改必须在 🔓 Root 模式运行 augus-breathe apply。")
 
 
+def _parse_remote(raw, t):
+    low = t.lower().strip()
+    names = r"(?:远程桌面|远程控制|augus\s*remotedesk|remotedesk)"
+    if re.match(r"^(?:启动|开启|启用)\s*" + names + r"$", low, re.I):
+        return _action("remote.start", raw=raw,
+                       title="📱 启动 Augus RemoteDesk 远程桌面",
+                       detail="调用 augus-remote start：首次启动自动生成自签 HTTPS/WSS 证书，并在 ufw 启用时只放行 RemoteDesk 的 TCP 端口；Server 纯命令行模式会被拒绝。")
+    if re.match(r"^(?:关闭|停止|断开|关掉)\s*" + names + r"$", low, re.I):
+        return _action("remote.stop", raw=raw,
+                       title="📱 停止 Augus RemoteDesk 远程桌面",
+                       detail="调用 augus-remote stop：停止远程桌面服务；不会自动移除 ufw 放行规则与登录自启（可在控制中心或 augus remote firewall/autostart 管理）。")
+    m = re.match(r"^(?:把|将)?\s*(?:恢复|切换|设置)?\s*" + names + r"\s*(?:切换为|切换到|设为|设置为|锁为|锁成|改成|改到|恢复为|恢复成)?\s*(只读查看|只读模式|只读)$", low, re.I)
+    if m:
+        return _action("remote.control", allow=False, raw=raw,
+                       title="👁 远程桌面切换为只读查看",
+                       detail="服务端丢弃所有鼠标、键盘、触摸输入并即时通知已连接客户端；不需要重启服务。")
+    m = re.match(r"^(?:把|将)?\s*(?:恢复|切换|设置)?\s*" + names + r"\s*(?:切换为|切换到|设为|设置为|改成|改到|恢复为|恢复成)?\s*(允许操作|允许控制|可操作|恢复操作)$", low, re.I)
+    if m:
+        return _action("remote.control", allow=True, raw=raw,
+                       title="🖱 远程桌面恢复允许操作",
+                       detail="重新允许已登录的手机/平板控制鼠标与键盘；即时生效。")
+    return None
+
+
 def _parse_app(raw, t):
     m = re.search(r"^(?:打开|启动|运行|进入|开|launch|open)\s*(?:一下)?\s*(.+)$", t, re.I)
     if not m:
@@ -433,7 +459,7 @@ def parse_part(raw):
     if not raw or not raw.strip():
         return None
     t = _norm(raw)
-    for fn in (_parse_theme, _parse_mode, _parse_framegen, _parse_egress, _parse_region, _parse_frost, _parse_shift, _parse_breathe, _parse_app):
+    for fn in (_parse_theme, _parse_mode, _parse_framegen, _parse_egress, _parse_region, _parse_frost, _parse_shift, _parse_breathe, _parse_remote, _parse_app):
         r = fn(raw, t)
         if r is not None:
             if isinstance(r, dict) and "kind" in r:
@@ -467,7 +493,8 @@ def help_text():
         "  ❄️ 冰封：「冻结 1234」「把微信窗口冻结」「解冻微信」\n"
         "  ⚡ 调度：「运行哈希任务」「运行矩阵乘法」「用 GPU 跑 256 矩阵乘法」「跑一下 Shift 基准测试」\n"
         "  🧬 Breathe：「让系统呼吸：优化性能」「打开呼吸引擎」——只生成可编辑提案，执行修改需 Root 模式\n"
-        "  🚀 应用：「打开设置」「打开应用库」「打开终端」「打开区域模拟」\n"
+        "  📱 Augus RemoteDesk（远程桌面）：「打开远程桌面」打开控制中心；「启动远程桌面」「停止远程桌面」「把远程控制设为只读」「把远程控制设为允许操作」直接操作真实服务\n"
+        "  🚀 应用：「打开设置」「打开应用库」「打开终端」「打开区域模拟」「打开远程桌面」\n"
         "  🔗 多动作：「打开深色模式，然后开启帧生成」\n"
         "先预览，确认后才执行；每个可撤销动作都可运行 augus-lingo undo 撤回上一步。"
     )
@@ -515,6 +542,13 @@ def preview(text):
         notes.append("⚡ 强制 GPU 需要本机已安装 PyTorch + CUDA 且可用；否则命令会失败并给出原因，不会伪造 GPU 结果。")
     if any(x["kind"] == "breathe.request" for x in actions):
         notes.append("🧬 Breathe 只读诊断并生成可编辑提案；AI 修改系统仅在 🔓 Root 模式允许，执行前自动快照、执行后验证。")
+    rm_kinds = {x["kind"] for x in actions if x.get("kind", "").startswith("remote.")}
+    if "remote.start" in rm_kinds:
+        notes.append("📱 启动 RemoteDesk 需要当前有图形会话（Server 纯命令行模式会被拒绝）；首次启动会尝试生成自签 HTTPS 证书并放行 ufw 单端口，若提权失败会在结果中如实提示，不会假装已放行。")
+    if "remote.stop" in rm_kinds:
+        notes.append("📱 停止 RemoteDesk 只停服务，不会关闭登录自启或移除 ufw 端口规则。")
+    if "remote.control" in rm_kinds:
+        notes.append("👁 只读查看/允许操作由 RemoteDesk 服务端即时切换；HTTPS 自签证书首次访问仍需浏览器手动信任，未启用 HTTPS 时公网 IPv6 为明文传输。")
 
     plan_id = "lingo-%s-%s" % (datetime.datetime.now().strftime("%Y%m%d-%H%M%S"),
                                hashlib.sha1((raw + str(time.time())).encode()).hexdigest()[:4])
@@ -560,6 +594,12 @@ def _undo_hint(a):
         return "不可撤销（需要时可重新冻结）"
     if k in ("shift.run", "shift.bench"):
         return "不可撤销（仅执行负载并记录日志）"
+    if k == "remote.start":
+        return "可撤销：停止刚启动的 RemoteDesk 服务（已在运行时不产生撤销项）"
+    if k == "remote.stop":
+        return "可撤销：重新启动 RemoteDesk"
+    if k == "remote.control":
+        return "可撤销：恢复执行前的只读/允许操作状态"
     if k == "app.launch":
         return "不可撤销（只启动应用，不会自动关闭）"
     return "不可撤销"
@@ -924,6 +964,45 @@ def _do_action(action, snapshot):
             except Exception:  # noqa: BLE001
                 pass
         return True, msg, None
+    if k == "remote.start":
+        rc, out, err = _run([_bin("augus-remote", "AUGUS_LINGO_REMOTE"), "start", "--no-qr"], timeout=95)
+        if rc != 0:
+            return False, err or out or "Augus RemoteDesk 启动失败", None
+        if "已在运行" in (out or ""):
+            return True, "Augus RemoteDesk 已在运行，未重复启动", None
+        msgs = []
+        for line in (out or "").splitlines():
+            line = line.strip()
+            if line.startswith("✓") or line.startswith("✗"):
+                msgs.append(line.lstrip("✓✗ ").strip())
+        msg = "已启动 Augus RemoteDesk 远程桌面" + ("（" + "；".join(msgs) + "）" if msgs else "") + "；用 augus remote status / url 查看地址与二维码，或打开控制中心"
+        und = {"kind": "remote.stop", "desc": "停止 Augus RemoteDesk 远程桌面"}
+        return True, msg, und
+    if k == "remote.stop":
+        rc, out, err = _run([_bin("augus-remote", "AUGUS_LINGO_REMOTE"), "stop"], timeout=30)
+        if rc != 0:
+            return False, err or out or "Augus RemoteDesk 停止失败", None
+        stopped = any(x in (out or "") for x in ("已停止", "未运行"))
+        und = {"kind": "remote.start", "desc": "重新启动 Augus RemoteDesk 远程桌面"} if stopped else None
+        return True, (out.splitlines()[0].strip() if out else "已停止 Augus RemoteDesk 远程桌面"), und
+    if k == "remote.control":
+        want = bool(action.get("allow"))
+        rc, out, err = _run([_bin("augus-remote", "AUGUS_LINGO_REMOTE"), "status", "--json"], timeout=20)
+        prev = None
+        if rc == 0:
+            try:
+                j = json.loads(out)
+                if isinstance(j.get("allow_input"), bool):
+                    prev = j.get("allow_input")
+            except Exception:  # noqa: BLE001
+                pass
+        if prev is not None and prev == want:
+            return True, ("远程桌面已是允许操作状态，无需重复切换" if want else "远程桌面已是只读查看状态，无需重复切换"), None
+        rc, out, err = _run([_bin("augus-remote", "AUGUS_LINGO_REMOTE"), "control", "on" if want else "off"], timeout=30)
+        if rc != 0:
+            return False, err or out or "远程桌面控制切换失败", None
+        und = {"kind": "remote.control", "allow": prev, "desc": "恢复远程桌面为%s" % ("允许操作" if prev else "只读查看")} if prev is not None else None
+        return True, ("已允许远程桌面操作（即时生效）" if want else "已切换为只读查看（服务端丢弃输入，即时生效）"), und
     if k == "app.launch":
         cmd = action["app_cmd"]
         path = shutil.which(cmd) or (os.path.join("/usr/local/bin", cmd) if os.path.exists(os.path.join("/usr/local/bin", cmd)) else None)
@@ -1040,6 +1119,17 @@ def _do_undo_action(u):
             return rc == 0, (out or err or "恢复区域模拟")
         rc, out, err = _run([_bin("augus-region", "AUGUS_LINGO_REGION"), "off"], timeout=30)
         return rc == 0, (out or err or "关闭区域模拟")
+    if k == "remote.stop":
+        rc, out, err = _run([_bin("augus-remote", "AUGUS_LINGO_REMOTE"), "stop"], timeout=30)
+        return rc == 0, (out.splitlines()[0].strip() if out else (err or "停止 RemoteDesk"))
+    if k == "remote.start":
+        rc, out, err = _run([_bin("augus-remote", "AUGUS_LINGO_REMOTE"), "start", "--no-qr"], timeout=95)
+        return rc == 0, (out.splitlines()[0].strip() if out else (err or "启动 RemoteDesk"))
+    if k == "remote.control":
+        if not isinstance(u.get("allow"), bool):
+            return False, "缺少要恢复的远程控制状态"
+        rc, out, err = _run([_bin("augus-remote", "AUGUS_LINGO_REMOTE"), "control", "on" if u["allow"] else "off"], timeout=30)
+        return rc == 0, ("已恢复远程桌面为%s" % ("允许操作" if u["allow"] else "只读查看")) if rc == 0 else (err or out or "恢复失败")
     if k == "frost.thaw":
         if not u.get("entry_id"):
             return False, "缺少要解冻的冻结项 ID"

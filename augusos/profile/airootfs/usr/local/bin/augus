@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Augus OS 27 January —— augus 命令中心
 # 统一入口：系统概览 / 体检修复 / 主题引擎 / 更新 / 清理
-# 用法: augus [status|doctor|fix|theme|update|clean|apps|mode|framegen|region|setup|ai|frost|shift|lingo|breathe|settings|version|help]
+# 用法: augus [status|doctor|fix|theme|update|clean|apps|mode|framegen|region|remote|setup|ai|frost|shift|lingo|breathe|settings|version|help]
 
 VERSION="V1.0.0"
 SESSION_DIR="${XDG_RUNTIME_DIR:-/tmp}"
@@ -402,6 +402,10 @@ cmd_region() {
     "$BIN_DIR/augus-region" "$@"
 }
 
+cmd_remote() {
+    "$BIN_DIR/augus-remote" "$@"
+}
+
 cmd_setup() {
     "$BIN_DIR/augus-setup" "$@"
 }
@@ -458,6 +462,9 @@ cmd_help() {
                        区域模拟：时区/语言/定位 API 与模拟 IP 画像（44 个可选地区、121 城市）；
                        默认不改变公网出口 IP；可选真实出口需配置外部节点（SOCKS5/HTTP/SSH/WireGuard/OpenVPN），
                        支持目标城市校验、多节点档案、节点体检、nftables Kill-Switch（仅 WG/OVPN）与断线守护
+  ${C_CYAN}augus remote${C_RESET} [status|start|stop|restart|url|password|control on|off|status|tls enable|disable|status|autostart on|off|status|firewall allow|remove|status|doctor|logs|gui]
+                       📱 Augus RemoteDesk 远程桌面：手机/平板浏览器控制电脑（内置 HTTPS/WSS、
+                       扫码自动登录、只读锁定、剪贴板读取；首次启动自动放行 ufw 端口）
   ${C_CYAN}augus setup${C_RESET} [--first-run|--print-tutorial|--show-state|--reset]
                        首次启动设置向导：语言→国家与地区→AI 智能助手→默认模式→用户许可→完成
   ${C_CYAN}augus ai${C_RESET} [status|enable|disable|test]
@@ -495,6 +502,7 @@ case "${1:-help}" in
     shortcut|shortcuts) shift; cmd_shortcut "$@" ;;
     quickuse|quick-use|keys) shift; cmd_quickuse "$@" ;;
     region|regions|geo-sim) shift; cmd_region "$@" ;;
+    remote|remotedesk|remote-desk|远程桌面) shift; cmd_remote "$@" ;;
     setup|first-run|onboarding) shift; cmd_setup "$@" ;;
     ai|assistant) shift; cmd_ai "$@" ;;
     frost|ice|freeze) shift; cmd_frost "$@" ;;

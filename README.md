@@ -43,7 +43,7 @@
 - **10 项真实体检**：防火墙、AppArmor、APT 源、自动安全更新、待装更新、磁盘、内存、关键服务、时间同步、负载
 - **一键修复**：缺什么补什么（启动 ufw、启用 AppArmor、修复源、清理缓存），需要管理员权限时走 polkit 弹窗
 - **主题模式一键切换**：自动 / 晨曦 / 晴昼 / 暮光 / 深夜
-- **防火墙开关**、系统更新、Timeshift 快照、Calamares 安装、⚙️ Augus 设置、欢迎中心，以及第二排 ❄️ Frost / ⚡ Shift / 🗣️ 语令 / ⚙️ 设置 / 🌍 区域模拟 / 🧩 快捷指令 / ⌨️ 快速使用 / 🔍 Spotlight 应用入口
+- **防火墙开关**、系统更新、Timeshift 快照、Calamares 安装、⚙️ Augus 设置、欢迎中心，以及第二排 ❄️ Frost / ⚡ Shift / 🗣️ 语令 / ⚙️ 设置 / 🌍 区域模拟 / 📱 RemoteDesk / 🧩 快捷指令 / ⌨️ 快速使用 / 🔍 Spotlight 应用入口
 
 ### 1.3 `augus` 命令中心
 
@@ -61,6 +61,7 @@ augus apps              # 列出内置应用
 augus mode game         # 五模式（work|game|studio|root|server；power powersave|performance）
 augus framegen on       # 系统级帧生成（on|off|toggle|status）
 augus region status     # 区域模拟（本机画像；可选真实出口需外部节点，支持城市校验/档案/体检/断线守护/Kill-Switch）
+augus remote status     # 📱 Augus RemoteDesk 远程桌面（手机/平板浏览器控制电脑；start/stop/url/control/tls/autostart/firewall/doctor/gui）
 augus frost status      # ❄️ 冰封窗口（freeze/thaw/list/gui）
 augus shift bench       # ⚡ 异构任务调度（analyze/run/bench/gui）
 augus lingo "打开深色模式，然后开启帧生成"   # 🗣️ 中文语令：预览 → confirm → undo
@@ -115,7 +116,7 @@ augus version           # 版本与构建信息
 ### 1.5.4 V1.0.0 快捷指令与快速使用（源码已并入 airootfs）
 
 - **Augus 快捷指令（类 macOS 快捷指令）**：新增 `augus-shortcuts` CLI 与 `augus-shortcuts-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-Shortcuts`）。数据保存在 `~/.config/augusos/shortcuts/shortcuts.json`，内置 5 条示例（专注工作 / 游戏加速 / 夜色玻璃 / 快速截图 / 问候输入）。支持 **19 种动作块**：切换五模式、帧生成开关与档位、Liquid Glass 主题、多链路网络策略、灵动岛、打开应用 / 网址 / 文件、Shell 命令、桌面通知、询问输入、设置变量、等待、音量、屏幕亮度、截屏、锁屏、嵌套运行其他快捷指令；支持 `{{变量}}` 模板、运行输入弹窗、嵌套最多 5 层、dry-run、JSON 导入导出，以及给快捷指令绑定 Xfce 全局快捷键（实时会话走 `xfconf-query`，否则回写 `xfce4-keyboard-shortcuts.xml`，重新登录后生效）。CLI：`augus-shortcuts list|show|run|import|export|delete|seed|bind|last|types|gui`，命令中心入口 `augus shortcuts ...`。
-- **AUGUS 快速使用（兼容 Windows / macOS 快捷键）**：新增 `augus-quickuse` CLI、`augus-quickuse-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-QuickUse`）与 X11 动作助手 `augus-quickuse-helper`。三套系统级键位方案（含共享的 `Super+Shift+Y` 打开 Augus 语令）：**Windows 兼容 17 项**（Win+E/D/R/S/I/A/L、Ctrl+Shift+Esc、Win+方向键平铺/最大化、Win+Tab 等）、**macOS 兼容 14 项**（Cmd+Space/Q/W/M/H/`,`、Shift+3/4/5 截图、Ctrl+Cmd+Q 锁屏等）、**Augus 原生 7 项**；Win / Cmd 均映射为 `Super`。切换方案时先清理全部受管键位再写入新方案，状态记录在 `~/.config/augusos/quickuse/state.json`。助手实现 22 个动作（文件管理器、显示桌面切换、聚焦搜索、应用库/控制中心、Augus 设置、语令、Frost、Shift、任务管理器、锁屏、fcitx5 中英切换、关闭/最小化/最大化/左右半屏平铺窗口、全屏/区域/工具截图、Alt+Tab 切换器等）；GUI 提供键帽速查卡片（可点击执行、可搜索）、22 个带 emoji 标志的快速动作网格和方案一键切换；新增 `Super+Shift+Y` 打开 Augus 语令。CLI：`augus-quickuse status|use windows|macos|augus|list|run <动作>|profiles|open`，命令中心入口 `augus quickuse ...`。
+- **AUGUS 快速使用（兼容 Windows / macOS 快捷键）**：新增 `augus-quickuse` CLI、`augus-quickuse-gui`（GTK3 液态玻璃界面，WMClass `AugusOS-QuickUse`）与 X11 动作助手 `augus-quickuse-helper`。三套系统级键位方案（含共享的 `Super+Shift+Y` 打开 Augus 语令）：**Windows 兼容 17 项**（Win+E/D/R/S/I/A/L、Ctrl+Shift+Esc、Win+方向键平铺/最大化、Win+Tab 等）、**macOS 兼容 14 项**（Cmd+Space/Q/W/M/H/`,`、Shift+3/4/5 截图、Ctrl+Cmd+Q 锁屏等）、**Augus 原生 7 项**；Win / Cmd 均映射为 `Super`。切换方案时先清理全部受管键位再写入新方案，状态记录在 `~/.config/augusos/quickuse/state.json`。助手实现 23 个动作（文件管理器、显示桌面切换、聚焦搜索、应用库/控制中心、Augus 设置、语令、Frost、Shift、任务管理器、锁屏、fcitx5 中英切换、关闭/最小化/最大化/左右半屏平铺窗口、全屏/区域/工具截图、Alt+Tab 切换器等）；GUI 提供键帽速查卡片（可点击执行、可搜索）、22 个带 emoji 标志的快速动作网格和方案一键切换；新增 `Super+Shift+Y` 打开 Augus 语令。CLI：`augus-quickuse status|use windows|macos|augus|list|run <动作>|profiles|open`，命令中心入口 `augus quickuse ...`。
 - **入口与集成**：新增桌面入口 `augusos-shortcuts.desktop` / `augusos-quickuse.desktop`、Plank Dock 第 13/14 项；全尺寸 `augusos-shortcuts` / `augusos-quickuse` 图标从主徽标派生；Xfce 骨架快捷键新增 `Super+Shift+K` 打开快捷指令、`Super+Shift+U` 打开 AUGUS 快速使用；`augus help` 与子命令已接入 `shortcuts` / `quickuse`。
 - **验证**：`shortcuts_engine` 真实执行测试（input → setvar → shell → notify、嵌套快捷指令、dry-run、绑定/清除热点、删除后 reseed）通过；`keymap_engine` 在隔离目录下验证三方案切换与 XML 清理/写入通过；`augus-quickuse-helper` 以伪造的 `xdotool/xprop/wmctrl/fcitx5-remote/xfce4-screenshooter` 逐项验证 16 个动作调用通过；两个 GTK 界面在无头 GTK stub 下验证列表/搜索/新建/编辑/排序/删除/运行/导出导入/绑定快捷键/方案切换/动作回调通过；`py_compile` 与 `bash -n` 通过。真实 Xfce/X11 会话中的渲染与 xfconf 即时生效仍待 ISO 实机验证。
 
@@ -230,6 +231,39 @@ augus version           # 版本与构建信息
   - 语令示例：「启动真实出口」「断开真实出口」「真实出口状态」「校验真实出口」「节点体检」「开启断线守护」「关闭断线守护」。
 - **验证（诚实）**：`tests/region/run_all.sh` 共 20 项（10 基础 + 10 进阶）全部 PASS；Breathe 36 项回归全部 PASS；所有改动文件 `py_compile` / `bash -n` 通过。**未实测**：真实美国节点、真实 root WireGuard/OpenVPN 路由、真实 nftables 规则生效、DNS/IPv6 泄漏、真实 Xfce 节点配置窗口渲染、最终 ISO 重打。Kill-Switch 在测试中使用 fake `nft`，不能替代真机防火墙验证；使用前请先在真机确认 `nft list table inet augus_egress` 与出口 IP。
 
+### 1.5.11 V1.0.0 深度整合 Augus RemoteDesk（远程桌面，内置 RemoteDesk for Linux v2.1.0）
+
+- **定位**：把用户仓库 **<https://github.com/2cn79nfpnb-png/RemoteDesk-Linux> v2.1.0** 从“单独的一个服务端仓库”升级为 Augus OS 27 January 的系统级内置远程桌面。版本号仍固定 `V1.0.0`，不升级系统版本号。
+- **不是简单塞一个图标，而是全链路整合**：
+  - **内置运行时**：`/usr/local/lib/augusos/remotedesk/` 完整内置 `remotedesk_server.py`、`remotedesk` CLI、`web/index.html`、`LICENSE`、`config.example.json`；`/usr/local/bin/remotedesk` 为兼容入口（源码包里的 `remotedesk` 命令照常可用）。
+  - **系统命令**：`/usr/local/bin/augus-remote`（`augus remote ...` 同义入口）：`status [--json]`、`start [--no-qr] [--no-pair] [--no-tls] [--no-firewall]`、`stop`、`restart`、`url`、`password [新密码]`、`control on|off|status`、`tls enable|disable|status`、`autostart on|off|status`、`firewall allow|remove|status`、`doctor [--json]`、`logs [-f]`、`gui`。
+  - **图形控制中心**：`augus-remote-gui`（GTK3 液态玻璃，WMClass `AugusOS-RemoteDesk`，桌面入口 `augusos-remotedesk.desktop`、Dock 第 22 项 `21-remotedesk.dockitem`、全局快捷键 `Super+Shift+R`）：运行状态与访问地址、密码显隐/重置、启动/停止、复制扫码链接、显示二维码窗口、允许操作 ↔ 只读查看、HTTPS 开关、ufw 端口放行/移除、登录自启、环境自检、当前系统模式提示。
+  - **用户可编辑集成策略** `/etc/augusos/remote.conf`：`auto_tls=true`（首次启动自动生成自签 HTTPS/WSS 证书，避免公网 IPv6 明文传密码与画面）、`auto_firewall=true`（启动时若 ufw 已启用，只放行 RemoteDesk 自己的单个 TCP 端口）、`port=8765`（仅首次生成配置时使用）。改策略后重新启动生效；`--no-tls` / `--no-firewall` 可临时跳过。
+  - **一键启动的完整准备链**：读取状态 → 拒绝在 Server 纯命令行模式启动（无图形会话可抓屏）→ 首次自动 `remotedesk tls enable`（openssl 自签证书，SAN 含 localhost / 主机名 / 127.0.0.1 / ::1 / 当前全局地址，私钥 0600）→ `ufw allow <port>/tcp comment 'Augus RemoteDesk'`（只放行单端口，幂等；ufw 未安装或未启用则跳过并说明）→ 调用真实 `remotedesk start` 启动抓屏与 Web 服务。TLS 生成失败会失败关闭并提示 `--no-tls` 或装 openssl，不静默降级为明文。
+  - **防火墙只读不弹授权框**：Settings / Hub / `status` 查询 ufw 状态时只用 `sudo -n` 或直接读取，不触发 `pkexec` 弹窗；只有用户明确点击启动/放行/移除时才提权（root → `sudo -n` → `pkexec`），避免日常刷新反复弹框。`firewall_status` 解析 `Status: active` 与 `8765/tcp` / `(v6)` ALLOW 行。
+  - **登录自启**：`augus-remote autostart on` 写入 `~/.config/autostart/augusos-remotedesk.desktop`（`OnlyShowIn=XFCE;`，`Exec=/usr/local/bin/augus-remote autostart-run`）；登录图形桌面后静默启动，Server 模式/无 DISPLAY 自动跳过；日志写入 `~/.local/state/augusos/remotedesk/autostart.log`，**不记录密码、配对凭证与完整链接中的 `#pair=`**；自启路径不触发防火墙授权弹窗（此前已放行的 ufw 规则持久生效）。
+  - **二维码直达**：`status` / 控制中心 / 终端二维码使用 `https://…/#pair=<32位临时配对凭证>`；凭证按 300 秒时间桶 HMAC 生成，服务端接受当前与上一时间桶（约 5–10 分钟），fragment 不随 HTTP 请求发送；控制中心用 `qrencode` 或 Python `qrcode` 生成真实 PNG（600 权限）弹窗显示；`--no-pair` 可关闭配对。
+  - **安全边界继承 RemoteDesk 2.1.0**：改密码（≥8 位）使所有旧设备 Cookie 失效；只读查看由服务端丢弃所有输入指令并广播 `locked`；`Origin` 校验、CSP / `X-Frame-Options: DENY` / `nosniff` / `Referrer-Policy` / `no-store`、登录与配对限流、可选 TLS `Secure` Cookie、剪贴板读取（`xclip`/`xsel`/`wl-paste`）等全部保留。
+  - **系统入口集成**：
+    - `augus` 命令中心：`augus remote|remotedesk|remote-desk|远程桌面 ...`；
+    - `augus-settings`：从 10 个分区扩为 **11 个分区**，新增「📱 远程桌面 · Augus RemoteDesk」实时状态 + 打开/启动/只读切换/HTTPS 切换按钮；
+    - `augus-hub`：副标题与第二排新增「📱 远程桌面」按钮，快捷摘要追加“远程桌面 运行中/未运行”；
+    - `augus-spotlight`：新增打开 RemoteDesk 的系统动作；
+    - `augus-island`：底部快捷按钮新增「📱 远程」，右键菜单新增「📱 远程桌面（RemoteDesk）」；
+    - `augusos-welcome`：从 13 张卡片扩为 **14 张**（新增📱 Augus RemoteDesk 卡片）；
+    - `augus-setup`：完成页内置软件清单从 10 组扩为 **11 组**（新增远程桌面分组，说明 HTTPS/ufw/扫码/只读/配置路径）；
+    - `lingo_engine`：新增「打开远程桌面」应用别名（打开控制中心）与四类可预览/确认/撤销的语令意图——「启动远程桌面 / 开启远程控制」「停止远程桌面 / 关闭远程控制」「把远程控制设为只读（只读查看/只读模式）」「把远程控制设为允许操作（恢复操作）」，执行真实调用 `augus-remote`，撤销恢复前状态；预览会明确提示 Server 模式、ufw 提权、自签证书/明文风险；
+    - `AUGUS 快速使用`：动作助手与 `keymap_engine` 新增 `remote` 动作（共 23 个快速动作），Xfce 默认键位新增 `Super+Shift+R` 打开控制中心；
+    - `packages.jammy` 新增依赖：`python3-xlib`、`xclip`、`openssl`、`qrencode`、`iproute2`（共 373 个唯一包 / 374 条清单）。
+- **配置与数据路径**：RemoteDesk 本体配置 `~/.config/remotedesk/config.json`（0600，含密码/secret/TLS 路径/allow_input）、TLS 证书在同目录 `tls/cert.pem` 与 `tls/key.pem`（私钥 0600）、服务状态 `~/.local/state/remotedesk/server.log`、Augus 集成状态 `~/.local/state/augusos/remotedesk/`（`autostart.log`、`qr.png`）、集成策略 `/etc/augusos/remote.conf`（用户可编辑）。
+- **验证（诚实）**：新增 `tests/remote/run_all.sh` 共 **14 项全部 PASS**：静态整合（文件/可执行位/策略/依赖包/桌面入口/Dock/快捷键/QuickUse/Lingo）、`status --json` 隔离、可编辑策略（auto_tls/auto_firewall/首次端口）、Server 纯命令行模式拒绝启动、fake ufw 防火墙全流程（未启用跳过/放行/幂等/移除）、GTK stub 控制中心（状态/密码显隐/只读/HTTPS/自启/自检/二维码/复制/模式提示）、Lingo 远程桌面语令（预览→确认→撤销，调用 fake `augus-remote` 接口）、Xvfb + ffmpeg 真实一键启动（自动自签 HTTPS + 自动放行 fake ufw 单端口 + 运行状态 + 自检全通过）、真实 PNG 二维码、真实 HTTPS 自签服务（首页 200、密码登录 Cookie、`/api/info`、`#pair` 配对自动登录、错误凭证 401）、只读即时切换 + HTTPS 运行中切换自动重启、重置密码（≥8 位/运行中重启/旧会话失效提示）、登录自启开关、停止/移除防火墙/登录自启静默启动并写脱敏日志。既有 `tests/breathe/run_all.sh`（36 项）与 `tests/region/run_all.sh`（20 项）回归全部通过；所有改动 Python 文件 `py_compile` 与 shell `bash -n` 通过。
+- **真实边界（不吹牛）**：
+  - **未在真实 Xfce/Xfce 会话、真实手机浏览器、真实 iOS/Safari 信任自签证书、真实公网 IPv6 入口、真实 ufw/polkit 交互上实测**；当前容器无 PyGObject/GTK，GUI 只在 GTK stub 下验证逻辑，真实渲染需在 Augus OS 实机点验。
+  - ufw 与私钥/证书路径在隔离测试中使用 fake `ufw` 与临时 HOME；真实 ufw 规则需在真机用 `sudo ufw status` 确认；`auto_tls` 生成的自签证书浏览器会提示不安全，需手动「高级 → 继续访问」或自行安装/信任证书（未加 HSTS，避免意外锁死）。
+  - 二维码配对凭证在同一 300 秒时间桶内可重复使用（上游 2.1.0 设计），不是一次性；请勿截图分享；登出只清当前浏览器 Cookie，彻底失效请重置密码。
+  - RemoteDesk 只支持图形 X11 会话（Xorg / XWayland），Server 纯命令行模式无法抓屏；纯 Wayland 后端需 `grim` 且输入注入不支持（推荐 Xorg 会话）；Root 无护栏模式下运行远程桌面会在界面与自检中明确警告。
+  - **尚未重打 ISO**；GitHub Actions / 仓库发布状态不在本次本地验证范围；最终 ISO 内的 `packages.jammy` 安装、`customize_airootfs.sh` 后文件权限与真实桌面启动链仍待在真机/构建环境验证。
+
 ### 1.6 安全基线（默认加固）
 
 - `ufw` 默认 **拒绝全部入站**，仅放行必要出站
@@ -242,7 +276,7 @@ augus version           # 版本与构建信息
 
 ## 2. 内置应用一览（发行版该有的，一个不少）
 
-- **Augus 自研应用（V1.0.0 全量）**：❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令 · 🧬 Augus Breathe 呼吸引擎 · ⚙️ Augus 设置 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 · 🤖 OpenCode AI 编程助手。
+- **Augus 自研应用（V1.0.0 全量）**：❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令 · 🧬 Augus Breathe 呼吸引擎 · 📱 Augus RemoteDesk 远程桌面 · ⚙️ Augus 设置 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 · 🤖 OpenCode AI 编程助手。
 
 | 类别 | 应用 |
 |---|---|
@@ -259,13 +293,14 @@ augus version           # 版本与构建信息
 | 输入法 | fcitx5 + 拼音 + 中文云拼音候选，`Ctrl+Space` 切换 |
 | 自动化 | Augus 快捷指令（`augus-shortcuts-gui` / `augus-shortcuts`）：类 macOS 快捷指令，19 种动作块、变量、嵌套、全局快捷键、导入导出 |
 | AI 自适应 | Augus Breathe 呼吸引擎（`augus-breathe` / `augus-breathe-gui`）：用户可编辑白盒 AI 自适应；普通模式只诊断/提案，🔓 Root 模式才允许执行修改；快照+验证+自动/手动回滚；配置/提示词/规则/画像/提案均为真实文件 |
-| 快捷键 | AUGUS 快速使用（`augus-quickuse-gui` / `augus-quickuse`）：Windows / macOS / Augus 三套系统级键位方案 + 22 个带 emoji 的快速动作 |
+| 快捷键 | AUGUS 快速使用（`augus-quickuse-gui` / `augus-quickuse`）：Windows / macOS / Augus 三套系统级键位方案 + 23 个带 emoji 的快速动作（含 📱 远程桌面） |
 | 区域模拟 | Augus 区域模拟（`augus-region-gui` / `augus-region`）：非中国大陆基础地区下模拟海外地区与城市（时区/语言/定位 API/模拟 IP 画像）；可选真实出口模式（SOCKS5/HTTP/SSH/WireGuard/OpenVPN 外部节点），启动前在线校验国别、失败自动回滚、应用级失败关闭 |
+| 远程桌面 | Augus RemoteDesk（`augus-remote-gui` / `augus-remote` / 内置 RemoteDesk 2.1.0）：手机/平板浏览器控制电脑；默认自动自签 HTTPS/WSS、ufw 单端口放行、二维码临时配对自动登录、只读查看锁定、剪贴板读取、登录自启 |
 | 初始设置 | Augus 初始设置（`augus-setup`）：语言 → 国家与地区 → AI 智能助手（API 可选）→ 默认模式 → 用户许可 → 完成页（开源地址 + 内置软件清单） |
 | 安装 | Calamares 图形安装器（中文向导，支持 alongside / erase / manual 分区） |
 | AI 编程 | OpenCode 1.19.6（预配置 NVIDIA Nemotron 3.5 Lightning 30B A3B，Dock「OpenCode AI 编程助手」，命令 `opencode` / `oc` / `augus-code`）；`augus-ai` 可写入自己的 OpenAI 兼容 API，或停用恢复预置配置 |
 
-启动器（Plank Dock）默认 21 项：控制中心、欢迎中心、Thunar、Firefox、终端、文本编辑器、计算器、VLC、GIMP、LibreOffice Writer、软件商店、安装 Augus OS、OpenCode AI 编程助手、Augus 快捷指令、AUGUS 快速使用、Augus 区域模拟、Augus 语令、Augus Frost、Augus Shift、Augus 设置、Augus Breathe。
+启动器（Plank Dock）默认 22 项：控制中心、欢迎中心、Thunar、Firefox、终端、文本编辑器、计算器、VLC、GIMP、LibreOffice Writer、软件商店、安装 Augus OS、OpenCode AI 编程助手、Augus 快捷指令、AUGUS 快速使用、Augus 区域模拟、Augus 语令、Augus Frost、Augus Shift、Augus 设置、Augus Breathe、📱 Augus RemoteDesk 远程桌面。
 
 ---
 
@@ -277,7 +312,7 @@ augus version           # 版本与构建信息
 4. **桌面**：四个时段壁纸之一铺满，无桌面图标；顶部一条 34px 半透明“悬浮玻璃”面板（左：Augus OS 徽标菜单、时钟；右：音量、托盘、显示桌面、会话）；底部 Plank 居中 Dock（放大动画 + 玻璃底）。
 5. **窗口**：标题栏为 Breeze 玻璃风，右上角关闭/最小化/最大化；所有 GTK 应用共用 Liquid Glass 主题；终端 78% 透明。
 6. **约 3 秒后**弹出 **Augus OS 初始设置**向导（6 步：选择语言 → 选择国家与地区 → 启用 AI 智能助手（可填 API 或选择不使用）→ 选择默认模式 → 同意用户许可 → 完成页查看开源地址与内置软件清单）。
-7. 点击“完成”后自动打开 **Augus OS 欢迎中心**（13 张卡片：安装到硬盘 / 应用库与控制中心 / 切换外观 / Augus 设置 / Augus Frost / Augus Shift / Augus 语令 / 区域模拟 / 快捷指令 / 快速使用 / 系统更新 / Augus Breathe / OpenCode）；之后登录不再自动弹向导。完整操作见 `../AugusOS_安装后设置教程.txt`。
+7. 点击“完成”后自动打开 **Augus OS 欢迎中心**（14 张卡片：安装到硬盘 / 应用库与控制中心 / 切换外观 / Augus 设置 / Augus Frost / Augus Shift / Augus 语令 / 区域模拟 / Augus RemoteDesk / 快捷指令 / 快速使用 / 系统更新 / Augus Breathe / OpenCode）；之后登录不再自动弹向导。完整操作见 `../AugusOS_安装后设置教程.txt`。
 
 ---
 
@@ -300,7 +335,7 @@ sudo bash scripts/build-ubuntu.sh             # 9 阶段完整构建
 |---|---|---|
 | 0 | `check_env` | 检查工具、磁盘、内存 |
 | 1 | `debootstrap` | `debootstrap jammy minbase`，先 `--rbind /dev`，容器里用 `container=lxc` 跳过 mknod |
-| 2 | `packages` | chroot 安装 367 个包（6.8 HWE 内核 + casper + Xfce + 全部应用）；中断后可自动续跑 |
+| 2 | `packages` | chroot 安装 373 个包（6.8 HWE 内核 + casper + Xfce + 全部应用）；中断后可自动续跑 |
 | 3 | `overlay` | rsync `profile/airootfs/` → 执行 `customize_airootfs.sh`、`02-user-home.sh` |
 | 4 | `firefox` | 从 Mozilla 下载 Firefox zh-CN tar 包到 `/opt/firefox` |
 | 5 | `cleanup_rootfs` | 清缓存、apt lists、machine-id 等 |
@@ -328,7 +363,7 @@ augusos/
 │   ├── host-setup-ubuntu.sh       # 幂等宿主机依赖恢复
 │   └── build-ubuntu-livebuild.legacy.sh  # 旧 live-build 路线（已弃用）
 ├── profile/
-│   ├── packages.jammy             # 367 个包清单
+│   ├── packages.jammy             # 373 个包清单
 │   ├── airootfs/                  # 覆盖进 rootfs 的全部文件
 │   │   ├── etc/                   # os-release、lightdm、xfconf、picom、polkit、fcitx5…
 │   │   ├── usr/local/bin/         # augus、augus-hub、augus-theme-engine、augusos-welcome、augus-region、augus-* 应用
@@ -370,12 +405,13 @@ sudo dd if=out/augusos-V1.0.0-amd64.iso of=/dev/sdX bs=4M status=progress conv=f
 ## 7. 现状与诚实说明
 
 - ✅ 可构建：`build-ubuntu.sh` 全流程在本仓库完成（jammy rootfs → squashfs → BIOS/UEFI 双引导 ISO）。
-- ✅ 已落地：6.8 HWE 内核、Liquid Glass 暗/亮主题、四时段壁纸与主题引擎、欢迎中心、Augus Hub、`augus` CLI、Plank Dock、picom 毛玻璃、fcitx5 中文输入法、Calamares 中文安装器、367 包应用集。
+- ✅ 已落地：6.8 HWE 内核、Liquid Glass 暗/亮主题、四时段壁纸与主题引擎、欢迎中心、Augus Hub、`augus` CLI、Plank Dock、picom 毛玻璃、fcitx5 中文输入法、Calamares 中文安装器、373 包应用集。
 - ✅ V1.0.0 版本号冻结：系统版本统一为 **V1.0.0**（`augus` / `augus-island` / `augus-mode` / `augus-shortcuts` / `augus-quickuse` / `augusos-welcome` / `os-release` / `lsb-release` / Calamares 品牌 / ISO 文件名 `augusos-V1.0.0-amd64.iso` / 文档），后续只做功能完善，不再升级版本号。
 - ✅ V1.0.0 核心功能（源码已入 airootfs，待重打 ISO 实机验证）：五模式引擎 `augus-mode` + `augus-mode-guard`（Work / Game / Studio / Root / Server，Root 可切省电/性能档）、灵动岛 `augus-island`（含帧生成开关与 Root 性能档）、多 Wi-Fi 聚合 `augus-netd`/`augus-net`、系统级帧生成 `augus-framegen` + 守护进程；**Augus 快捷指令**（`augus-shortcuts` + GUI）与 **AUGUS 快速使用**（`augus-quickuse` + GUI + helper，Windows / macOS 系统级快捷键兼容）；**Augus 区域模拟**（`augus-region` + GUI + 本机模拟定位服务 + 可选真实出口模式）；开发目标书已更新到 V1.0.0（`../AugusOS_开发目标_四模式与灵动岛.txt`）。
 - ✅ V1.0.0 新应用验证状态：快捷指令 19 种动作块 + 嵌套/变量/全局快捷键；快速使用三套方案（16 / 13 / 7 项，Augus 原生新增语令快捷键）与 22 个快速动作；区域模拟 44 个地区 121 个城市、门禁/城市联动/环境文件/本机定位服务 HTTP 实测通过；真实出口模式（SOCKS5/HTTP/SSH/WireGuard/OpenVPN）10 项基础 + 10 项进阶（城市校验/Kill-Switch/档案/体检/断线守护/自动停机/GUI/Lingo）本地 mock 隔离测试通过（尚未接入真实美国节点与真实 nftables 实测）；三者均通过引擎真实执行与 GTK stub 无头界面逻辑测试；尚未在真实 Xfce 会话中人工点验，也未进入现有 ISO。
 - ✅ V1.0.0 首次设置向导：`augus-setup`（6 步向导 + 许可 + 完成页）、`augus-ai`（OpenAI 兼容 API 启用/停用恢复/状态/测试，密钥 600 且不回显）、`augus setup` / `augus ai` 子命令、`augusos-setup.desktop`、session-init 首启接入、`/etc/augusos/about.json` 与完整教程 `../AugusOS_安装后设置教程.txt`；GTK stub 逻辑测试与 augus-ai 隔离测试通过，真实 Xfce 会话与 ISO 待验证；开源仓库已发布：**<https://github.com/2cn79nfpnb-png/augusos>**（GPL-2.0）。
 - ✅ V1.0.0 新主轴源码已并入 airootfs 但**尚未重打 ISO**：`frost_engine.py`/`augus-frost`/`augus-frost-gui`、`shift_engine.py`/`augus-shift`/`augus-shift-gui`、`lingo_engine.py`/`augus-lingo`/`augus-lingo-gui`、`augus-settings`、4 个新桌面入口与 4 个 Dock 项、全应用 Emoji 标志。隔离测试通过；真实 root cgroup+swap、真实 Xfce 窗口灰卡、CUDA GPU 与 ISO 实机未验证（详见 1.5.8）。
+- ✅ V1.0.0 Augus RemoteDesk 深度整合源码已并入 airootfs（内置 RemoteDesk for Linux v2.1.0 / `remote_engine.py` / `augus-remote` / `augus-remote-gui`、`etc/augusos/remote.conf`、第 17 个桌面入口与第 22 个 Dock 项、Settings 第 11 分区、Welcome 第 14 张卡片、Hub/Spotlight/Island/Setup/QuickUse/Lingo 集成），**尚未重打 ISO**。`tests/remote/run_all.sh` 14 项、Breathe 36 项、Region 20 项回归全通过；真实手机/公网 IPv6/真实 ufw/Xfce 渲染与最终 ISO 待真机验证（详见 1.5.11）。
 - ✅ V1.0.0 Augus Breathe 呼吸引擎源码已并入 airootfs（`breathe_engine.py` / `augus-breathe` / `augus-breathe-gui`、`etc/augusos/breathe/` 默认可编辑配置、第 16 个桌面入口与第 21 个 Dock 项、Settings 第 10 分区、Welcome 第 13 张卡片、Hub/Spotlight/Setup/Lingo 集成），**尚未重打 ISO**。隔离引擎/CLI 17 项、GUI stub 6 项、集成 8 项、mock AI 5 项均通过；真实 root/系统服务/图形会话与最终 ISO 待真机验证（详见 1.5.9）。
 - ⚠️ **macos-de（独立 Rust/Smithay Wayland 合成器，约 5.6 万行，原仓库另一子项目）未作为主桌面交付**：其 `compositor` crate 仍有 125 个编译错误（wgpu 38、drm 25、gles 20、winit 18 等），`shell`/`theme`/`installer` 可通过 `cargo check`，`installer` 中的 waydroid 兼容模块已重写。它保留在源码中作为实验性路线，不打包进 ISO（除非 `--with-macos-de`）。
 - ⚠️ QEMU TCG（无 KVM）下流畅度较低属正常现象，真机/有 KVM 的机器上 picom 走 GLX 硬件加速。

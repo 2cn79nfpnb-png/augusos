@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus RemoteDesk —— Augus OS 27 January 内置远程桌面整合命令。
+
+用法:
+  augus-remote status [--json]        状态：运行/地址/密码/HTTPS/只读/防火墙/自启/模式
+  augus-remote start [--no-qr] [--no-pair] [--no-tls] [--no-firewall]
+                                      一键启动（首次自动启用 HTTPS 并放行 ufw 端口）
+  augus-remote stop | restart
+  augus-remote url [--no-qr]          打印地址与终端二维码（含临时配对自动登录）
+  augus-remote password [新密码]      查看/重置远程控制密码（至少 8 位）
+  augus-remote control on|off|status  允许远程操作 / 只读查看锁定 / 查看
+  augus-remote tls enable|disable|status  可选 HTTPS/WSS（自签证书）管理
+  augus-remote autostart on|off|status    登录图形桌面后自动启动
+  augus-remote firewall allow|remove|status  只放行/移除 RemoteDesk 的 TCP 端口
+  augus-remote doctor [--json]        环境自检
+  augus-remote logs [-f]              查看服务日志
+  augus-remote gui                    打开图形控制中心 augus-remote-gui
+  augus-remote version
+
+也支持通过 `augus remote ...` 调用。
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for _p in (os.path.normpath(os.path.join(HERE, "..", "lib", "augusos")), "/usr/local/lib/augusos"):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import remote_engine as re_  # noqa: E402
+
+
+def _out(text=""):
+    try:
+        print(text)
+    except BrokenPipeError:
+        pass
+
+
+def _bin(name):
+    local = os.path.join(HERE, name)
+    if os.path.exists(local):
+        return local
+    return shutil.which(name) or ("/usr/local/bin/" + name)
+
+
+def _json(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=1))
+
+
+def _print_steps(steps):
+    for st in steps or []:
+        msg = st.get("message", "")
+        if msg:
+            _out(("  ✓ " if st.get("ok") else "  ✗ ") + msg)
+
+
+def _pid_alive(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def cmd_status(args):
+    st = re_.status()
+    if "--json" in args:
+        _json(st)
+        return 0 if st.get("ok") else 1
+    pol = st.get("policy") or {}
+    mode = st.get("mode") or {}
+    _out("")
+    _out("  📱 Augus RemoteDesk · Augus OS 27 January · %s" % re_.AUGUS_VERSION)
+    _out("  " + "=" * 58)
+    if not st.get("ok"):
+        _out("  ✗ 不可用：%s" % st.get("error", "未知错误"))
+        return 1
+    if st.get("running"):
+        _out("  状态      ● 运行中  PID %s  端口 %s  %s" % (st.get("pid"), st.get("port"), st.get("scheme", "").upper()))
+    elif st.get("port_busy"):
+        _out("  状态      ✗ 端口 %s 被其他程序占用" % st.get("port"))
+    else:
+        _out("  状态      ○ 未运行（augus remote start 一键启用）")
+    _out("  系统模式  %s" % mode.get("label", mode.get("current", "?")))
+    _out("  安全      %s ｜ 控制：%s" % (
+        "🔐 HTTPS/WSS 已启用" if st.get("tls_enabled") else "⚠️ HTTP 明文（建议 augus remote tls enable）",
+        "🖱 允许远程操作" if st.get("allow_input") else "👁 只读查看（输入已锁定）"))
+    _out("  端口      绑定 %s · TCP %s" % (st.get("bind", "::"), st.get("port")))
+    _out("  密码      %s" % st.get("password", "（尚未生成）"))
+    addrs = st.get("addresses") or {}
+    if addrs.get("ipv6"):
+        _out("  公网 IPv6:")
+        for a in addrs["ipv6"]:
+            _out("    %s    (%s · %s)" % (a["url"], a.get("iface", ""), a.get("note", "")))
+    if addrs.get("ipv4"):
+        _out("  局域网 IPv4:")
+        for a in addrs["ipv4"]:
+            _out("    %s    (%s)" % (a["url"], a.get("iface", "")))
+    if not addrs.get("ipv6") and not addrs.get("ipv4"):
+        _out("  访问地址  （未发现局域网/公网地址，仅本机）")
+    _out("  本机      %s" % addrs.get("local", ""))
+    _out("  扫码直达  %s" % st.get("pair_url", ""))
+    _out("  登录自启  %s" % ("已开启" if st.get("autostart") else "未开启（augus remote autostart on）"))
+    fw = st.get("firewall") or {}
+    _out("  防火墙    %s" % fw.get("detail", "未知"))
+    deps = st.get("dependencies") or {}
+    _out("  运行环境  ffmpeg:%s ｜ X11:%s ｜ 剪贴板:%s ｜ openssl:%s ｜ 二维码:%s" % (
+        "✓" if deps.get("ffmpeg") else "✗", deps.get("x11_display") or "无",
+        "✓" if deps.get("xclip") else "✗", "✓" if deps.get("openssl") else "✗",
+        "✓" if (deps.get("qrencode") or deps.get("qrcode_module")) else "✗"))
+    _out("  配置文件  %s" % st.get("config_path"))
+    if mode.get("server_mode"):
+        _out("")
+        _out("  ⚠️ 当前是 Server 纯命令行模式：没有图形会话，RemoteDesk 无法抓屏；请先返回桌面模式。")
+    if mode.get("root_mode") and st.get("running"):
+        _out("")
+        _out("  ⚠️ 当前是 Root 无护栏模式 + 远程桌面正在运行：请确认使用 HTTPS、强密码，不需要操作时切只读或停止。")
+    _out("")
+    return 0
+
+
+def cmd_start(args):
+    no_qr = "--no-qr" in args
+    no_pair = "--no-pair" in args
+    no_tls = "--no-tls" in args
+    no_fw = "--no-firewall" in args
+    res = re_.start(no_qr=no_qr, no_pair=no_pair, no_tls=no_tls, no_firewall=no_fw)
+    _print_steps(res.get("steps"))
+    if res.get("output"):
+        _out(res["output"])
+    if not res.get("ok"):
+        err = res.get("error") or "启动失败"
+        # 步骤里已经说明失败原因时避免重复太长
+        _out("  ✗ " + err)
+        return 1
+    _out("")
+    _out("  📱 也可以随时打开图形面板：augus remote gui ／ `augus-remote-gui`")
+    return 0
+
+
+def cmd_stop(args):
+    res = re_.stop()
+    if res.get("output"):
+        _out(res["output"])
+    if not res.get("ok") and res.get("error"):
+        _out("  ✗ " + res["error"])
+    return 0 if res.get("ok") else 1
+
+
+def cmd_restart(args):
+    res = re_.restart(no_qr=("--no-qr" in args), no_pair=("--no-pair" in args),
+                      no_tls=("--no-tls" in args), no_firewall=("--no-firewall" in args))
+    _print_steps(res.get("steps"))
+    if res.get("output"):
+        _out(res["output"])
+    if not res.get("ok"):
+        _out("  ✗ " + (res.get("error") or "重启失败"))
+        return 1
+    return 0
+
+
+def cmd_url(args):
+    rd_args = ["url"] + (["--no-qr"] if "--no-qr" in args else []) + (["--no-pair"] if "--no-pair" in args else [])
+    rc, out, err = re_.run_remotedesk(rd_args, timeout=20)
+    if out:
+        _out(out)
+    if rc != 0 and err:
+        _out("  ✗ " + err)
+    return rc
+
+
+def cmd_password(args):
+    new = args[0] if args else None
+    res = re_.change_password(new)
+    if res.get("output"):
+        _out(res["output"])
+    if not res.get("ok") and res.get("error"):
+        _out("  ✗ " + res["error"])
+    return 0 if res.get("ok") else 1
+
+
+def cmd_control(args):
+    action = args[0] if args else "status"
+    res = re_.set_control(action)
+    if res.get("output"):
+        _out(res["output"])
+    if not res.get("ok") and res.get("error"):
+        _out("  ✗ " + res["error"])
+    return 0 if res.get("ok") else 1
+
+
+def cmd_tls(args):
+    action = args[0] if args else "status"
+    res = re_.set_tls(action)
+    if res.get("output"):
+        _out(res["output"])
+    if not res.get("ok") and res.get("error"):
+        _out("  ✗ " + res["error"])
+    return 0 if res.get("ok") else 1
+
+
+def cmd_autostart(args):
+    action = args[0] if args else "status"
+    if action == "status":
+        on = re_.autostart_enabled()
+        _out("登录后自动启动：%s（%s）" % ("已开启" if on else "未开启", re_.autostart_path()))
+        return 0
+    if action not in ("on", "off"):
+        _out("用法: augus-remote autostart [on|off|status]")
+        return 2
+    res = re_.set_autostart(action == "on")
+    _out(("✓ " if res.get("ok") else "✗ ") + res.get("message", ""))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_autostart_run(_args):
+    """由 ~/.config/autostart 的 .desktop 调用；静默启动并写日志。"""
+    log_dir = re_.state_dir()
+    try:
+        os.makedirs(log_dir, mode=0o700, exist_ok=True)
+    except OSError:
+        pass
+    log_file = os.path.join(log_dir, "autostart.log")
+
+    def log(msg):
+        try:
+            with open(log_file, "a", encoding="utf-8") as f:
+                f.write("[%s] %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), msg))
+        except OSError:
+            pass
+
+    if not os.environ.get("DISPLAY"):
+        log("跳过：没有 DISPLAY（不是图形会话）")
+        return 0
+    st = re_.status()
+    if not st.get("ok"):
+        log("跳过：%s" % st.get("error", "状态读取失败"))
+        return 1
+    if (st.get("mode") or {}).get("server_mode"):
+        log("跳过：当前为 Server 纯命令行模式")
+        return 0
+    if st.get("running"):
+        log("服务已在运行，无需重复启动")
+        return 0
+    res = re_.start(no_qr=True, no_pair=True, no_firewall=True)
+    if res.get("ok"):
+        log("已自动启动（密码与二维码配对凭证不写入日志）")
+        # 记录地址但不落密码/配对凭证
+        try:
+            st2 = re_.status()
+            st2_addrs = st2.get("addresses") or {}
+            urls = [a["url"] for a in st2_addrs.get("ipv6", [])] + [a["url"] for a in st2_addrs.get("ipv4", [])]
+            log("访问地址：%s" % (", ".join(urls) or st2_addrs.get("local", "")))
+        except Exception:  # noqa: BLE001
+            pass
+    else:
+        log("启动失败：%s" % (res.get("error") or "未知错误"))
+        for s in res.get("steps") or []:
+            if not s.get("ok"):
+                log("  %s" % s.get("message", ""))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_firewall(args):
+    action = args[0] if args else "status"
+    if action == "status":
+        st = re_.firewall_status()
+        if "--json" in args:
+            _json(st)
+        else:
+            _out("防火墙：%s" % st.get("detail", "未知"))
+        return 0
+    if action == "allow":
+        res = re_.firewall_allow()
+    elif action == "remove":
+        res = re_.firewall_remove()
+    else:
+        _out("用法: augus-remote firewall [allow|remove|status]")
+        return 2
+    _out(("✓ " if res.get("ok") else "✗ ") + res.get("message", ""))
+    return 0 if res.get("ok") else 1
+
+
+def cmd_doctor(args):
+    items = re_.doctor()
+    if "--json" in args:
+        _json({"items": items, "ok": not any(i.get("ok") is False for i in items)})
+        return 0 if not any(i.get("ok") is False for i in items) else 1
+    _out("")
+    _out("  📱 Augus RemoteDesk 环境自检")
+    ok_n = bad_n = warn_n = 0
+    for it in items:
+        ok = it.get("ok")
+        if ok is True:
+            ok_n += 1
+            mark = "✓"
+        elif ok is False:
+            bad_n += 1
+            mark = "✗"
+        else:
+            warn_n += 1
+            mark = "!"
+        _out("  %s %-28s %s" % (mark, it.get("title", ""), it.get("detail", "")))
+    _out("")
+    _out("  结果：%d 项正常，%d 项异常，%d 项提示" % (ok_n, bad_n, warn_n))
+    return 0 if bad_n == 0 else 1
+
+
+def cmd_logs(args):
+    rd_args = ["logs"] + (["-f"] if "-f" in args else [])
+    env = dict(os.environ)
+    env["REMOTEDESK_HOME"] = re_.RD_DIR
+    try:
+        return subprocess.run(re_.remotedesk_argv() + rd_args, env=env).returncode
+    except Exception as exc:  # noqa: BLE001
+        _out("  ✗ 打开日志失败：%s" % exc)
+        return 1
+
+
+def cmd_gui(_args):
+    gui = _bin("augus-remote-gui")
+    try:
+        os.execv(gui, [gui])
+    except Exception as exc:  # noqa: BLE001
+        _out("  ✗ 无法打开图形面板：%s（%s）" % (exc, gui))
+        return 1
+
+
+def cmd_help():
+    _out(__doc__ or "Augus RemoteDesk")
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("help", "-h", "--help"):
+        cmd_help()
+        return 0
+    cmd = argv[0]
+    rest = argv[1:]
+    if cmd in ("version", "--version", "-v"):
+        _out("%s %s · Augus OS 27 January %s" % (re_.APP_NAME, getattr(re_.rd, "VERSION", "?"), re_.AUGUS_VERSION))
+        return 0
+    table = {
+        "status": cmd_status, "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart,
+        "url": cmd_url, "urls": cmd_url, "qr": cmd_url, "password": cmd_password,
+        "control": cmd_control, "tls": cmd_tls, "autostart": cmd_autostart,
+        "autostart-run": cmd_autostart_run, "firewall": cmd_firewall,
+        "doctor": cmd_doctor, "logs": cmd_logs, "gui": cmd_gui, "open": cmd_gui,
+    }
+    fn = table.get(cmd)
+    if not fn:
+        _out("未知命令：%s\n" % cmd)
+        cmd_help()
+        return 2
+    return fn(rest) or 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(130)
+    except BrokenPipeError:
+        os._exit(0)

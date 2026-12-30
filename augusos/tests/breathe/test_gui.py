@@ -77,7 +77,7 @@ try:
     print("PASS: GUI 回滚成功恢复")
 
     win.entry.set_text("清理磁盘"); win.on_analyze(False)
-    items = json.loads(cli("list", "--json")); pid2 = items[0]["id"]
+    items = json.loads(cli("list", "--json")); pending = [x for x in items if x["status"] == "pending"]; assert len(pending) == 1, items; pid2 = pending[0]["id"]
     win.on_reject(pid2); assert "已拒绝" in win.msg.get_text(), win.msg.get_text()
     print("PASS: GUI 拒绝提案")
 

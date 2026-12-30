@@ -1,0 +1,743 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+RemoteDesk for Linux — 命令行控制台（一键启用 / 状态 / 地址二维码 / 密码 / 诊断 / systemd 服务）
+
+用法:
+  remotedesk start            一键启用（后台运行，打印地址+密码+二维码）
+  remotedesk stop | restart
+  remotedesk status           查看运行状态与访问地址
+  remotedesk url [--no-qr]    打印平板/手机可扫的地址与二维码
+  remotedesk password [新密码]  查看/重置控制密码（默认随机生成）
+  remotedesk doctor           环境自检（抓屏/输入后端/端口/依赖）
+  remotedesk control on|off|status   允许远程操作 / 只读查看锁定 / 查看状态
+  remotedesk tls enable|disable|status  可选 HTTPS/WSS（自动生成自签证书）
+  remotedesk logs [-f]        查看服务日志
+  remotedesk service install|uninstall|enable|disable|status
+  remotedesk version
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+VERSION = "2.1.0"
+
+
+def home_dir() -> str:
+    here = os.path.dirname(os.path.realpath(__file__))
+    if os.path.exists(os.path.join(here, "remotedesk_server.py")):
+        return here
+    for cand in (os.environ.get("REMOTEDESK_HOME"), "/opt/remotedesk",
+                 os.path.expanduser("~/.local/share/remotedesk"), "/usr/lib/remotedesk"):
+        if cand and os.path.exists(os.path.join(cand, "remotedesk_server.py")):
+            return cand
+    return here
+
+
+HOME = home_dir()
+sys.path.insert(0, HOME)
+try:
+    import remotedesk_server as rd  # noqa: E402
+except Exception as e:  # pragma: no cover
+    print("无法加载 remotedesk_server.py（%s）：%s" % (HOME, e))
+    sys.exit(1)
+
+C_OK = "\033[32m"
+C_WARN = "\033[33m"
+C_ERR = "\033[31m"
+C_DIM = "\033[2m"
+C_B = "\033[1m"
+C_0 = "\033[0m"
+if not sys.stdout.isatty():
+    C_OK = C_WARN = C_ERR = C_DIM = C_B = C_0 = ""
+
+
+def pidfile() -> str:
+    return rd.runtime_pidfile()
+
+
+def server_py() -> str:
+    return os.path.join(HOME, "remotedesk_server.py")
+
+
+def log_path() -> str:
+    return os.path.join(rd.state_dir(), "server.log")
+
+
+def read_pid() -> int:
+    try:
+        with open(pidfile(), "r", encoding="utf-8") as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 0)
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                cmd = f.read().decode("utf-8", "replace")
+            if "remotedesk_server.py" not in cmd:
+                return 0
+        except OSError:
+            pass
+        return pid
+    except (OSError, ValueError):
+        return 0
+
+
+def port_open(port: int) -> bool:
+    for host in ("127.0.0.1", "::1"):
+        try:
+            fam = socket.AF_INET6 if ":" in host else socket.AF_INET
+            s = socket.socket(fam, socket.SOCK_STREAM)
+            s.settimeout(0.4)
+            if s.connect_ex((host, port)) == 0:
+                s.close()
+                return True
+            s.close()
+        except OSError:
+            pass
+    return False
+
+
+def pick_qr_url(cfg, pair: bool = False) -> str:
+    scheme = cfg.url_scheme() if hasattr(cfg, "url_scheme") else "http"
+    addrs = rd.get_addresses(cfg.port, scheme)
+    if addrs["ipv6"]:
+        url = addrs["ipv6"][0]["url"]
+    elif addrs["ipv4"]:
+        url = addrs["ipv4"][0]["url"]
+    else:
+        url = "%s://127.0.0.1:%d/" % (scheme, cfg.port)
+    if pair and hasattr(cfg, "pair_token"):
+        url += "#pair=" + cfg.pair_token()
+    return url
+
+
+def print_qr(text: str) -> bool:
+    try:
+        import qrcode  # type: ignore
+        qr = qrcode.QRCode(border=1, error_correction=qrcode.constants.ERROR_CORRECT_L)
+        qr.add_data(text)
+        qr.make(fit=True)
+        qr.print_ascii(invert=True)
+        return True
+    except Exception:
+        pass
+    if shutil.which("qrencode"):
+        try:
+            r = subprocess.run(["qrencode", "-t", "ANSIUTF8", text])
+            return r.returncode == 0
+        except Exception:
+            pass
+    print(C_DIM + "（未安装 qrcode 模块，跳过二维码；可运行 pip install qrcode 或 apt install qrencode）" + C_0)
+    return False
+
+
+def print_banner(cfg, show_qr: bool = True, pair: bool = True) -> None:
+    scheme = cfg.url_scheme() if hasattr(cfg, "url_scheme") else "http"
+    addrs = rd.get_addresses(cfg.port, scheme)
+    print(C_B + "=" * 62 + C_0)
+    print(C_B + "  RemoteDesk for Linux v%s — 远程控制这台电脑" % rd.VERSION + C_0)
+    print("  电脑: %s    端口: %d    密码: %s%s%s" % (socket.gethostname(), cfg.port, C_B + C_WARN, cfg.password, C_0))
+    print(C_B + "=" * 62 + C_0)
+    if scheme == "https":
+        print(C_WARN + "  🔐 已启用 HTTPS/WSS（自签证书）：浏览器首次打开会提示证书不受信任，" + C_0)
+        print(C_WARN + "     请选择「高级 → 继续访问」；iOS 可先安装/信任证书，或临时用 tls disable。" + C_0)
+    if addrs["ipv6"]:
+        print("\n[公网 IPv6 — 手机用流量/任意网络可直连]")
+        for a in addrs["ipv6"]:
+            print("  " + C_OK + a["url"] + C_0 + "    (%s · %s)" % (a["iface"], a["note"]))
+    if addrs["ipv4"]:
+        print("\n[IPv4 — 同一局域网/内网]")
+        for a in addrs["ipv4"]:
+            print("  " + C_OK + a["url"] + C_0 + "    (%s)" % (a["iface"]))
+    if not addrs["ipv6"] and not addrs["ipv4"]:
+        print("\n" + C_DIM + "  （未发现局域网/公网地址：本机可能处于内网或 IPv6 未配置；可先用 %s://127.0.0.1:%d/ 或查看 `remotedesk doctor`）" % (scheme, cfg.port) + C_0)
+    print("\n[本机]  %s://127.0.0.1:%d/" % (scheme, cfg.port))
+    print(C_DIM + "手机浏览器打开上面任一地址 → 输入密码 → 可「添加到主屏幕」当 App 用。" + C_0)
+    if show_qr:
+        url = pick_qr_url(cfg, False)
+        qr_url = pick_qr_url(cfg, True) if pair else url
+        if pair:
+            print("\n" + C_DIM + "扫码直达（二维码含约 10 分钟内有效的自动登录凭证）：" + url + C_0)
+            print(C_DIM + "也可不用二维码，手动打开地址后输入上面的密码。" + C_0)
+        else:
+            print("\n" + C_DIM + "扫码直达（仅地址，打开后输入密码）：" + url + C_0)
+        print_qr(qr_url)
+
+
+def tail_log(n: int = 25) -> None:
+    try:
+        with open(log_path(), "r", encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()
+        for ln in lines[-n:]:
+            sys.stdout.write(ln)
+    except OSError:
+        print("（暂无日志：%s）" % log_path())
+
+
+def cmd_start(args, cfg) -> int:
+    pid = read_pid()
+    if pid and port_open(cfg.port):
+        print(C_OK + "RemoteDesk 已在运行（PID %d，端口 %d）" % (pid, cfg.port) + C_0)
+        print_banner(cfg, show_qr=not args.no_qr, pair=not getattr(args, "no_pair", False))
+        return 0
+    if pid and not port_open(cfg.port):
+        print(C_WARN + "发现残留 PID %d 但端口未监听，清理后重启…" % pid + C_0)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            os.unlink(pidfile())
+        except OSError:
+            pass
+    if port_open(cfg.port):
+        print(C_ERR + "端口 %d 已被其他程序占用；请修改 %s 的 port 或先停掉占用程序。" % (cfg.port, cfg.path) + C_0)
+        return 1
+    os.makedirs(rd.state_dir(), exist_ok=True)
+    os.makedirs(os.path.dirname(pidfile()), exist_ok=True)
+    logf = open(log_path(), "ab")
+    logf.write(("\n==== %s remotedesk start ====\n" % time.strftime("%Y-%m-%d %H:%M:%S")).encode())
+    logf.flush()
+    env = dict(os.environ)
+    env.pop("REMOTEDESK_CONFIG", None)
+    try:
+        proc = subprocess.Popen([sys.executable, server_py(), "--config", cfg.path, "--pidfile", pidfile()],
+                                stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
+                                start_new_session=True, env=env, close_fds=True)
+    except Exception as e:
+        print(C_ERR + "启动失败: %s" % e + C_0)
+        return 1
+    deadline = time.time() + 8.0
+    ok = False
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            break
+        if port_open(cfg.port):
+            ok = True
+            break
+        time.sleep(0.15)
+    if not ok:
+        print(C_ERR + "服务未能启动（退出码 %s）。最近日志：" % proc.poll() + C_0)
+        tail_log(15)
+        print("日志文件: " + log_path())
+        return 1
+    print(C_OK + "RemoteDesk 已启动（PID %d）" % proc.pid + C_0)
+    print_banner(cfg, show_qr=not args.no_qr, pair=not getattr(args, "no_pair", False))
+    return 0
+
+
+def cmd_stop(args, cfg) -> int:
+    pid = read_pid()
+    if not pid:
+        print("RemoteDesk 未在运行（%s 不存在或进程已退出）" % pidfile())
+        return 0
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as e:
+        print(C_ERR + "发送 SIGTERM 失败: %s" % e + C_0)
+        return 1
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            break
+        time.sleep(0.1)
+    else:
+        try:
+            os.kill(pid, signal.SIGKILL)
+            print(C_WARN + "进程未在 5 秒内退出，已强制结束（PID %d）" % pid + C_0)
+        except OSError:
+            pass
+    try:
+        os.unlink(pidfile())
+    except OSError:
+        pass
+    print(C_OK + "RemoteDesk 已停止（PID %d）" % pid + C_0)
+    return 0
+
+
+def cmd_restart(args, cfg) -> int:
+    cmd_stop(args, cfg)
+    return cmd_start(args, cfg)
+
+
+def cmd_status(args, cfg) -> int:
+    pid = read_pid()
+    alive = bool(pid) and port_open(cfg.port)
+    if alive:
+        up = ""
+        try:
+            with open("/proc/%d/stat" % pid) as f:
+                start_ticks = int(f.read().split(") ")[1].split()[19])
+            with open("/proc/uptime") as f:
+                sys_up = float(f.read().split()[0])
+            up = "，已运行 %d 秒" % int(sys_up - start_ticks / os.sysconf("SC_CLK_TCK"))
+        except Exception:
+            pass
+        print(C_OK + "● 服务运行中" + C_0 + "  PID %d，端口 %d%s" % (pid, cfg.port, up))
+        print("  配置文件: %s" % cfg.path)
+        print("  日志文件: %s" % log_path())
+        print_banner(cfg, show_qr=not args.no_qr, pair=not getattr(args, "no_pair", False))
+        return 0
+    print(C_ERR + "○ 服务未运行" + C_0 + "（端口 %d %s）" % (cfg.port, "被其他程序占用" if port_open(cfg.port) else "未监听"))
+    print("  运行 `remotedesk start` 一键启用；`remotedesk doctor` 自检。")
+    return 3
+
+
+def cmd_url(args, cfg) -> int:
+    print_banner(cfg, show_qr=not args.no_qr, pair=not getattr(args, "no_pair", False))
+    return 0
+
+
+def cmd_password(args, cfg) -> int:
+    if args.new:
+        new = args.new.strip()
+        if len(new) < 8:
+            print(C_ERR + "密码至少 8 位（建议直接用 remotedesk password 生成随机强密码）" + C_0)
+            return 1
+    else:
+        new = rd.gen_password()
+    was_running = bool(read_pid()) and port_open(cfg.port)
+    cfg.password = new
+    cfg.save()
+    print(C_OK + "新密码: %s%s%s（已写入 %s）" % (C_B, C_WARN, new, cfg.path) + C_0)
+    print(C_DIM + "修改密码后，所有已登录设备（含保存的 Cookie）都会自动失效，需要重新登录。" + C_0)
+    if was_running:
+        print("服务正在运行，正在重启以生效…")
+        ns = argparse.Namespace(no_qr=True)
+        cmd_stop(args, cfg)
+        return cmd_start(ns, cfg)
+    return 0
+
+
+def _local_api_post(cfg, path: str, payload: dict) -> dict:
+    """通过本机回环接口调用服务端（用于 control 等无需重启的运行时切换）。"""
+    import http.cookiejar
+    import json as _json
+    import ssl as _ssl
+    import urllib.request
+    scheme = cfg.url_scheme() if hasattr(cfg, "url_scheme") else "http"
+    handlers = [urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())]
+    if scheme == "https":
+        ctx = _ssl._create_unverified_context()
+        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    opener = urllib.request.build_opener(*handlers)
+    base = "%s://127.0.0.1:%d" % (scheme, cfg.port)
+
+    def post(p: str, obj: dict) -> dict:
+        req = urllib.request.Request(base + p, data=_json.dumps(obj).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with opener.open(req, timeout=5) as r:
+            return _json.loads(r.read().decode("utf-8") or "{}")
+
+    post("/api/login", {"password": cfg.password})
+    return post(path, payload)
+
+
+def cmd_control(args, cfg) -> int:
+    action = args.action
+    if action == "status":
+        if cfg.allow_input:
+            print(C_OK + "● 远程操作已允许" + C_0 + "（手机端可点击、键盘输入）")
+        else:
+            print(C_WARN + "🔒 只读查看（输入已锁定）" + C_0 + "（手机端只能看画面，不能操作）")
+        print("  配置文件: %s" % cfg.path)
+        return 0
+    want = action == "on"
+    was_running = bool(read_pid()) and port_open(cfg.port)
+    if was_running:
+        try:
+            res = _local_api_post(cfg, "/api/control", {"allow_input": want})
+            actual = bool(res.get("allow_input", want))
+            print(C_OK + ("已允许远程操作（手机端可控制电脑）" if actual else "已切换为只读查看（手机端只能看画面）") + C_0)
+            print(C_DIM + "已即时生效，无需重启服务；所有已连接客户端会同步状态。" + C_0)
+            return 0
+        except Exception as e:
+            print(C_WARN + "本地接口切换失败（%s），改为写入配置并重启服务…" % e + C_0)
+    cfg.allow_input = want
+    cfg.save()
+    if was_running:
+        ns = argparse.Namespace(no_qr=True, no_pair=True)
+        cmd_stop(args, cfg)
+        return cmd_start(ns, cfg)
+    print(C_OK + ("已允许远程操作" if want else "已切换为只读查看") + C_0 + "（已写入 %s，下次启动生效）" % cfg.path)
+    return 0
+
+
+def _generate_self_signed(cfg, cert_path: str, key_path: str) -> None:
+    import ipaddress
+    import re
+    openssl = shutil.which("openssl")
+    if not openssl:
+        raise RuntimeError("未找到 openssl，请先安装（sudo apt install openssl / sudo dnf install openssl）")
+    dns = ["localhost"]
+    host = socket.gethostname().strip()
+    if host and re.match(r"^[A-Za-z0-9.-]+$", host) and host not in dns:
+        dns.append(host)
+    try:
+        fqdn = socket.getfqdn().strip()
+        if fqdn and re.match(r"^[A-Za-z0-9.-]+$", fqdn) and fqdn not in dns:
+            dns.append(fqdn)
+    except OSError:
+        pass
+    ips = ["127.0.0.1", "::1"]
+    if hasattr(cfg, "port"):
+        addrs = rd.get_addresses(cfg.port, "http")
+        for fam in ("ipv6", "ipv4"):
+            for a in addrs.get(fam, []):
+                try:
+                    ip = ipaddress.ip_address(a["ip"]).compressed
+                except ValueError:
+                    continue
+                if ip not in ips:
+                    ips.append(ip)
+    lines = [
+        "[req]", "prompt = no", "distinguished_name = dn", "x509_extensions = v3",
+        "[dn]", "CN = RemoteDesk Linux", "O = RemoteDesk for Linux",
+        "[v3]", "basicConstraints = critical,CA:FALSE",
+        "keyUsage = critical,digitalSignature,keyEncipherment",
+        "extendedKeyUsage = serverAuth", "subjectAltName = @alt",
+        "[alt]",
+    ]
+    for i, d in enumerate(dict.fromkeys(dns), 1):
+        lines.append("DNS.%d = %s" % (i, d))
+    for i, ip in enumerate(dict.fromkeys(ips), 1):
+        lines.append("IP.%d = %s" % (i, ip))
+    os.makedirs(os.path.dirname(os.path.abspath(cert_path)), mode=0o700, exist_ok=True)
+    conf_path = os.path.join(os.path.dirname(os.path.abspath(cert_path)), ".openssl-req.cnf")
+    fd = os.open(conf_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    try:
+        r = subprocess.run([openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                            "-sha256", "-days", "3650", "-config", conf_path,
+                            "-keyout", key_path, "-out", cert_path],
+                           capture_output=True, text=True, timeout=60)
+    finally:
+        try:
+            os.unlink(conf_path)
+        except OSError:
+            pass
+    if r.returncode != 0:
+        err = (r.stderr or r.stdout or "").strip().splitlines()
+        raise RuntimeError("openssl 生成证书失败: %s" % (err[-1] if err else "exit %d" % r.returncode))
+    try:
+        os.chmod(key_path, 0o600)
+        os.chmod(cert_path, 0o644)
+    except OSError:
+        pass
+
+
+def cmd_tls(args, cfg) -> int:
+    action = args.action
+    if action == "status":
+        on = bool(cfg.tls_cert and cfg.tls_key and os.path.exists(cfg.tls_cert) and os.path.exists(cfg.tls_key))
+        if on:
+            print(C_OK + "🔐 TLS（HTTPS/WSS）已启用" + C_0)
+            print("  证书: %s" % cfg.tls_cert)
+            print("  私钥: %s" % cfg.tls_key)
+            if shutil.which("openssl"):
+                r = subprocess.run(["openssl", "x509", "-in", cfg.tls_cert, "-noout", "-enddate", "-subject"],
+                                   capture_output=True, text=True)
+                if r.returncode == 0:
+                    print("  " + r.stdout.strip().replace("\n", " · "))
+        elif cfg.tls_cert or cfg.tls_key:
+            print(C_WARN + "TLS 配置不完整或证书文件缺失：tls_cert=%s tls_key=%s" % (cfg.tls_cert, cfg.tls_key) + C_0)
+        else:
+            print("TLS（HTTPS/WSS）未启用；运行 `remotedesk tls enable` 自动生成自签证书并启用。")
+        return 0
+    if action == "enable":
+        tls_dir = os.path.join(os.path.dirname(os.path.abspath(cfg.path)), "tls")
+        cert = os.path.join(tls_dir, "cert.pem")
+        key = os.path.join(tls_dir, "key.pem")
+        print("正在生成自签 TLS 证书（RSA 2048 / SHA-256，有效期 10 年，包含本机地址 SAN）…")
+        try:
+            _generate_self_signed(cfg, cert, key)
+        except Exception as e:
+            print(C_ERR + "生成 TLS 证书失败: %s" % e + C_0)
+            return 1
+        cfg.tls_cert = cert
+        cfg.tls_key = key
+        cfg.save()
+        print(C_OK + "已生成并启用 TLS 证书：" + C_0)
+        print("  证书: %s" % cert)
+        print("  私钥: %s（权限 0600）" % key)
+        print(C_WARN + "自签证书不被系统默认信任：浏览器首次访问时选择「高级 → 继续访问」即可。" + C_0)
+        was_running = bool(read_pid()) and port_open(cfg.port)
+        if was_running:
+            ns = argparse.Namespace(no_qr=True, no_pair=True)
+            cmd_stop(args, cfg)
+            return cmd_start(ns, cfg)
+        print(C_DIM + "服务未运行；下次 `remotedesk start` 将以 https:// 监听。" + C_0)
+        return 0
+    if action == "disable":
+        cfg.tls_cert = ""
+        cfg.tls_key = ""
+        cfg.save()
+        print(C_OK + "已关闭 TLS（恢复 HTTP/WS）。证书文件仍保留在配置目录 tls/ 下。" + C_0)
+        was_running = bool(read_pid()) and port_open(cfg.port)
+        if was_running:
+            ns = argparse.Namespace(no_qr=True, no_pair=True)
+            cmd_stop(args, cfg)
+            return cmd_start(ns, cfg)
+        return 0
+    return 2
+
+
+def cmd_doctor(args, cfg) -> int:
+    ok_n = 0
+    bad_n = 0
+
+    def line(ok, title, detail=""):
+        nonlocal ok_n, bad_n
+        if ok is True:
+            ok_n += 1
+            mark = C_OK + "✓" + C_0
+        elif ok is False:
+            bad_n += 1
+            mark = C_ERR + "✗" + C_0
+        else:
+            mark = C_WARN + "!" + C_0
+        print("  %s %-28s %s" % (mark, title, detail))
+
+    print(C_B + "RemoteDesk for Linux 环境自检" + C_0)
+    line(sys.version_info >= (3, 8), "Python", sys.version.split()[0] + "  " + sys.executable)
+    line(True, "系统", rd.os_pretty_name())
+    line(True, "安装目录", HOME)
+    line(os.path.exists(os.path.join(HOME, "web", "index.html")), "网页资源 web/index.html", "存在" if os.path.exists(os.path.join(HOME, "web", "index.html")) else "缺失！")
+    line(os.path.exists(cfg.path), "配置文件", cfg.path)
+    disp = os.environ.get("DISPLAY", "")
+    wl = os.environ.get("WAYLAND_DISPLAY", "")
+    line(bool(disp), "X11 DISPLAY", disp or "未设置" + ("（当前是 Wayland: %s）" % wl if wl else ""))
+    ff = shutil.which("ffmpeg")
+    ver_major, ver_str = rd.ffmpeg_version()
+    if ff:
+        line(rd.ffmpeg_has_x11grab(), "ffmpeg x11grab", ver_str + " · " + ff + ("（4.x 的 x11grab 上限 60fps）" if 0 < ver_major < 5 else ""))
+    else:
+        line(False, "ffmpeg", "未安装（推荐安装以获得最佳性能：sudo apt install ffmpeg / sudo dnf install ffmpeg）")
+    if disp:
+        x11 = rd.probe_x11()
+        if x11["ok"]:
+            line(True, "X11 屏幕", "%d×%d，显示器 %d 个" % (x11["w"], x11["h"], len(x11["monitors"])))
+            for m in x11["monitors"]:
+                print("      · [%d] %s %d×%d+%d+%d%s" % (m["id"], m["name"], m["w"], m["h"], m["x"], m["y"], " (主)" if m["primary"] else ""))
+        else:
+            line(False, "X11 屏幕", "无法连接，请检查 DISPLAY / XAUTHORITY")
+        try:
+            inp = rd.XlibInput()
+            line(True, "输入注入 (Xlib XTest)", "可用")
+            del inp
+        except Exception as e:
+            if shutil.which("xdotool"):
+                line(None, "输入注入 (Xlib)", "不可用（%s），将回退 xdotool" % e)
+            else:
+                line(False, "输入注入", "不可用（%s）；请安装 python3-xlib 或 xdotool" % e)
+        line(bool(shutil.which("xrandr")), "xrandr", "可用（多显示器识别）" if shutil.which("xrandr") else "未安装（将只显示整屏）")
+    elif wl:
+        line(bool(shutil.which("grim")), "Wayland 抓屏 (grim)", "grin 可用（实验性轮询）" if shutil.which("grim") else "纯 Wayland 需要 grim；推荐登录 Xorg 会话")
+        line(False, "Wayland 输入注入", "不支持（请改用 Xorg / XWayland 会话）")
+    pid = read_pid()
+    if pid and port_open(cfg.port):
+        line(True, "服务状态", "运行中 PID %d，端口 %d" % (pid, cfg.port))
+    elif port_open(cfg.port):
+        line(False, "端口 %d" % cfg.port, "被其他程序占用")
+    else:
+        line(None, "服务状态", "未运行（remotedesk start 可一键启用）")
+    tls_ok = bool(cfg.tls_cert and cfg.tls_key and os.path.exists(cfg.tls_cert) and os.path.exists(cfg.tls_key))
+    if tls_ok:
+        line(True, "HTTPS / WSS (TLS)", "已启用 · " + cfg.tls_cert)
+    elif cfg.tls_cert or cfg.tls_key:
+        line(False, "HTTPS / WSS (TLS)", "配置不完整或证书缺失；运行 remotedesk tls enable 修复")
+    else:
+        line(None, "HTTPS / WSS (TLS)", "未启用（公网建议 remotedesk tls enable）")
+    clip_tool = shutil.which("xclip") or shutil.which("xsel") or shutil.which("wl-paste")
+    line(bool(clip_tool), "剪贴板读取 (可选)", clip_tool or "未安装（可选：apt install xclip）")
+    try:
+        import qrcode  # type: ignore  # noqa
+        line(True, "终端二维码 qrcode", "可用")
+    except Exception:
+        line(None, "终端二维码 qrcode", "未安装（可选：pip install qrcode 或 apt install qrencode）")
+    print("\n结果：%d 项正常，%d 项异常" % (ok_n, bad_n))
+    return 0 if bad_n == 0 else 1
+
+
+def cmd_logs(args, cfg) -> int:
+    p = log_path()
+    if not os.path.exists(p):
+        print("暂无日志：" + p)
+        return 0
+    if args.follow:
+        try:
+            os.execvp("tail", ["tail", "-n", "80", "-f", p])
+        except Exception as e:
+            print("无法执行 tail: %s" % e)
+    print("日志：%s" % p)
+    tail_log(80)
+    return 0
+
+
+UNIT_NAME = "remotedesk.service"
+
+
+def unit_path() -> str:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "systemd", "user", UNIT_NAME)
+
+
+def _q(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def cmd_service(args, cfg) -> int:
+    action = args.action
+    up = unit_path()
+    sysctl = shutil.which("systemctl")
+    if action == "install":
+        os.makedirs(os.path.dirname(up), exist_ok=True)
+        disp = os.environ.get("DISPLAY") or ":0"
+        xauth = os.environ.get("XAUTHORITY") or os.path.expanduser("~/.Xauthority")
+        lines = [
+            "[Unit]",
+            "Description=RemoteDesk remote desktop server (Linux)",
+            "After=graphical-session.target network-online.target",
+            "PartOf=graphical-session.target",
+            "",
+            "[Service]",
+            "Type=simple",
+            "Environment=" + _q("DISPLAY=" + disp),
+            "Environment=" + _q("XAUTHORITY=" + xauth),
+        ]
+        if os.environ.get("WAYLAND_DISPLAY"):
+            lines.append("Environment=" + _q("WAYLAND_DISPLAY=" + os.environ["WAYLAND_DISPLAY"]))
+        lines += [
+            "Environment=" + _q("REMOTEDESK_CONFIG=" + cfg.path),
+            "ExecStart=/usr/bin/env python3 " + _q(server_py()) + " --config " + _q(cfg.path),
+            "Restart=on-failure",
+            "RestartSec=3",
+            "",
+            "[Install]",
+            "WantedBy=default.target",
+            "",
+        ]
+        with open(up, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+        print(C_OK + "已写入 systemd 用户单元: %s" % up + C_0)
+        print("  DISPLAY=%s（如果实际不是这个值，重装时先 export DISPLAY 再运行）" % disp)
+        if sysctl:
+            r = subprocess.run([sysctl, "--user", "daemon-reload"], capture_output=True)
+            if r.returncode != 0:
+                print(C_DIM + "（systemd --user 当前不可用：%s；在正常桌面会话中会自动生效）" % r.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] + C_0)
+        print("下一步: remotedesk service enable   # 开机自启并立刻启动")
+        print(C_DIM + "提示：希望未登录图形界面也能自启，可执行一次: loginctl enable-linger $USER" + C_0)
+        return 0
+    if action == "uninstall":
+        if sysctl:
+            subprocess.run([sysctl, "--user", "disable", "--now", UNIT_NAME], check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            os.unlink(up)
+            print(C_OK + "已移除 %s" % up + C_0)
+        except OSError:
+            print("单元文件不存在：" + up)
+        if sysctl:
+            subprocess.run([sysctl, "--user", "daemon-reload"], check=False)
+        return 0
+    if not sysctl:
+        print(C_ERR + "系统没有 systemctl，无法管理服务" + C_0)
+        return 1
+    if action == "enable":
+        if not os.path.exists(up):
+            cmd_service(argparse.Namespace(action="install"), cfg)
+        subprocess.run([sysctl, "--user", "daemon-reload"], capture_output=True)
+        r = subprocess.run([sysctl, "--user", "enable", "--now", UNIT_NAME], capture_output=True)
+        if r.returncode == 0:
+            print(C_OK + "已启用并启动 remotedesk.service（systemd --user）" + C_0)
+        else:
+            print(C_ERR + "systemctl --user enable 失败: %s" % r.stderr.decode("utf-8", "replace").strip() + C_0)
+        return r.returncode
+    if action == "disable":
+        r = subprocess.run([sysctl, "--user", "disable", "--now", UNIT_NAME], capture_output=True)
+        if r.returncode != 0:
+            print(C_ERR + "systemctl --user disable 失败: %s" % r.stderr.decode("utf-8", "replace").strip() + C_0)
+        return r.returncode
+    if action == "status":
+        return subprocess.run([sysctl, "--user", "status", "--no-pager", UNIT_NAME]).returncode
+    return 2
+
+
+def build_parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--config", default=None, help="config.json 路径")
+    ap = argparse.ArgumentParser(prog="remotedesk", description="RemoteDesk for Linux 控制台")
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("start", parents=[common], help="一键启用（后台运行）")
+    p.add_argument("--no-qr", action="store_true")
+    p.add_argument("--no-pair", action="store_true", help="二维码只编码地址，不含自动登录凭证")
+    sub.add_parser("stop", parents=[common], help="停止服务")
+    p = sub.add_parser("restart", parents=[common], help="重启服务")
+    p.add_argument("--no-qr", action="store_true")
+    p.add_argument("--no-pair", action="store_true", help="二维码只编码地址，不含自动登录凭证")
+    p = sub.add_parser("status", parents=[common], help="查看状态与访问地址")
+    p.add_argument("--no-qr", action="store_true")
+    p.add_argument("--no-pair", action="store_true", help="二维码只编码地址，不含自动登录凭证")
+    p = sub.add_parser("url", aliases=["urls", "qr"], parents=[common], help="打印访问地址与二维码")
+    p.add_argument("--no-qr", action="store_true")
+    p.add_argument("--no-pair", action="store_true", help="二维码只编码地址，不含自动登录凭证")
+    p = sub.add_parser("password", parents=[common], help="查看/重置控制密码")
+    p.add_argument("new", nargs="?", default=None)
+    p = sub.add_parser("control", parents=[common], help="允许/锁定远程操作（只读查看）")
+    p.add_argument("action", choices=["on", "off", "status"])
+    p = sub.add_parser("tls", parents=[common], help="可选 HTTPS/WSS（自签证书）管理")
+    p.add_argument("action", choices=["enable", "disable", "status"])
+    sub.add_parser("doctor", parents=[common], help="环境自检")
+    p = sub.add_parser("logs", parents=[common], help="查看日志")
+    p.add_argument("-f", "--follow", action="store_true")
+    p = sub.add_parser("service", parents=[common], help="systemd 用户服务管理")
+    p.add_argument("action", choices=["install", "uninstall", "enable", "disable", "status"])
+    sub.add_parser("version", help="版本")
+    return ap
+
+
+def main() -> int:
+    ap = build_parser()
+    args = ap.parse_args()
+    if args.cmd == "version":
+        print("RemoteDesk for Linux %s" % rd.VERSION)
+        return 0
+    if not args.cmd:
+        ap.print_help()
+        print()
+        return cmd_status(argparse.Namespace(no_qr=True), rd.Config(None))
+    cfg = rd.Config(getattr(args, "config", None))
+    if args.cmd in ("stop", "logs", "doctor", "service"):
+        # 这些命令不强制要求端口可用，避免 Config 创建时意外副作用
+        pass
+    fn = {"start": cmd_start, "stop": cmd_stop, "restart": cmd_restart, "status": cmd_status,
+          "url": cmd_url, "urls": cmd_url, "qr": cmd_url, "password": cmd_password,
+          "control": cmd_control, "tls": cmd_tls,
+          "doctor": cmd_doctor, "logs": cmd_logs, "service": cmd_service}.get(args.cmd)
+    if not fn:
+        ap.print_help()
+        return 2
+    return fn(args, cfg)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        try:
+            sys.stdout.close()
+        except Exception:
+            pass
+        os._exit(0)
+    except KeyboardInterrupt:
+        sys.exit(130)

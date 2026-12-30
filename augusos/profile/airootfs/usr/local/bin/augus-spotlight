@@ -59,6 +59,8 @@ SYSTEM_ACTIONS = [
      ["/usr/local/bin/augus-quickuse-gui"], False),
     (("呼吸", "自适应", "breathe", "优化系统", "哪里不好用"), "🧬 打开 Augus Breathe 呼吸引擎",
      ["/usr/local/bin/augus-breathe-gui"], False),
+    (("远程桌面", "远程", "remotedesk", "remote desk", "手机控制", "远程控制"), "📱 打开 Augus RemoteDesk 远程桌面",
+     ["/usr/local/bin/augus-remote-gui"], False),
     (("帧生成", "framegen", "frame gen"), "🎞️ 开关系统级帧生成", ["/usr/local/bin/augus-framegen", "toggle"], True),
     (("关机", "poweroff", "shutdown"), "关机", ["systemctl", "poweroff"], True),
     (("重启", "reboot", "restart"), "重启", ["systemctl", "reboot"], True),

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Augus OS 27 January —— RemoteDesk for Linux 内置入口（由 /usr/local/lib/augusos/remotedesk 提供）
+set -euo pipefail
+LIB="${AUGUS_REMOTEDESK_LIB:-/usr/local/lib/augusos/remotedesk}"
+if [ ! -f "$LIB/remotedesk" ]; then
+    HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+    LIB="$HERE/../lib/augusos/remotedesk"
+fi
+export REMOTEDESK_HOME="$LIB"
+exec python3 "$LIB/remotedesk" "$@"

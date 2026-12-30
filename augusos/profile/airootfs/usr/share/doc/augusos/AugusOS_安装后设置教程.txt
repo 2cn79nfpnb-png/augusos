@@ -219,8 +219,9 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
      ❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令（中文指令
      预览/执行/撤销）· ⚙️ Augus 设置中心 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 ·
      🏝️ 灵动岛（含帧生成开关）· 🧩 Augus 快捷指令（19 种动作块/变量/嵌套/全局快捷键）·
-     ⌨️ AUGUS 快速使用（Windows/macOS/Augus 三套快捷键方案 + 22 个快速动作）·
+     ⌨️ AUGUS 快速使用（Windows/macOS/Augus 三套快捷键方案 + 23 个快速动作）·
      🌍 Augus 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 ·
+     📱 Augus RemoteDesk 远程桌面（手机/平板浏览器控制电脑：内置 HTTPS/WSS、扫码自动登录、只读锁定）·
      💼🎮🎬🔓🖥️ 五模式引擎（Work/Game/Studio/Root/Server）· 🌐 多 Wi-Fi 聚合 ·
      🎞️ 系统级帧生成 · 🧬 Augus Breathe 呼吸引擎 · 🤖 OpenCode 集成
   3) 浏览器与网络
@@ -250,16 +251,22 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
      🧬 用户可编辑的白盒 AI 自适应：普通模式只读诊断并生成可编辑 JSON 提案；只有 🔓 Root
      模式才允许执行修改；执行前自动快照、执行后验证、失败/随时可回滚；配置、提示词、规则、
      画像与提案全部是用户可编辑文件（~/.config/augusos/breathe/）
-【Plank Dock 默认 21 项】
+ 11) 远程桌面（Augus RemoteDesk）
+     📱 手机 / 平板 / iOS 浏览器远程控制这台电脑（内置 RemoteDesk for Linux v2.1.0）：
+     首次启动自动生成自签 HTTPS/WSS 证书并只放行 ufw 远程桌面端口；二维码含约 10 分钟
+     临时配对凭证；支持只读查看锁定、远程读取电脑剪贴板、登录自启；策略文件
+     /etc/augusos/remote.conf，配置 ~/.config/remotedesk/config.json
+【Plank Dock 默认 22 项】
   🚀 应用库与控制中心 · 👋 欢迎中心 · 📁 Thunar · 🌐 Firefox · 🖥️ 终端 · 📝 文本编辑器 ·
   🧮 计算器 · 🎬 VLC · 🖼️ GIMP · 📄 LibreOffice Writer · 🛍️ 软件商店 · 📥 安装 Augus OS ·
   🤖 OpenCode AI 编程助手 · 🧩 快捷指令 · ⌨️ 快速使用 · 🌍 区域模拟 ·
-  🗣️ Augus 语令 · ❄️ Augus Frost · ⚡ Augus Shift · ⚙️ Augus 设置 · 🧬 Augus Breathe
+  🗣️ Augus 语令 · ❄️ Augus Frost · ⚡ Augus Shift · ⚙️ Augus 设置 · 🧬 Augus Breathe ·
+  📱 Augus RemoteDesk 远程桌面
 【完成操作】
   · 点击「完成」：写入 first-run-done 与 setup-complete 标记，关闭向导并自动打开
     「Augus OS 欢迎中心」；以后登录不再自动弹出向导。
 
-八、V1.0.0 新应用使用教程（Frost / Shift / 语令 / 设置 / Breathe / Emoji 标志）
+八、V1.0.0 新应用使用教程（Frost / Shift / 语令 / 设置 / Breathe / RemoteDesk / Emoji 标志）
 --------------------------------------------------------------------------------
 【1. ❄️ Augus Frost 冰封窗口】
   入口：Dock「❄️ Augus Frost」、应用库、命令中心 `augus frost gui`，或运行
@@ -332,7 +339,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 
 【4. ⚙️ Augus 设置中心】
   入口：Dock「⚙️ Augus 设置」、应用库/欢迎中心卡片、`augus settings` 或 `augus-settings`。
-  十个分区：
+  十一个分区：
         🎨 外观：浅色 / 深色 / 自动（随昼夜）/ 夜间主题
         🚀 性能：五模式按钮（💼 Work / 🎮 Game / 🎬 Studio / 🔓 Root / 🖥️ Server）、当前模式、
            电源状态、Shift 状态与基准、Frost 状态与管理器入口
@@ -341,6 +348,8 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         🧬 Augus Breathe 呼吸引擎：当前处于 Root 可执行还是只读/提案、待执行/已应用/已回滚数量、
            规划器、用户可编辑目录；按钮「打开 Augus Breathe」「应用最早的待执行提案（仅 Root）」
            「打开可编辑配置」
+        📱 远程桌面 · Augus RemoteDesk：运行/未运行、访问地址、HTTPS、只读/允许操作、登录自启、
+           ufw 端口状态；按钮「打开远程桌面」「启动远程服务」「切换只读 / 可操作」「切换 HTTPS/WSS」
         🌍 区域模拟：基础地区、模拟状态、模拟 IP 画像、真实出口状态与入口（未配置真实出口时不改变公网出口 IP）
         🗣️ 语令与效率工具：语令、撤销上一步、快捷指令、快速使用、Spotlight
         🧩 应用库与首次设置：应用库、重新运行设置向导、表情标志一览
@@ -350,7 +359,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         回退到 `augus mode <模式>`，失败会在底部状态栏显示原因。
 
 【5. 🧬 Augus Breathe 呼吸引擎（用户可编辑的白盒 AI 自适应）】
-  入口：Dock「🧬 Augus Breathe」（第 21 项）、应用库「🧬 自适应」、欢迎中心第 12 张卡片、
+  入口：Dock「🧬 Augus Breathe」（第 21 项）、应用库「🧬 自适应」、欢迎中心第 13 张卡片、
         ⚙️ 设置中心第 5 分区、Spotlight 搜「呼吸」、`augus breathe gui` / `augus-breathe-gui`。
   它是什么：一个“有约束的自适应闭环”——
         体检/读上下文 → 诊断规划 → 可编辑提案 → 确认/编辑 → 快照 → 执行 → 验证 →
@@ -434,17 +443,88 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         · 使用 AI 规划器需先在设置向导或 augus-ai 启用 AI 助手；未启用时 planner=auto 自动
           回退本地规则并在诊断里写明原因。
 
-【6. Emoji 简化标志】
+【6. 📱 Augus RemoteDesk 远程桌面（V1.0.0 系统级整合 RemoteDesk for Linux v2.1.0）】
+  入口：Dock「📱 Augus RemoteDesk」（第 22 项）、桌面入口、应用库「📱 远程桌面」、欢迎中心
+        第 9 张卡片、设置中心第 6 分区、灵动岛「📱 远程」按钮/右键菜单、Spotlight 搜
+        「远程桌面」、快捷键 Super+Shift+R，或 `augus-remote-gui` / `augus remote gui`。
+  它是什么：把 RemoteDesk-Linux v2.1.0 完整内置进 Augus OS（运行时在
+        /usr/local/lib/augusos/remotedesk/，`remotedesk` 命令照常可用），再用系统级
+        控制中心和一键策略包装：手机/平板/iOS 浏览器打开地址或扫码即可看电脑画面并操作。
+  第一次使用（最简三步）：
+        1) 打开「📱 Augus RemoteDesk」→ 点「▶ 启动远程桌面」。首次启动会自动：
+           · 用 openssl 生成自签 HTTPS/WSS 证书（SAN 含 localhost/主机名/127.0.0.1/::1/当前
+             全局地址，私钥 0600）；生成失败会拒绝启动，提示 `--no-tls` 或安装 openssl；
+           · 若 ufw 已启用，只放行 RemoteDesk 的单个 TCP 端口（默认 8765/tcp，规则带
+             「Augus RemoteDesk」备注，幂等）；ufw 未安装/未启用时跳过并如实说明；
+           · 启动真实服务（Xvfb/桌面 X11 抓屏）。Server 纯命令行模式无图形会话，会被明确拒绝。
+        2) 手机与电脑同一 Wi-Fi 可用局域网 IPv4 地址；手机用流量则用公网 IPv6 地址（若宽带
+           有 IPv6）。点「📷 显示二维码」扫码直达：二维码链接带 `#pair=` 临时配对凭证
+           （约 5–10 分钟内有效、可重复扫至过期；fragment 不随 HTTP 请求发送）。
+           手机首次打开自签 HTTPS 会提示不安全，选择「高级 → 继续访问」即可（未加 HSTS）。
+        3) 需要纯观看不想让对方误触：点「👁 只读查看」，服务端立即丢弃所有鼠标、键盘、触摸
+           输入并广播给已连接手机；点「🖱 允许远程操作」即时恢复（无需重启）。
+  面板按钮与安全开关：
+        · 密码：默认隐藏，点「👁 显示密码」查看；「🧷 重置远程密码」生成新的随机密码（≥8 位，
+          运行中的服务会自动重启），所有旧设备 Cookie 立即失效。
+        · 🔐 启用/关闭 HTTPS：运行中切换会自动重启服务；关闭后回到 HTTP 明文（公网 IPv6 不
+          建议关闭，仅给实在无法信任自签证书的局域网环境临时用）。
+        · 🔄 登录自启：开启后写入 ~/.config/autostart/augusos-remotedesk.desktop（仅 XFCE
+          图形会话），登录后静默启动；Server 模式/无 DISPLAY 自动跳过；日志在
+          ~/.local/state/augusos/remotedesk/autostart.log，不记录密码与配对凭证。
+        · 🛡 防火墙按钮：显示 ufw 状态；点击只放行/移除 RemoteDesk 端口（不会关整个 ufw）。
+        · 🩺 环境自检：检查 Python、内置文件、ffmpeg x11grab、DISPLAY、X11 屏幕、输入注入、
+          xrandr、剪贴板工具、openssl、二维码工具、服务/TLS/ufw 与当前五模式，如实列 ✓/!/✗。
+        · 顶部模式提示：Server 模式会警告无法抓屏；Root 无护栏模式 + 运行中会警告注意 HTTPS/
+          强密码/只读。
+  命令行怎么用：
+        augus remote status [--json]          # 状态、地址、密码、HTTPS、只读、自启、防火墙、模式
+        augus remote start [--no-qr]          # 一键启动（自动 HTTPS + 自动放行 ufw 单端口）
+        augus remote stop | restart
+        augus remote url [--no-qr]            # 地址与终端二维码（含临时配对凭证）
+        augus remote password [新密码]         # 查看/重置密码（至少 8 位；改后旧会话失效）
+        augus remote control on|off|status    # 允许操作 / 只读查看 / 查看
+        augus remote tls enable|disable|status
+        augus remote autostart on|off|status
+        augus remote firewall allow|remove|status
+        augus remote doctor [--json]          # 环境自检
+        augus remote logs [-f]                # 服务日志
+        augus remote gui                      # 打开控制中心
+        （以上 `augus remote` 均可换成 `augus-remote` 直接执行；`remotedesk ...` 是上游原生命令）
+  语令（Augus Lingo）：
+        「打开远程桌面」打开控制中心；「启动远程桌面 / 开启远程控制」「停止远程桌面 /
+        关闭远程控制」「把远程控制设为只读」「把远程控制设为允许操作」会先生成预览计划，
+        确认后调用真实 augus-remote，可撤销（启动的撤销为停止，只读/允许操作恢复前状态）。
+  AUGUS 快速使用：动作网格新增「📱 远程桌面」（共 23 个），默认快捷键 Super+Shift+R。
+  用户可编辑集成策略 /etc/augusos/remote.conf：
+        auto_tls=true          首次启动自动生成并启用自签 HTTPS/WSS；改 false 则默认不自动启用
+        auto_firewall=true     启动时若 ufw 启用则自动只放行 RemoteDesk 端口
+        port=8765              仅首次生成 ~/.config/remotedesk/config.json 时采用的端口
+        改完重新启动生效；启动时也可临时传 --no-tls / --no-firewall 跳过对应步骤。
+  配置与日志：~/.config/remotedesk/config.json（0600，密码/secret/端口/allow_input/TLS 路径）、
+        ~/.config/remotedesk/tls/cert.pem + key.pem（私钥 0600）、
+        ~/.local/state/remotedesk/server.log、~/.local/state/augusos/remotedesk/（自启日志、二维码临时 PNG）。
+  诚实边界：
+        · 自签 HTTPS 不是受信任 CA 证书，浏览器必提示；要无提示需自行安装/信任证书。未加 HSTS，
+          避免浏览器锁死。
+        · 二维码配对凭证在同一 300 秒时间桶内可重复使用（不是一次性），请勿截图分享；彻底让
+          所有旧登录失效请重置密码。
+        · RemoteDesk 只在 X11 图形会话（Xorg / XWayland）抓屏与注入输入；Server 纯命令行模式
+          无法使用；纯 Wayland 需 grim 且无输入注入支持（推荐登录 Xorg 会话）。
+        · 当前容器无 PyGObject/GTK，图形面板仅在无头 GTK stub 验证逻辑；真实手机浏览器、
+          公网 IPv6、真实 ufw/polkit 授权、iOS 信任自签证书与 Xfce 渲染未实测；尚未重打 ISO。
+
+【7. Emoji 简化标志】
   桌面入口、Plank Dock、Hub、欢迎中心、设置向导、Spotlight、灵动岛、快速使用统一使用
   简单表情作为功能标志：🚀 应用库/控制中心 · ⚙️ 设置 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🧬 Breathe ·
-  🌍 区域模拟 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ 快速使用 · 🎨 外观 · 🤖 AI ·
-  🧭 设置向导 · 🩺 体检 · 🛡️ 防火墙 · 🔄 更新 · 👋 欢迎中心 · 📥 安装 · 📁 文件 · 🖥️ 终端。
+  📱 RemoteDesk 远程桌面 · 🌍 区域模拟 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ 快速使用 ·
+  🎨 外观 · 🤖 AI · 🧭 设置向导 · 🩺 体检 · 🛡️ 防火墙 · 🔄 更新 · 👋 欢迎中心 · 📥 安装 ·
+  📁 文件 · 🖥️ 终端。
 
 九、进入桌面后的基础设置（建议顺序）
 --------------------------------------------------------------------------------
 1. 欢迎中心（👋 Augus OS 欢迎中心）：安装到硬盘、应用库与控制中心、切换外观、Augus 设置、
-   Frost、Shift、语令、区域模拟、快捷指令、快速使用、系统更新、Augus Breathe、OpenCode 等
-   13 张卡片入口。
+   Frost、Shift、语令、区域模拟、Augus RemoteDesk、快捷指令、快速使用、系统更新、Augus Breathe、
+   OpenCode 等 14 张卡片入口。
 2. 安装到硬盘：点击“安装到硬盘”启动 Calamares（中文向导），可选 alongside / erase /
    manual 分区；安装前确认备份数据。
 3. 网络：右上角网络图标连接 Wi-Fi/有线；需要多 Wi-Fi 聚合时运行 augus net status 或
@@ -461,6 +541,9 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 8. 开发者模式与 AI：需要时在灵动岛/终端切换到 root；终端运行 opencode 或 oc 使用 AI 助手。
    🧬 呼吸引擎（Augus Breathe）：普通模式下先说哪里不好用并编辑提案；切到 🔓 Root 模式后
    才能应用修改。可运行 `augus breathe status` 或直接打开 `augus-breathe-gui`。
+   📱 远程桌面（Augus RemoteDesk）：点 Dock「📱 Augus RemoteDesk」→「▶ 启动远程桌面」，
+   用手机扫码或输入地址即可；首次启动默认自签 HTTPS 并只放行 ufw 单端口。只读/允许操作、
+   HTTPS、登录自启、端口规则均可在面板切换；`augus remote status` 查看全部状态。
 9. 区域模拟与真实出口（真实出口仅非中国大陆基础地区）：
         augus-region status
         augus-region use us los-angeles
@@ -525,8 +608,9 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         augus-frost-gui           # ❄️ 冰封窗口（输入 PID 或从语令冻结）
         augus-shift-gui           # ⚡ 异构调度：运行真实基准
         augus-breathe-gui         # 🧬 呼吸引擎：输入“优化性能” → 编辑提案 → Root 模式应用/回滚
+        augus-remote-gui          # 📱 远程桌面：启动/停止、扫码、只读、HTTPS、自启、防火墙、自检
 12. 日常排障顺序：先看 `augus status` / `augus doctor`，再在 ⚙️ Augus 设置 → 系统体检
-    查看摘要；Frost/Shift/语令/Breathe 状态也可在设置页一屏确认。
+    查看摘要；Frost/Shift/语令/Breathe/RemoteDesk 状态也可在设置页一屏确认。
 
 十、设置文件与重置
 --------------------------------------------------------------------------------
@@ -553,11 +637,22 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 | ~/.config/augusos/breathe/history.jsonl           | Breathe 操作历史（创建/应用/失败/回滚） |
 | ~/.local/state/augusos/breathe/snapshots/          | Breathe 执行前快照（含 manifest 与文件备份，600/700） |
 | ~/.local/state/augusos/breathe/readings.jsonl      | Breathe 每次体检读数（内存/负载/磁盘等） |
+| /etc/augusos/remote.conf                           | RemoteDesk 集成策略（auto_tls/auto_firewall/port，用户可编辑） |
+| ~/.config/remotedesk/config.json                   | RemoteDesk 本体配置（600；密码/secret/端口/allow_input/TLS 路径） |
+| ~/.config/remotedesk/tls/cert.pem、key.pem         | 自签 HTTPS 证书与私钥（私钥 600） |
+| ~/.config/autostart/augusos-remotedesk.desktop     | RemoteDesk 登录自启（augus remote autostart on 生成） |
+| ~/.local/state/remotedesk/server.log               | RemoteDesk 服务日志 |
+| ~/.local/state/augusos/remotedesk/autostart.log    | RemoteDesk 自启日志（不记录密码/配对凭证） |
 重跑向导：augus-setup；清理完成标记：augus setup --reset（不会删除上述实际配置）。
 清理新应用状态（可选，先退出相关应用）：
         rm -rf ~/.config/augusos/frost ~/.config/augusos/shift ~/.config/augusos/lingo
         # 重置 Breathe（注意：会同时删除提案历史与回滚快照，建议先确认没有待回滚的已应用提案）：
         rm -rf ~/.config/augusos/breathe ~/.local/state/augusos/breathe
+        # 重置 RemoteDesk（先停服务；注意会清掉密码/自签证书/TLS 开关与自启文件）：
+        augus remote stop
+        rm -rf ~/.config/remotedesk ~/.local/state/remotedesk ~/.local/state/augusos/remotedesk
+        rm -f ~/.config/autostart/augusos-remotedesk.desktop
+        # 如需同时撤销 ufw 放行规则：augus remote firewall remove
 注意：删除 frost 状态文件不会自动解冻仍在暂停的进程；请先运行 augus frost thaw <ID> 或
       augus frost list 查看并解冻。
 
@@ -625,6 +720,20 @@ Q14：我把 Breathe 提案改坏了怎么办？
   A：apply 前会重新校验动作白名单、参数范围与路径权限，校验失败会拒绝执行且不改系统；可以
       继续编辑修正，或拒绝后重新生成。已应用的提案可在 Root/有权限的会话运行
       `augus breathe rollback <ID>` 恢复快照（若系统文件被外部改动，回滚会覆盖为快照内容）。
+Q15：手机打不开远程桌面 / 扫码后一直转圈？
+  A：按顺序排查：① 面板顶部是否显示「● 运行中」；② 手机与电脑同一 Wi-Fi 用局域网 IPv4，
+      用流量需宽带公网 IPv6（网址带方括号 `https://[240e:...]:8765/`）；③ `augus remote doctor`
+      看 ufw 是否已放行端口（未放行可点面板「🛡 放行防火墙端口」或 `sudo augus-remote firewall allow`）；
+      ④ 自签 HTTPS 首次打开要点「高级 → 继续访问」，否则 WebSocket 连不上；⑤ Server 纯命令行
+      模式没有图形画面，会被拒绝启动；请先 `sudo augus mode work` 返回桌面模式。
+Q16：远程桌面提示“二维码已过期或无效” / 如何让旧手机立刻退出？
+  A：配对凭证按 300 秒时间桶生成，约 5–10 分钟后过期；重新打开面板点「📷 显示二维码」或
+      `augus remote url` 用新码即可。要立刻踢掉所有旧登录（含保存的 Cookie），在面板点
+      「🧷 重置远程密码」或运行 `augus remote password`；旧设备全部需要重新输入新密码/扫码。
+Q17：我关闭了 RemoteDesk 为什么端口规则还在？
+  A：停止服务只停抓屏与 Web 进程，不会动 ufw 规则和登录自启（方便下次一键启动）；要移除规则
+      请在面板点「🛡 已放行端口（点击移除）」或运行 `augus remote firewall remove`，关闭自启运行
+      `augus remote autostart off`。
 
 十二、诚实边界与验证状态
 --------------------------------------------------------------------------------
@@ -637,12 +746,22 @@ Q14：我把 Breathe 提案改坏了怎么办？
 · 尚未在真实 Xfce/X11 会话与最终 ISO 中做人工点验；旧 ISO 构建仍卡在 papirus 图标包，
   out/ 暂无新 ISO。不能把 stub 测试等同于真机验收。
 · 开源地址：https://github.com/2cn79nfpnb-png/augusos （2026-12-29 创建并推送 V1.0.0 源码；LICENSE 为 GPL-2.0）。
+· Augus RemoteDesk 深度整合补充验证（V1.0.0，源码已入 airootfs、尚未重打 ISO）：
+  tests/remote/run_all.sh 共 14 项全部通过（静态整合；status JSON；用户可编辑策略/首次端口；
+  Server 纯命令行模式拒绝启动；fake ufw 防火墙放行/幂等/移除；GTK stub 控制中心状态/密码显隐/
+  只读/HTTPS/自启/自检/二维码/复制/模式提示；Lingo 远程桌面语令预览→确认→撤销；Xvfb + ffmpeg
+  真实一键启动自动自签 HTTPS + 自动放行 fake ufw 单端口 + 自检全通过；真实 PNG 二维码；
+  真实 HTTPS 自签服务首页 200、密码登录 Cookie、/api/info、#pair 配对自动登录、错误凭证 401；
+  只读即时切换 + HTTPS 运行中切换自动重启；重置密码 ≥8 位/重启/旧会话失效提示；登录自启；
+  停止/移除防火墙/自启静默启动并写脱敏日志）。既有 Breathe 36 项、Region 20 项回归全部通过。
+  真实手机浏览器、真实公网 IPv6、真实 ufw/polkit、iOS 信任自签证书、真实 Xfce/GTK 渲染与最终
+  ISO 未实测（容器无 PyGObject，GUI 仅 GTK stub 逻辑验证），不能把 stub/假 ufw 等同于真机验收。
 · Augus Breathe 补充验证（V1.0.0，源码已入 airootfs、尚未重打 ISO）：在隔离临时 HOME 与
   假 sysctl/systemctl/apt-get/dpkg/augus-mode/augus-theme-engine 下完成 17 项引擎/CLI 测试
   （门禁、快照、验证失败自动回滚、手动回滚、路径白名单、规则命中、配置锁定、破坏性命令确认
   与 undo、多意图启发式等）；无头 GTK stub 通过 Breathe GUI 6 项冒烟（初始化、门禁横幅、
-  生成提案渲染、普通模式点应用被拦截、Root 模式应用成功、回滚/拒绝/配置目录）；Settings 10 分区、
-  Hub、Welcome 13 卡片、Spotlight、Lingo、Setup 10 组、16 个 desktop、21 个 dockitem 集成测试 8 项通过；本地
+  生成提案渲染、普通模式点应用被拦截、Root 模式应用成功、回滚/拒绝/配置目录）；集成测试 8 项现覆盖
+  Settings 11 分区、Hub、Welcome 14 卡片、Spotlight、Lingo、Setup 11 组、17 个 desktop、22 个 dockitem，已通过；本地
   mock OpenAI 兼容服务器验证 AI 规划器真实 HTTP / Bearer 鉴权 / 模型 / profile 注入 / verify
   归一化 / Root 执行 / 500 与非 JSON 回退 / 显式 AI 报错。真实 root 会话、真实 sysctl/systemctl/
   apt 修改、真实 Xfce 渲染、快照自动清理与 AI 改写自身代码的副本测试管线未实测/未实现，不能把

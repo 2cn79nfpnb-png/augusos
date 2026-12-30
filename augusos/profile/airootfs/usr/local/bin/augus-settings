@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Augus 设置 · 统一设置中心（GTK3，V1.0.0 原型）。
 
-集中管理：外观主题、性能（Shift/Frost）、AI 智能助手状态、Augus Breathe 自适应、区域模拟、帧生成/灵动岛、语令自动化、首次设置向导、关于与开源。
+集中管理：外观主题、性能（Shift/Frost）、AI 智能助手状态、Augus Breathe 自适应、区域模拟、Augus RemoteDesk 远程桌面、帧生成/灵动岛、语令自动化、首次设置向导、关于与开源。
 不直接保存或回显 API Key；AI 配置由 augus-ai / augus-setup 管理。
 """
 import json
@@ -33,8 +33,8 @@ TUTORIAL_CANDIDATES = [
     os.path.normpath(os.path.join(HERE, "..", "share", "doc", "augusos", "AugusOS_安装后设置教程.txt")),
     os.path.normpath(os.path.join(HERE, "..", "..", "..", "AugusOS_安装后设置教程.txt")),
 ]
-EMOJI_APPS = ("❄️ Frost 冰封窗口  ·  ⚡ Shift 异构调度  ·  🗣️ Augus 语令  ·  🌍 区域模拟  ·  🎞️ 帧生成  ·  🏝️ 灵动岛\n"
-              "🧩 快捷指令  ·  ⌨️ AUGUS 快速使用  ·  🤖 AI 智能助手  ·  🧬 Augus Breathe  ·  🧭 设置向导  ·  🚀 应用库  ·  🎨 主题引擎")
+EMOJI_APPS = ("❄️ Frost 冰封窗口  ·  ⚡ Shift 异构调度  ·  🗣️ Augus 语令  ·  🌍 区域模拟  ·  📱 RemoteDesk 远程桌面\n"
+              "🎞️ 帧生成  ·  🏝️ 灵动岛  ·  🧩 快捷指令  ·  ⌨️ AUGUS 快速使用  ·  🤖 AI 智能助手  ·  🧬 Augus Breathe  ·  🧭 设置向导  ·  🚀 应用库  ·  🎨 主题引擎")
 CSS = b"""
 window.settings { background-color: rgba(13, 15, 27, 0.97); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
 .title { font-size: 28px; font-weight: 800; color: #FFFFFF; }
@@ -218,7 +218,17 @@ class SettingsWindow(Gtk.Window):
                       [("🧭 打开区域模拟", lambda *_: self.launch("augus-region-gui"))],
                       hint="本机地区环境模拟（时区/语言/货币/坐标/本机定位服务/模拟 IP 画像，RFC 5737 文档地址）。默认不改变公网出口 IP；可选真实出口模式需自行配置外部节点（SOCKS5/HTTP/SSH 按应用代理，非全局 VPN；WireGuard/OpenVPN 系统级需 root，可选 nftables Kill-Switch 默认拒绝非隧道出站）。支持目标城市校验、多节点档案、节点体检与断线守护（掉线重连、周期复验失败自动停机）；仅当基础地区非中国大陆时可启用。")
 
-        # 6 语令与自动化
+        # 6 Augus RemoteDesk 远程桌面
+        self.remote_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.remote_label.get_style_context().add_class("body")
+        self._section("📱 远程桌面 · Augus RemoteDesk", self.remote_label,
+                      [("📱 打开远程桌面", lambda *_: self.launch("augus-remote-gui")),
+                       ("▶ 启动远程服务", lambda *_: self.on_remote("start")),
+                       ("👁 切换只读 / 可操作", lambda *_: self.on_remote_control()),
+                       ("🔐 切换 HTTPS/WSS", lambda *_: self.on_remote_tls())],
+                      hint="Augus RemoteDesk 深度整合：手机/平板浏览器直接控制这台电脑；首次启动自动生成自签 HTTPS 证书并只放行 ufw 远程桌面端口，二维码含约 10 分钟临时配对凭证。支持只读查看锁定、远程读取剪贴板、登录自启与二维码。也可在终端运行 `augus remote status` / `augus remote doctor`。")
+
+        # 7 语令与自动化
         self.lingo_label = Gtk.Label(label="", xalign=0, wrap=True)
         self.lingo_label.get_style_context().add_class("body")
         self._section("🗣️ 语令与效率工具", self.lingo_label,
@@ -390,6 +400,40 @@ class SettingsWindow(Gtk.Window):
         except Exception as exc:  # noqa: BLE001
             self._set_msg("打开失败：%s（%s）" % (exc, d), error=True)
 
+    def on_remote(self, action):
+        rc, out, err = _run([_bin("augus-remote"), action], timeout=60)
+        if rc == 0:
+            self._set_msg("📱 远程桌面：%s（%s）" % ("已启动" if action == "start" else action, _short(out or "完成", 160)))
+        else:
+            self._set_msg("远程桌面操作失败：%s" % _short(err or out, 220), error=True)
+        self.refresh()
+
+    def on_remote_control(self):
+        try:
+            st = _json_tail(_run([_bin("augus-remote"), "status", "--json"], timeout=15)[1])
+            action = "on" if isinstance(st, dict) and not st.get("allow_input", True) else "off"
+        except Exception:  # noqa: BLE001
+            action = "off"
+        rc, out, err = _run([_bin("augus-remote"), "control", action], timeout=25)
+        if rc == 0:
+            self._set_msg("📱 远程控制：%s" % ("🖱 已允许操作" if action == "on" else "👁 已切换为只读查看"))
+        else:
+            self._set_msg("切换远程控制失败：%s" % _short(err or out, 200), error=True)
+        self.refresh()
+
+    def on_remote_tls(self):
+        try:
+            st = _json_tail(_run([_bin("augus-remote"), "status", "--json"], timeout=15)[1])
+            action = "disable" if isinstance(st, dict) and st.get("tls_enabled") else "enable"
+        except Exception:  # noqa: BLE001
+            action = "enable"
+        rc, out, err = _run([_bin("augus-remote"), "tls", action], timeout=90)
+        if rc == 0:
+            self._set_msg("📱 HTTPS/WSS 已%s" % ("关闭" if action == "disable" else "启用"))
+        else:
+            self._set_msg("HTTPS 切换失败：%s" % _short(err or out, 200), error=True)
+        self.refresh()
+
     def on_doctor(self):
         rc, out, err = _run([_bin("augus"), "doctor"], timeout=60)
         self.diag_label.set_text("🩺 体检摘要：" + _short(out or err or "无输出", 360))
@@ -506,6 +550,25 @@ class SettingsWindow(Gtk.Window):
             if (ej.get("watchdog") or {}).get("running"):
                 region_txt += " ｜ 🛡 断线守护运行中"
         self.region_label.set_text(region_txt)
+
+        # Augus RemoteDesk
+        remote_txt = "📱 RemoteDesk：状态读取失败"
+        rc, out, err = _run([_bin("augus-remote"), "status", "--json"], timeout=15)
+        rj = _json_tail(out)
+        if rc == 0 and isinstance(rj, dict) and rj.get("ok"):
+            addrs = rj.get("addresses") or {}
+            addr = addrs.get("primary") or addrs.get("local") or "-"
+            remote_txt = "📱 RemoteDesk：%s ｜ %s ｜ %s ｜ %s ｜ 登录自启 %s ｜ 防火墙 %s" % (
+                "● 运行中（PID %s）" % rj.get("pid") if rj.get("running") else "○ 未运行",
+                addr, "🔐 HTTPS" if rj.get("tls_enabled") else "⚠️ HTTP 明文",
+                "🖱 允许操作" if rj.get("allow_input") else "👁 只读查看",
+                "已开" if rj.get("autostart") else "未开",
+                (rj.get("firewall") or {}).get("detail", "未知"))
+            if (rj.get("mode") or {}).get("server_mode"):
+                remote_txt += "\n⚠️ 当前 Server 纯命令行模式：无图形画面可抓取，请先返回桌面模式。"
+        else:
+            remote_txt = "📱 RemoteDesk：状态读取失败（%s）" % _short(err or out, 80)
+        self.remote_label.set_text(remote_txt)
 
         # Lingo
         lingo_txt = "🗣️ 语令：状态读取失败"

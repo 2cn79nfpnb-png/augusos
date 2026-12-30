@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus RemoteDesk · 远程桌面控制中心（GTK3，Liquid Glass 风格）。
+
+Augus OS 27 January 深度整合版：
+  · 状态 / 公网 IPv6 / 局域网 IPv4 / 本机地址 / 密码 / 二维码
+  · 一键启动、停止、复制扫码直达链接、重置密码
+  · 允许操作 ↔ 只读查看锁定（服务端即时生效）
+  · HTTPS/WSS 自签证书开关、ufw 端口放行、登录自启
+  · 当前五模式提示、环境自检（真实调用内置 RemoteDesk v2.1.0）
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for _p in (os.path.normpath(os.path.join(HERE, "..", "lib", "augusos")), "/usr/local/lib/augusos"):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import remote_engine as re_  # noqa: E402
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk  # noqa: E402
+except Exception as exc:  # noqa: BLE001
+    print("augus-remote-gui 需要 GTK3：%s" % exc, file=sys.stderr)
+    raise SystemExit(1)
+
+APP_TITLE = "📱 Augus RemoteDesk"
+VERSION = re_.AUGUS_VERSION
+
+CSS = b"""
+window.remote { background-image: linear-gradient(155deg, rgba(15, 18, 34, 0.97), rgba(8, 10, 20, 0.97)); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
+.title { font-size: 28px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.66); }
+.chip { background-image: linear-gradient(135deg, rgba(10,132,255,0.34), rgba(100,210,255,0.18)); border: 1px solid rgba(100,210,255,0.42); border-radius: 999px; padding: 6px 13px; color: #D8F1FF; font-size: 12px; font-weight: 700; }
+.chip.off { background-color: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.18); color: rgba(235,235,245,0.75); }
+.card { background-image: linear-gradient(160deg, rgba(255,255,255,0.10), rgba(255,255,255,0.035) 55%, rgba(10,132,255,0.05)); border: 1px solid rgba(255,255,255,0.14); border-radius: 20px; padding: 18px; box-shadow: 0 10px 28px rgba(0,0,0,0.18); }
+.section-title { font-size: 17px; font-weight: 800; color: #FFFFFF; }
+.status-line { font-size: 15px; font-weight: 700; color: #FFFFFF; }
+.body { font-size: 13px; color: rgba(232,238,250,0.88); }
+.hint { font-size: 12px; color: rgba(232,238,250,0.58); }
+.msg { font-size: 13px; color: #9FD8FF; }
+.err { font-size: 13px; color: #FF8A80; }
+.mono { font-family: "JetBrains Mono", "Hack", "DejaVu Sans Mono", monospace; font-size: 12px; color: #CFE8FF; }
+button.pill { background-color: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; padding: 8px 14px; color: #F5F5F7; font-size: 13px; font-weight: 600; }
+button.pill:hover { background-color: rgba(10,132,255,0.32); border-color: rgba(100,210,255,0.7); }
+button.pill.primary { background-color: #0A84FF; border-color: #0A84FF; }
+button.pill.primary:hover { background-color: #3399FF; }
+button.pill.active { background-color: rgba(10,132,255,0.55); border-color: #64D2FF; }
+button.pill.danger { background-color: rgba(255,69,58,0.28); border-color: rgba(255,105,97,0.6); }
+button.pill:disabled { background-color: rgba(255,255,255,0.035); border-color: rgba(255,255,255,0.06); color: rgba(235,235,245,0.28); }
+"""
+
+
+def _first_line(text, limit=220):
+    s = (text or "").strip().splitlines()
+    line = s[0] if s else ""
+    return line if len(line) <= limit else line[:limit - 1] + "…"
+
+
+class RemoteDeskWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title=APP_TITLE)
+        self.set_wmclass("augus-remote-gui", "AugusOS-RemoteDesk")
+        self.get_style_context().add_class("remote")
+        self.set_default_size(980, 840)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+
+        self.show_pwd = False
+        self.st = {}
+        self._last_diag = "点击「🩺 环境自检」检查 ffmpeg / X11 / 输入注入 / 剪贴板 / 防火墙 / 模式。"
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(outer, "set_margin_" + side)(20)
+        self.add(outer)
+
+        # ---------- 标题栏 ----------
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t = Gtk.Label(label="📱 Augus RemoteDesk", xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label="Augus OS 27 January · %s · 手机 / 平板 / iOS 浏览器远程控制这台 Linux 桌面" % VERSION, xalign=0)
+        s.get_style_context().add_class("subtitle")
+        col.pack_start(t, False, False, 0)
+        col.pack_start(s, False, False, 0)
+        head.pack_start(col, True, True, 0)
+        self.btn_refresh = Gtk.Button()
+        self.btn_refresh.set_label("🔄 刷新")
+        self.btn_refresh.get_style_context().add_class("pill")
+        self.btn_refresh.connect("clicked", lambda *_: self.refresh())
+        head.pack_end(self.btn_refresh, False, False, 0)
+        self.lbl_chip = Gtk.Label(label="○ 未运行")
+        self.lbl_chip.get_style_context().add_class("chip")
+        self.lbl_chip.set_valign(Gtk.Align.CENTER)
+        head.pack_end(self.lbl_chip, False, False, 0)
+        outer.pack_start(head, False, False, 0)
+
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        sw.add(self.content)
+        outer.pack_start(sw, True, True, 0)
+
+        # ---------- 1. 状态与访问 ----------
+        card = self._card("📡 连接与访问")
+        self.lbl_status = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_status.get_style_context().add_class("status-line")
+        card.pack_start(self.lbl_status, False, False, 0)
+        self.lbl_urls = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_urls.get_style_context().add_class("mono")
+        card.pack_start(self.lbl_urls, False, False, 0)
+        self.lbl_password = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_password.get_style_context().add_class("body")
+        card.pack_start(self.lbl_password, False, False, 0)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_toggle = self._pill("▶ 启动远程桌面", self.on_toggle, primary=True)
+        self.btn_pwd = self._pill("👁 显示密码", self.on_password_toggle)
+        self.btn_copy = self._pill("🔗 复制扫码链接", self.on_copy)
+        self.btn_qr = self._pill("📷 显示二维码", self.on_qr)
+        for b in (self.btn_toggle, self.btn_pwd, self.btn_copy, self.btn_qr):
+            row.pack_start(b, True, True, 0)
+        card.pack_start(row, False, False, 0)
+        h = Gtk.Label(label="首次启动会自动生成自签 HTTPS/WSS 证书，并在 ufw 启用时只放行 RemoteDesk 的 TCP 端口；"
+                            "手机浏览器首次打开自签证书会提示不安全，选择「高级 → 继续访问」即可。"
+                            "二维码含约 10 分钟内有效的临时配对凭证，请勿截图分享给他人。", xalign=0, wrap=True)
+        h.get_style_context().add_class("hint")
+        card.pack_start(h, False, False, 0)
+
+        # ---------- 2. 安全与控制 ----------
+        card2 = self._card("🛡 安全 · 控制 · 集成")
+        self.lbl_security = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_security.get_style_context().add_class("body")
+        card2.pack_start(self.lbl_security, False, False, 0)
+        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_allow = self._pill("🖱 允许远程操作", lambda *_: self.on_control("on"))
+        self.btn_readonly = self._pill("👁 只读查看", lambda *_: self.on_control("off"))
+        self.btn_tls = self._pill("🔐 切换 HTTPS", lambda *_: self.on_tls())
+        self.btn_auto = self._pill("🔄 登录自启", lambda *_: self.on_auto())
+        for b in (self.btn_allow, self.btn_readonly, self.btn_tls, self.btn_auto):
+            row2.pack_start(b, True, True, 0)
+        card2.pack_start(row2, False, False, 0)
+        row3 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_fw = self._pill("🛡 放行防火墙端口", lambda *_: self.on_firewall())
+        self.btn_doctor = self._pill("🩺 环境自检", lambda *_: self.on_doctor())
+        self.btn_stop2 = self._pill("🧷 重置远程密码", lambda *_: self.on_new_password())
+        row3.pack_start(self.btn_fw, True, True, 0)
+        row3.pack_start(self.btn_doctor, True, True, 0)
+        row3.pack_start(self.btn_stop2, True, True, 0)
+        card2.pack_start(row3, False, False, 0)
+        h2 = Gtk.Label(label="只读查看：服务端丢弃鼠标、键盘、触摸输入，手机端只能看画面；远程读取电脑剪贴板仍可用。"
+                             "重置密码会让所有旧设备登录立即失效（包括保存的 Cookie）。", xalign=0, wrap=True)
+        h2.get_style_context().add_class("hint")
+        card2.pack_start(h2, False, False, 0)
+
+        # ---------- 3. 系统模式与自检 ----------
+        card3 = self._card("🧭 系统模式 · 运行环境")
+        self.lbl_mode = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_mode.get_style_context().add_class("body")
+        card3.pack_start(self.lbl_mode, False, False, 0)
+        self.lbl_diag = Gtk.Label(label=self._last_diag, xalign=0, wrap=True)
+        self.lbl_diag.get_style_context().add_class("hint")
+        card3.pack_start(self.lbl_diag, False, False, 0)
+
+        # ---------- 底部消息 ----------
+        self.msg = Gtk.Label(label="就绪。所有按钮都调用真实 RemoteDesk 服务与系统配置，不伪造状态。", xalign=0, wrap=True)
+        self.msg.get_style_context().add_class("msg")
+        outer.pack_end(self.msg, False, False, 0)
+
+        self.refresh()
+
+    # ------------------------------------------------------------ helpers
+    def _card(self, title):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.get_style_context().add_class("card")
+        t = Gtk.Label(label=title, xalign=0)
+        t.get_style_context().add_class("section-title")
+        card.pack_start(t, False, False, 0)
+        self.content.pack_start(card, False, False, 0)
+        return card
+
+    def _pill(self, label, cb, primary=False):
+        b = Gtk.Button()
+        b.set_label(label)
+        b.get_style_context().add_class("pill")
+        if primary:
+            b.get_style_context().add_class("primary")
+        b.connect("clicked", cb)
+        return b
+
+    def _set_msg(self, text, error=False):
+        self.msg.set_text(("❌ " if error else "") + str(text or ""))
+
+    def _set_active(self, btn, active):
+        ctx = btn.get_style_context()
+        if active:
+            ctx.add_class("active")
+        else:
+            ctx.remove_class("active")
+
+    # ------------------------------------------------------------ refresh
+    def refresh(self):
+        try:
+            st = re_.status()
+        except Exception as exc:  # noqa: BLE001
+            self.st = {"ok": False, "error": str(exc)}
+            self.lbl_status.set_text("✗ 状态读取失败：%s" % exc)
+            self.lbl_chip.set_text("✗ 不可用")
+            self.lbl_urls.set_text("")
+            self.lbl_password.set_text("")
+            self.lbl_security.set_text("")
+            self.lbl_mode.set_text("")
+            return False
+        self.st = st
+        if not st.get("ok"):
+            self.lbl_status.set_text("✗ RemoteDesk 运行时不可用：%s" % st.get("error", "未知错误"))
+            self.lbl_chip.set_text("✗ 不可用")
+            self.lbl_urls.set_text("")
+            self.lbl_password.set_text("")
+            self.lbl_security.set_text("")
+            self.lbl_mode.set_text("")
+            return False
+
+        running = bool(st.get("running"))
+        chip_ctx = self.lbl_chip.get_style_context()
+        if running:
+            self.lbl_chip.set_text("● 运行中")
+            chip_ctx.remove_class("off")
+            self.lbl_status.set_text("● 服务运行中  ·  PID %s  ·  TCP %s  ·  %s" % (
+                st.get("pid"), st.get("port"), st.get("scheme", "").upper()))
+            self.btn_toggle.set_label("■ 停止远程桌面")
+            self.btn_toggle.get_style_context().add_class("danger")
+        else:
+            self.lbl_chip.set_text("○ 未运行")
+            chip_ctx.add_class("off")
+            if st.get("port_busy"):
+                self.lbl_status.set_text("✗ 端口 %s 被其他程序占用，无法启动" % st.get("port"))
+            else:
+                self.lbl_status.set_text("○ 服务未运行  ·  点击「▶ 启动远程桌面」一键启用")
+            self.btn_toggle.set_label("▶ 启动远程桌面")
+            self.btn_toggle.get_style_context().remove_class("danger")
+
+        addrs = st.get("addresses") or {}
+        lines = []
+        if addrs.get("ipv6"):
+            lines.append("[公网 IPv6 · 手机用流量也能直连]")
+            for a in addrs["ipv6"]:
+                lines.append("  %s  (%s · %s)" % (a.get("url"), a.get("iface", ""), a.get("note", "")))
+        if addrs.get("ipv4"):
+            lines.append("[局域网 IPv4 · 同一 Wi-Fi]")
+            for a in addrs["ipv4"]:
+                lines.append("  %s  (%s)" % (a.get("url"), a.get("iface", "")))
+        if not lines:
+            lines.append("（未发现局域网/公网地址：可能未联网或只有本机回环）")
+        lines.append("[本机] %s" % addrs.get("local", ""))
+        if st.get("pair_url"):
+            lines.append("[扫码直达] %s" % st.get("pair_url"))
+        self.lbl_urls.set_text("\n".join(lines))
+
+        pwd = str(st.get("password") or "")
+        if self.show_pwd:
+            self.lbl_password.set_text("🔑 控制密码：%s    （修改请点下方「重置远程密码」）" % (pwd or "尚未生成"))
+            self.btn_pwd.set_label("🙈 隐藏密码")
+        else:
+            self.lbl_password.set_text("🔑 控制密码：%s    （点击「显示密码」查看）" % ("•" * max(6, min(len(pwd), 14)) if pwd else "尚未生成"))
+            self.btn_pwd.set_label("👁 显示密码")
+
+        fw = st.get("firewall") or {}
+        auto = bool(st.get("autostart"))
+        allow = bool(st.get("allow_input"))
+        tls_on = bool(st.get("tls_enabled"))
+        sec = [
+            "🔐 HTTPS/WSS：%s" % ("已启用（自签证书）" if tls_on else "未启用（HTTP 明文）"),
+            "🖱 远程控制：%s" % ("允许操作（手机端可点击与输入）" if allow else "🔒 只读查看（服务端已丢弃输入）"),
+            "🛡 防火墙：%s" % fw.get("detail", "未知"),
+            "🔄 登录自启：%s" % ("已开启（仅图形会话；Server 模式自动跳过）" if auto else "未开启"),
+            "⚙️ 集成策略：首次自动 HTTPS=%s ｜ 自动放行 ufw=%s ｜ 策略文件 %s" % (
+                "开" if (st.get("policy") or {}).get("auto_tls") else "关",
+                "开" if (st.get("policy") or {}).get("auto_firewall") else "关",
+                st.get("policy_path", "/etc/augusos/remote.conf")),
+        ]
+        self.lbl_security.set_text("\n".join(sec))
+        self.btn_tls.set_label("🔐 关闭 HTTPS" if tls_on else "🔐 启用 HTTPS")
+        self._set_active(self.btn_allow, allow)
+        self._set_active(self.btn_readonly, not allow)
+        self._set_active(self.btn_tls, tls_on)
+        self.btn_auto.set_label("🔄 登录自启：开" if auto else "🔄 登录自启：关")
+        self._set_active(self.btn_auto, auto)
+        if not fw.get("installed"):
+            self.btn_fw.set_label("🛡 防火墙：未安装")
+            self.btn_fw.set_sensitive(False)
+        elif fw.get("active") is False:
+            self.btn_fw.set_label("🛡 防火墙：未启用")
+            self.btn_fw.set_sensitive(False)
+        elif fw.get("allowed"):
+            self.btn_fw.set_label("🛡 已放行端口（点击移除）")
+            self.btn_fw.set_sensitive(True)
+        else:
+            self.btn_fw.set_label("🛡 放行防火墙端口")
+            self.btn_fw.set_sensitive(True)
+
+        mode = st.get("mode") or {}
+        deps = st.get("dependencies") or {}
+        mtxt = "🧭 当前系统模式：%s\n🖥️ 运行环境：ffmpeg %s ｜ X11 %s ｜ 输入注入 %s ｜ 剪贴板 %s ｜ 二维码 %s" % (
+            mode.get("label", mode.get("current", "?")),
+            "✓ " + deps.get("ffmpeg_version", "") if deps.get("ffmpeg") else "✗ 未安装",
+            deps.get("x11_display") or "✗ 无 DISPLAY",
+            "✓" if (deps.get("python_xlib") or deps.get("xdotool")) else "✗ 未安装 python3-xlib / xdotool",
+            "✓" if deps.get("xclip") else "✗ 未安装 xclip",
+            "✓" if (deps.get("qrencode") or deps.get("qrcode_module")) else "✗ 未安装 qrencode")
+        if mode.get("server_mode"):
+            mtxt += "\n⚠️ Server 纯命令行模式：没有图形会话，RemoteDesk 无法抓屏；请先 `sudo augus mode work` 返回桌面。"
+        if mode.get("root_mode") and running:
+            mtxt += "\n⚠️ Root 无护栏模式 + 远程桌面运行中：请确认使用 HTTPS、强密码；不需要操作时切到只读或停止服务。"
+        self.lbl_mode.set_text(mtxt)
+        return True
+
+    # ------------------------------------------------------------ helpers for clipboard/qr
+    def _copy_to_clipboard(self, text):
+        try:
+            clip = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+            clip.set_text(text, -1)
+            clip.store()
+            return True
+        except Exception:  # noqa: BLE001
+            pass
+        xclip = shutil.which("xclip")
+        if xclip:
+            try:
+                subprocess.run([xclip, "-selection", "clipboard"], input=text, text=True, timeout=4,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            except Exception:  # noqa: BLE001
+                pass
+        return False
+
+    # ------------------------------------------------------------ actions
+    def on_toggle(self, *_):
+        st = self.st or {}
+        if st.get("running"):
+            res = re_.stop()
+            if res.get("ok"):
+                self._set_msg("■ 已停止 Augus RemoteDesk。（%s）" % _first_line(res.get("output", ""), 120))
+            else:
+                self._set_msg("停止失败：%s" % _first_line(res.get("error") or res.get("output"), 200), error=True)
+        else:
+            res = re_.start()
+            if res.get("ok"):
+                msgs = [x.get("message", "") for x in (res.get("steps") or []) if x.get("message")]
+                self._set_msg("▶ 已启动。" + (" ｜ ".join(msgs) if msgs else " 打开手机浏览器扫码或输入地址即可。"))
+            else:
+                msgs = [x.get("message", "") for x in (res.get("steps") or []) if x.get("message") and not x.get("ok")]
+                self._set_msg("启动失败：%s" % _first_line("；".join(msgs) or res.get("error") or res.get("output") or "未知错误", 240), error=True)
+        self.refresh()
+
+    def on_password_toggle(self, *_):
+        self.show_pwd = not self.show_pwd
+        self.refresh()
+
+    def on_copy(self, *_):
+        st = self.st or {}
+        url = st.get("pair_url") or (st.get("addresses") or {}).get("primary") or ""
+        if not url:
+            self._set_msg("没有可复制的地址：请先启动或检查网络。", error=True)
+            return
+        if self._copy_to_clipboard(url):
+            self._set_msg("🔗 已复制访问链接（含临时配对凭证）到剪贴板。")
+        else:
+            self._set_msg("无法写入剪贴板；请手动复制下方地址：%s" % url, error=True)
+
+    def on_qr(self, *_):
+        st = self.st or {}
+        if not st.get("ok"):
+            self._set_msg("RemoteDesk 不可用，无法生成二维码。", error=True)
+            return
+        url = st.get("pair_url") or ""
+        png = re_.make_qr_png(url) if url else ""
+        try:
+            dlg = Gtk.Dialog(title="📷 扫码直达 · Augus RemoteDesk")
+            dlg.set_default_size(380, 480)
+            dlg.set_transient_for(self)
+            dlg.set_modal(True)
+            area = dlg.get_content_area()
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            for side in ("top", "bottom", "start", "end"):
+                getattr(box, "set_margin_" + side)(16)
+            if png:
+                img = Gtk.Image.new_from_file(png)
+                img.set_pixel_size(300)
+                box.pack_start(img, False, False, 0)
+            else:
+                box.pack_start(Gtk.Label(label="（未安装 qrencode，请手动复制链接）", xalign=0, wrap=True), False, False, 0)
+            box.pack_start(Gtk.Label(label="用手机浏览器扫码（临时配对凭证约 10 分钟内有效，可重复扫至时段过期；请勿截图分享给他人）", xalign=0, wrap=True), False, False, 0)
+            lk = Gtk.Label(label=url, xalign=0, wrap=True)
+            lk.get_style_context().add_class("mono")
+            box.pack_start(lk, False, False, 0)
+            close = Gtk.Button(label="关闭")
+            close.connect("clicked", lambda *_: dlg.destroy())
+            box.pack_start(close, False, False, 0)
+            area.pack_start(box, True, True, 0)
+            dlg.show_all()
+            self._set_msg("📷 已打开二维码窗口。")
+        except Exception as exc:  # noqa: BLE001
+            self._set_msg("二维码窗口不可用（%s）；链接：%s" % (exc, url), error=True)
+
+    def on_control(self, action):
+        res = re_.set_control(action)
+        if res.get("ok"):
+            self._set_msg(("👁 已切换为只读查看（服务端丢弃输入）。" if action == "off"
+                           else "🖱 已允许远程操作（手机端可控制电脑）。") if action != "status"
+                          else _first_line(res.get("output", ""), 160))
+        else:
+            self._set_msg("切换失败：%s" % _first_line(res.get("error") or res.get("output"), 200), error=True)
+        self.refresh()
+
+    def on_tls(self):
+        st = self.st or {}
+        action = "disable" if st.get("tls_enabled") else "enable"
+        res = re_.set_tls(action)
+        if res.get("ok"):
+            self._set_msg("🔐 已%s HTTPS/WSS%s" % (
+                "关闭" if action == "disable" else "启用",
+                "；运行中的服务已自动重启" if st.get("running") else "；下次启动生效"))
+        else:
+            self._set_msg("HTTPS 切换失败：%s" % _first_line(res.get("error") or res.get("output"), 200), error=True)
+        self.refresh()
+
+    def on_auto(self):
+        st = self.st or {}
+        want = not bool(st.get("autostart"))
+        res = re_.set_autostart(want)
+        self._set_msg(("✓ " if res.get("ok") else "✗ ") + res.get("message", ""), error=not res.get("ok"))
+        self.refresh()
+
+    def on_firewall(self):
+        st = self.st or {}
+        fw = st.get("firewall") or {}
+        if fw.get("allowed"):
+            res = re_.firewall_remove()
+        else:
+            res = re_.firewall_allow()
+        self._set_msg(("✓ " if res.get("ok") else "✗ ") + res.get("message", ""), error=not res.get("ok"))
+        self.refresh()
+
+    def on_new_password(self, *_):
+        res = re_.change_password(None)
+        if res.get("ok"):
+            out = res.get("output") or ""
+            self.show_pwd = True
+            self._set_msg("🔑 已生成新的随机密码并写入配置" + ("；运行中的服务重启后使用新密码" if "重启" in out else "") + "。所有旧设备登录将失效。")
+        else:
+            self._set_msg("重置密码失败：%s" % _first_line(res.get("error") or res.get("output"), 200), error=True)
+        self.refresh()
+
+    def on_doctor(self, *_):
+        try:
+            items = re_.doctor()
+        except Exception as exc:  # noqa: BLE001
+            self._set_msg("环境自检失败：%s" % exc, error=True)
+            return
+        lines = []
+        bad = 0
+        for it in items:
+            ok = it.get("ok")
+            if ok is True:
+                mark = "✓"
+            elif ok is False:
+                mark = "✗"
+                bad += 1
+            else:
+                mark = "!"
+            lines.append("%s %s：%s" % (mark, it.get("title", ""), it.get("detail", "")))
+        self._last_diag = "\n".join(lines[:22])
+        self.lbl_diag.set_text(self._last_diag)
+        self._set_msg("🩺 环境自检完成：%d 项正常，%d 项异常。" % (len(items) - bad - sum(1 for x in items if x.get("ok") is None), bad),
+                      error=bad > 0)
+
+
+def main():
+    win = RemoteDeskWindow()
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=📱 Augus RemoteDesk
+Comment=远程桌面：手机/平板浏览器控制电脑（HTTPS、扫码登录、只读锁定）
+Exec=/usr/local/bin/augus-remote-gui
+Icon=augusos
+Terminal=false
+StartupNotify=true
+Type=Application
+X-PlankItem=true

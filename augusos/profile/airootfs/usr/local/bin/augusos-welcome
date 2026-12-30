@@ -103,7 +103,7 @@ class WelcomeWindow(Gtk.Window):
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         title = Gtk.Label(label="👋 Augus OS 27 January", xalign=0)
         title.get_style_context().add_class("hero-title")
-        sub = Gtk.Label(label=f"{VERSION} · ❄️ 冰封窗口 · ⚡ 异构调度 · 🗣️ 中文语令 · 🧬 Breathe 自适应 · 液态玻璃桌面", xalign=0)
+        sub = Gtk.Label(label=f"{VERSION} · ❄️ 冰封窗口 · ⚡ 异构调度 · 🗣️ 中文语令 · 🧬 Breathe 自适应 · 📱 RemoteDesk 远程桌面 · 液态玻璃桌面", xalign=0)
         sub.get_style_context().add_class("hero-sub")
         badge = Gtk.Label(label="基于 Ubuntu 22.04 LTS · Xfce + Liquid Glass")
         badge.get_style_context().add_class("badge")
@@ -127,7 +127,7 @@ class WelcomeWindow(Gtk.Window):
              ["/usr/local/bin/augus-hub"]),
             ("preferences-desktop-theme", "🎨 切换外观", "晨曦 / 晴昼 / 暮光 / 深夜 液态玻璃",
              ["/usr/local/bin/augusos-theme-toggle"]),
-            ("augusos", "⚙️ Augus 设置", "统一设置：外观、性能、五模式、AI、区域、语令、开源",
+            ("augusos", "⚙️ Augus 设置", "统一设置：外观、性能、五模式、AI、区域、RemoteDesk、语令、开源",
              ["/usr/local/bin/augus-settings"]),
             ("augusos", "❄️ Augus Frost", "冰封窗口到磁盘，灰色占位点击解冻；无 swap 仅暂停",
              ["/usr/local/bin/augus-frost-gui"]),
@@ -137,9 +137,11 @@ class WelcomeWindow(Gtk.Window):
              ["/usr/local/bin/augus-lingo-gui"]),
             ("augusos-region", "🌍 区域模拟", "本机时区/语言/定位 API 模拟；可选真实出口（需外部节点）",
              ["/usr/local/bin/augus-region-gui"]),
+            ("augusos", "📱 Augus RemoteDesk", "手机/平板浏览器远程控制电脑：HTTPS、扫码自动登录、只读锁定、剪贴板读取",
+             ["/usr/local/bin/augus-remote-gui"]),
             ("augusos-shortcuts", "🧩 快捷指令", "19 种动作块、变量、嵌套与全局快捷键",
              ["/usr/local/bin/augus-shortcuts-gui"]),
-            ("augusos-quickuse", "⌨️ 快速使用", "Windows / macOS 键位方案与 19 个快速动作",
+            ("augusos-quickuse", "⌨️ 快速使用", "Windows / macOS 键位方案与 23 个快速动作（含远程桌面）",
              ["/usr/local/bin/augus-quickuse-gui"]),
             ("system-software-update", "🔄 系统更新", "检查并安装最新安全更新",
              ["xfce4-terminal", "--hold", "-e", "bash -c 'sudo apt update && sudo apt full-upgrade -y'"]),

@@ -1,0 +1,847 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>RemoteDesk 远程控制 · Linux</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+:root{
+  --bg:#0b1220; --bg2:#111a2e; --card:rgba(255,255,255,.06); --line:rgba(255,255,255,.10);
+  --txt:#e8eefc; --muted:#8ea0c0; --accent:#2563eb; --accent2:#06b6d4; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444;
+  --bar:58px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+  overscroll-behavior:none;overflow:hidden}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+input,textarea,select{font:inherit;color:var(--txt)}
+.hidden{display:none!important}
+.screen{position:fixed;inset:0}
+
+/* ---------- 登录页 ---------- */
+.login{display:flex;align-items:center;justify-content:center;padding:24px;
+  background:radial-gradient(1200px 700px at 15% -10%,#17336e 0%,transparent 60%),
+             radial-gradient(900px 600px at 110% 110%,#0e4a5c 0%,transparent 55%),var(--bg)}
+.login-card{width:min(420px,100%);background:rgba(17,26,46,.86);border:1px solid var(--line);border-radius:22px;
+  padding:28px 24px 24px;box-shadow:0 30px 80px rgba(0,0,0,.45);backdrop-filter:blur(10px)}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.brand img{width:46px;height:46px;border-radius:12px;box-shadow:0 8px 24px rgba(37,99,235,.45)}
+.brand h1{font-size:21px;margin:0;letter-spacing:.3px}
+.brand small{display:block;color:var(--muted);font-size:12px;font-weight:400;margin-top:2px}
+.login p.sub{color:var(--muted);font-size:13px;line-height:1.6;margin:10px 0 18px}
+.field{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.07);border:1px solid var(--line);
+  border-radius:14px;padding:0 12px;margin-bottom:12px}
+.field input{flex:1;min-width:0;background:transparent;border:0;outline:none;padding:14px 4px;font-size:16px}
+.field button{padding:8px 6px;color:var(--muted);font-size:13px}
+.btn-primary{width:100%;padding:14px;border-radius:14px;font-size:16px;font-weight:700;color:#fff;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));box-shadow:0 10px 26px rgba(37,99,235,.35)}
+.btn-primary:disabled{opacity:.55}
+.login .err{min-height:20px;color:var(--warn);font-size:13px;margin:10px 2px 0}
+.login .hint{color:var(--muted);font-size:12px;line-height:1.7;margin-top:12px}
+.login .hint code{background:rgba(255,255,255,.08);padding:1px 6px;border-radius:6px;color:#cfe1ff}
+
+/* ---------- 主界面 ---------- */
+.app{display:flex;flex-direction:column;background:#000}
+#topbar{position:relative;z-index:20;padding:calc(6px + env(safe-area-inset-top)) 10px 6px;
+  background:linear-gradient(180deg,rgba(11,18,32,.96),rgba(11,18,32,.72));border-bottom:1px solid var(--line)}
+#topbar .row1{display:flex;align-items:center;gap:8px;height:32px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--warn);flex:none;box-shadow:0 0 0 3px rgba(245,158,11,.18)}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 3px rgba(34,197,94,.18)}
+.dot.bad{background:var(--bad);box-shadow:0 0 0 3px rgba(239,68,68,.18)}
+#topbar .title{font-weight:700;font-size:15px;letter-spacing:.2px;white-space:nowrap}
+#topbar .spacer{flex:1}
+.tbtn{padding:6px 10px;border-radius:9px;background:var(--card);border:1px solid var(--line);font-size:12px;white-space:nowrap}
+.tbtn:active{background:rgba(255,255,255,.14)}
+#statLine{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;height:15px;line-height:15px;font-variant-numeric:tabular-nums}
+
+#stage{position:relative;flex:1;min-height:0;background:#000;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
+#cv{position:absolute;left:0;top:0;display:block;image-rendering:auto}
+#wait{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--muted);font-size:13px;pointer-events:none}
+.spinner{width:30px;height:30px;border-radius:50%;border:3px solid rgba(255,255,255,.15);border-top-color:var(--accent2);animation:spin 0.9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#modeBadge{position:absolute;left:10px;top:8px;font-size:11px;padding:3px 8px;border-radius:999px;background:rgba(0,0,0,.55);color:#bcd0f5;border:1px solid var(--line);pointer-events:none}
+.lockbadge{font-size:11px;padding:3px 7px;border-radius:999px;background:rgba(245,158,11,.16);color:#fcd34d;border:1px solid rgba(245,158,11,.35);white-space:nowrap}
+
+/* 底部鼠标操作栏 */
+#mousebar{position:relative;z-index:20;display:flex;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));
+  background:linear-gradient(0deg,rgba(11,18,32,.98),rgba(11,18,32,.82));border-top:1px solid var(--line)}
+#mousebar button{flex:1;min-height:44px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:13px;font-weight:600;white-space:nowrap}
+#mousebar button:active{background:rgba(255,255,255,.16)}
+#mousebar button.on{background:rgba(37,99,235,.85);border-color:rgba(120,170,255,.7);color:#fff}
+#mousebar button.warn.on{background:rgba(245,158,11,.9);border-color:#fcd34d}
+
+/* 面板（键盘 / 设置） */
+.panel{position:absolute;left:0;right:0;bottom:0;z-index:40;background:rgba(15,23,42,.97);border-top:1px solid var(--line);
+  border-radius:18px 18px 0 0;padding:12px 12px calc(12px + env(safe-area-inset-bottom));box-shadow:0 -20px 60px rgba(0,0,0,.5);
+  max-height:72%;overflow:auto;animation:up .16s ease-out}
+@keyframes up{from{transform:translateY(24px);opacity:.4}to{transform:none;opacity:1}}
+.panel h3{margin:0 0 10px;font-size:14px;display:flex;align-items:center;gap:8px}
+.panel h3 .spacer{flex:1}
+.panel h3 button{font-size:12px;padding:5px 10px;border-radius:8px;background:var(--card);border:1px solid var(--line)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chips button{padding:8px 11px;border-radius:9px;background:var(--card);border:1px solid var(--line);font-size:13px;min-width:44px;text-align:center}
+.chips button:active{background:rgba(37,99,235,.8)}
+.textbox{display:flex;gap:8px;align-items:stretch}
+.textbox textarea{flex:1;min-height:46px;max-height:110px;resize:none;border-radius:11px;border:1px solid var(--line);
+  background:rgba(255,255,255,.06);padding:10px;outline:none;font-size:15px}
+.textbox button{padding:0 16px;border-radius:11px;font-weight:700;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;white-space:nowrap}
+
+.setrow{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.setrow:last-child{border-bottom:0}
+.setrow .lab{width:74px;flex:none;font-size:13px;color:var(--muted)}
+.setrow .grow{flex:1;min-width:0}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{padding:7px 11px;border-radius:9px;background:var(--card);border:1px solid var(--line);font-size:12.5px}
+.seg button.on{background:rgba(37,99,235,.9);border-color:rgba(120,170,255,.75);color:#fff;font-weight:700}
+.setrow select{width:100%;padding:9px 10px;border-radius:10px;background:#16213a;border:1px solid var(--line);outline:none}
+input[type=range]{width:100%;accent-color:var(--accent2)}
+.val{width:44px;text-align:right;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.setnote{font-size:11.5px;color:var(--muted);line-height:1.6;margin-top:6px}
+
+#toast{position:absolute;left:50%;bottom:110px;transform:translateX(-50%) translateY(10px);z-index:60;opacity:0;
+  background:rgba(15,23,42,.95);border:1px solid var(--line);padding:9px 14px;border-radius:999px;font-size:13px;
+  transition:all .2s;pointer-events:none;max-width:86%;text-align:center}
+#toast.show{opacity:1;transform:translateX(-50%)}
+</style>
+</head>
+<body>
+
+<!-- 登录 -->
+<div id="login" class="screen login">
+  <div class="login-card">
+    <div class="brand">
+      <img src="/icon.svg" alt="">
+      <div><h1>RemoteDesk</h1><small>远程控制这台 Linux 电脑</small></div>
+    </div>
+    <p class="sub">输入电脑上显示的控制密码即可连接。手机与电脑在同一 Wi-Fi 可用局域网地址；外网请用公网 IPv4 / IPv6 地址。</p>
+    <div class="field">
+      <input id="pwd" type="password" inputmode="text" autocomplete="current-password" placeholder="控制密码" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button id="togglePwd" type="button">显示</button>
+    </div>
+    <button id="loginBtn" class="btn-primary">连接电脑</button>
+    <div id="loginErr" class="err"></div>
+    <div class="hint">密码在电脑上运行 <code>remotedesk url</code> 或 <code>remotedesk status</code> 可查看；也可以看配置文件 <code>~/.config/remotedesk/config.json</code>。</div>
+  </div>
+</div>
+
+<!-- 主界面 -->
+<div id="app" class="screen app hidden">
+  <header id="topbar">
+    <div class="row1">
+      <span id="dot" class="dot"></span>
+      <span class="title">RemoteDesk</span>
+      <span id="modeLabel" style="font-size:11px;color:var(--muted)"></span>
+      <span id="lockBadge" class="lockbadge hidden">🔒 只读</span>
+      <span class="spacer"></span>
+      <button id="btnFull" class="tbtn">全屏</button>
+      <button id="btnKbdTop" class="tbtn">键盘</button>
+      <button id="btnSetTop" class="tbtn">设置</button>
+      <button id="btnExit" class="tbtn">断开</button>
+    </div>
+    <div id="statLine">连接中…</div>
+  </header>
+
+  <main id="stage">
+    <canvas id="cv"></canvas>
+    <div id="wait"><div class="spinner"></div><div id="waitTxt">等待画面…</div></div>
+    <span id="modeBadge">直接触摸</span>
+  </main>
+
+  <div id="mousebar">
+    <button id="btnLeft" data-act="left">左键</button>
+    <button id="btnRight" data-act="right">右键</button>
+    <button id="btnDbl" data-act="dbl">双击</button>
+    <button id="btnDrag" data-act="drag" class="warn">拖拽</button>
+    <button id="btnKbd" data-act="kbd">键盘</button>
+    <button id="btnSet" data-act="set">设置</button>
+  </div>
+
+  <!-- 键盘面板 -->
+  <section id="kbdPanel" class="panel hidden">
+    <h3>⌨️ 键盘 <span class="spacer"></span><button data-close="kbdPanel">收起</button></h3>
+    <div class="chips" id="keyChips">
+      <button data-key="Escape">Esc</button>
+      <button data-key="Tab">Tab</button>
+      <button data-key="Return">Enter</button>
+      <button data-key="BackSpace">⌫</button>
+      <button data-key="Delete">Del</button>
+      <button data-key="Up">↑</button>
+      <button data-key="Down">↓</button>
+      <button data-key="Left">←</button>
+      <button data-key="Right">→</button>
+      <button data-key="Home">Home</button>
+      <button data-key="End">End</button>
+      <button data-key="Page_Up">PgUp</button>
+      <button data-key="Page_Down">PgDn</button>
+      <button data-key="F5">F5</button>
+      <button data-key="F11">F11</button>
+      <button data-key="Print">PrtSc</button>
+      <button data-hotkey="ctrl+c">复制</button>
+      <button data-hotkey="ctrl+v">粘贴</button>
+      <button data-hotkey="ctrl+x">剪切</button>
+      <button data-hotkey="ctrl+z">撤销</button>
+      <button data-hotkey="ctrl+a">全选</button>
+      <button data-hotkey="ctrl+s">保存</button>
+      <button data-hotkey="alt+Tab">Alt+Tab</button>
+      <button data-hotkey="alt+F4">Alt+F4</button>
+      <button data-hotkey="super+d">显示桌面</button>
+      <button data-hotkey="super+r">运行</button>
+      <button data-hotkey="super+l">锁屏</button>
+      <button data-key="Super_L">Super</button>
+    </div>
+    <div class="textbox">
+      <textarea id="txtIn" placeholder="输入中文/长文本/密码，然后点「发送」直接键入到电脑" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <button id="btnSendText">发送</button>
+    </div>
+    <div class="chips" style="margin-top:8px;margin-bottom:0"><button id="btnGetClip" type="button">📋 读取电脑剪贴板</button></div>
+    <div class="setnote">中文/emoji 通过临时重映射 Unicode keysym 键入，GTK/Qt/浏览器等常规应用可正常接收。读取电脑剪贴板需要电脑安装 xclip 或 xsel（Wayland 用 wl-clipboard），文字会放入上方输入框。</div>
+  </section>
+
+  <!-- 设置面板 -->
+  <section id="settings" class="panel hidden">
+    <h3>⚙️ 设置 <span class="spacer"></span><button data-close="settings">完成</button></h3>
+    <div class="setrow">
+      <span class="lab">触控模式</span>
+      <div class="grow seg" id="segMode">
+        <button data-val="direct">直接触摸</button>
+        <button data-val="trackpad">触控板</button>
+      </div>
+    </div>
+    <div class="setrow">
+      <span class="lab">清晰度</span>
+      <div class="grow seg" id="segScale">
+        <button data-val="0.35">省流</button>
+        <button data-val="0.5">均衡</button>
+        <button data-val="0.75">清晰</button>
+        <button data-val="1">原画</button>
+      </div>
+    </div>
+    <div class="setrow">
+      <span class="lab">画质</span>
+      <div class="grow"><input id="rngQ" type="range" min="30" max="95" step="1"></div>
+      <span class="val" id="valQ">65</span>
+    </div>
+    <div class="setrow">
+      <span class="lab">帧率</span>
+      <div class="grow seg" id="segFps">
+        <button data-val="5">5</button>
+        <button data-val="10">10</button>
+        <button data-val="15">15</button>
+        <button data-val="24">24</button>
+        <button data-val="30">30</button>
+        <button data-val="60">60</button>
+        <button data-val="90">90</button>
+        <button data-val="120">120</button>
+      </div>
+    </div>
+    <div class="setrow">
+      <span class="lab">滑动速度</span>
+      <div class="grow"><input id="rngSens" type="range" min="0.4" max="3" step="0.1"></div>
+      <span class="val" id="valSens">1.0×</span>
+    </div>
+    <div class="setrow">
+      <span class="lab">显示器</span>
+      <div class="grow"><select id="selMon"></select></div>
+    </div>
+    <div class="setrow">
+      <span class="lab">远程控制</span>
+      <div class="grow seg" id="segCtrl">
+        <button data-val="1">允许操作</button>
+        <button data-val="0">只读查看</button>
+      </div>
+    </div>
+    <div class="setnote" id="ctrlNote">「只读查看」会即时锁定电脑端输入：所有已连接设备都只能看画面，鼠标/键盘/点击指令会被服务端丢弃，适合演示或给孩子看屏幕。再次选择「允许操作」恢复。</div>
+    <div class="setnote" id="setNote">清晰度「原画」= 按所选显示器原生分辨率传输（4K 屏即 3840×2160）；帧率上限由电脑端采集后端决定，见下方说明。</div>
+    <div class="setnote" id="backendNote"></div>
+  </section>
+
+  <div id="toast"></div>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const stage = $("stage"), cv = $("cv"), ctx = cv.getContext("2d", { alpha: false });
+
+/* ---------------- 状态 ---------------- */
+const LS_KEY = "rd_lx_prefs_v1";
+const DEFAULTS = { view: { mon: 0, scale: 0.5, q: 65, fps: 15 }, mode: "trackpad", sens: 1.0 };
+const ST = {
+  ws: null, authed: false, manualClose: false, connecting: false,
+  view: Object.assign({}, DEFAULTS.view), mode: DEFAULTS.mode, sens: DEFAULTS.sens,
+  info: null,
+  frame: { fw: 0, fh: 0, left: 0, top: 0 },
+  pending: null, decoding: false, framesInSec: 0, fps: 0, latency: 0, srv: null,
+  lastInfo: 0, reconnectTimer: 0, pingTimer: 0, statTimer: 0, viewTimer: 0,
+  dragLock: false, allowInput: true,
+};
+function loadPrefs() {
+  try {
+    const p = JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+    if (p.view) Object.assign(ST.view, p.view);
+    if (p.mode === "direct" || p.mode === "trackpad") ST.mode = p.mode;
+    if (typeof p.sens === "number") ST.sens = Math.min(3, Math.max(0.4, p.sens));
+  } catch (e) {}
+  ST.view.mon = +ST.view.mon || 0; ST.view.scale = +ST.view.scale || 0.5;
+  ST.view.q = Math.min(95, Math.max(30, +ST.view.q || 65)); ST.view.fps = +ST.view.fps || 15;
+}
+function savePrefs() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ view: ST.view, mode: ST.mode, sens: ST.sens })); } catch (e) {}
+}
+
+/* ---------------- 小工具 ---------------- */
+let toastTimer = 0;
+function toast(msg, ms) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), ms || 1800);
+}
+function setDot(cls) { $("dot").className = "dot " + (cls || ""); }
+function send(o) {
+  const ws = ST.ws;
+  if (ws && ws.readyState === 1) { try { ws.send(JSON.stringify(o)); } catch (e) {} }
+}
+function debounce(fn, ms) {
+  let t = 0;
+  return function () { clearTimeout(t); t = setTimeout(fn, ms); };
+}
+
+/* ---------------- 登录 ---------------- */
+async function checkAuth() {
+  try {
+    const r = await fetch("/api/check", { credentials: "same-origin", cache: "no-store" });
+    return r.ok;
+  } catch (e) { return false; }
+}
+async function tryPairLogin() {
+  const m = (location.hash || "").match(/(?:^#|&)pair=([0-9a-f]{16,128})/);
+  if (!m) return false;
+  const token = m[1];
+  try { history.replaceState(null, "", location.pathname + location.search); }
+  catch (e) { try { location.hash = ""; } catch (e2) {} }
+  try {
+    const r = await fetch("/api/pair", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+    });
+    if (r.ok) { enterApp(); return true; }
+  } catch (e) {}
+  $("login").classList.remove("hidden"); $("app").classList.add("hidden");
+  $("loginErr").textContent = "二维码自动登录已过期，请重新运行 remotedesk url 获取新二维码，或直接输入密码";
+  return false;
+}
+async function doLogin() {
+  const pwd = $("pwd").value;
+  const err = $("loginErr"), btn = $("loginBtn");
+  if (!pwd) { err.textContent = "请输入密码"; return; }
+  btn.disabled = true; err.textContent = "";
+  try {
+    const r = await fetch("/api/login", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: pwd }),
+    });
+    let j = null; try { j = await r.json(); } catch (e) {}
+    if (r.ok) { enterApp(); return; }
+    err.textContent = (j && j.error) || (r.status === 401 ? "密码错误" : "登录失败（HTTP " + r.status + "）");
+  } catch (e) {
+    err.textContent = "连接失败：" + e.message;
+  } finally { btn.disabled = false; }
+}
+$("loginBtn").addEventListener("click", doLogin);
+$("pwd").addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
+$("togglePwd").addEventListener("click", () => {
+  const i = $("pwd"); i.type = i.type === "password" ? "text" : "password"; $("togglePwd").textContent = i.type === "password" ? "显示" : "隐藏";
+});
+
+function showLogin(msg) {
+  ST.manualClose = true;
+  closeWS();
+  $("app").classList.add("hidden"); $("login").classList.remove("hidden");
+  $("loginErr").textContent = msg || "";
+  setTimeout(() => { try { $("pwd").focus(); } catch (e) {} }, 120);
+}
+function enterApp() {
+  ST.manualClose = false; ST.authed = true;
+  $("login").classList.add("hidden"); $("app").classList.remove("hidden");
+  closePanels(); syncUi(); layoutCanvas(); requestWakeLock(); connectWS();
+}
+
+/* ---------------- WebSocket ---------------- */
+function closeWS() {
+  clearTimeout(ST.reconnectTimer); clearInterval(ST.pingTimer); clearInterval(ST.statTimer);
+  const ws = ST.ws; ST.ws = null;
+  if (ws) { try { ws.onclose = null; ws.onmessage = null; ws.close(); } catch (e) {} }
+  ST.connecting = false;
+}
+function connectWS() {
+  if (ST.manualClose) return;
+  closeWS();
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  let ws;
+  try { ws = new WebSocket(proto + "://" + location.host + "/"); } catch (e) { scheduleReconnect(); return; }
+  ws.binaryType = "arraybuffer";
+  ST.ws = ws; ST.connecting = true;
+  setDot(""); $("waitTxt").textContent = "连接中…";
+  $("wait").classList.remove("hidden");
+  ws.onopen = () => {
+    ST.connecting = false; setDot("ok");
+    applyView(); send({ t: "ping", ts: Date.now() });
+    clearInterval(ST.pingTimer);
+    ST.pingTimer = setInterval(() => send({ t: "ping", ts: Date.now() }), 2500);
+    clearInterval(ST.statTimer);
+    ST.statTimer = setInterval(onSecond, 1000);
+  };
+  ws.onmessage = ev => {
+    if (typeof ev.data === "string") onJson(ev.data);
+    else if (ev.data instanceof ArrayBuffer) onFrame(ev.data);
+  };
+  ws.onclose = async () => {
+    if (ST.ws !== ws) return;
+    setDot("bad"); ST.ws = null;
+    if (ST.manualClose) return;
+    const ok = await checkAuth();
+    if (!ok) { ST.authed = false; showLogin("登录已过期，请重新输入密码"); return; }
+    scheduleReconnect();
+  };
+  ws.onerror = () => {};
+}
+function scheduleReconnect() {
+  clearTimeout(ST.reconnectTimer);
+  ST.reconnectTimer = setTimeout(() => { if (!ST.manualClose && ST.authed) connectWS(); }, 1300);
+}
+function onSecond() {
+  ST.fps = ST.framesInSec; ST.framesInSec = 0;
+  updateStats();
+}
+
+/* ---------------- 消息 ---------------- */
+function onJson(text) {
+  let m; try { m = JSON.parse(text); } catch (e) { return; }
+  switch (m.t) {
+    case "info":
+      ST.info = m; ST.lastInfo = Date.now();
+      setAllowInput(m.allow_input !== false);
+      populateScreens(m);
+      const be = (m.backend || "") + (m.input ? "" : " · ⚠ 输入不可用：" + (m.input_error || ""));
+      $("backendNote").textContent = "电脑端：后端 " + (m.backend || "-") +
+        " · 协议最高 " + ((m.caps && m.caps.max_fps) || "-") + " fps · 屏幕 " +
+        ((m.screen && m.screen.w) || "?") + "×" + ((m.screen && m.screen.h) || "?") +
+        (m.input ? " · 输入正常" : " · 输入不可用（" + (m.input_error || "无") + "）");
+      if (!m.input) toast("⚠ 电脑端输入不可用：" + (m.input_error || ""), 3200);
+      if (m.error && !ST.frame.fw) $("waitTxt").textContent = "电脑端抓屏不可用：" + m.error;
+      break;
+    case "pong":
+      if (m.ts) ST.latency = Math.max(0, Date.now() - m.ts);
+      break;
+    case "stat":
+      ST.srv = m;
+      break;
+    case "control":
+      setAllowInput(m.allow_input !== false);
+      toast(m.allow_input !== false ? "电脑端已允许远程操作" : "电脑端已切换为只读查看", 2200);
+      break;
+    case "locked":
+      if (ST.allowInput) setAllowInput(false);
+      toast("电脑端已锁定为只读模式，操作未发送", 2600);
+      break;
+    case "clipboard":
+      if (m.ok) {
+        const text = m.text || "";
+        const ta = $("txtIn");
+        ta.value = text;
+        toast(text ? ("已读取电脑剪贴板（" + text.length + " 字），已放入输入框") : "电脑剪贴板为空", 2400);
+        try { ta.focus(); ta.select(); } catch (e) {}
+        if (text && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+      } else {
+        toast("读取电脑剪贴板失败：" + (m.detail || "未知错误"), 3400);
+      }
+      break;
+  }
+}
+function setAllowInput(v) {
+  ST.allowInput = v !== false;
+  const badge = $("lockBadge");
+  if (badge) badge.classList.toggle("hidden", ST.allowInput);
+  const seg = $("segCtrl");
+  if (seg) for (const b of seg.children) b.classList.toggle("on", (b.dataset.val === "1") === ST.allowInput);
+}
+
+/* ---------------- 画面 ---------------- */
+function onFrame(buf) {
+  if (buf.byteLength <= 28) return;
+  const dv = new DataView(buf);
+  if (dv.getUint32(0, false) !== 0x52444631) return; // "RDF1"
+  const fw = dv.getUint16(8, true), fh = dv.getUint16(10, true);
+  if (!fw || !fh) return;
+  ST.frame.fw = fw; ST.frame.fh = fh; ST.frame.left = dv.getInt32(12, true); ST.frame.top = dv.getInt32(16, true);
+  ST.framesInSec++;
+  ST.pending = new Blob([new Uint8Array(buf, 28)], { type: "image/jpeg" });
+  if (!ST.decoding) decodeNext();
+}
+async function decodeNext() {
+  const blob = ST.pending; ST.pending = null;
+  if (!blob) return;
+  ST.decoding = true;
+  try {
+    let bmp;
+    if (window.createImageBitmap) bmp = await createImageBitmap(blob);
+    else {
+      const url = URL.createObjectURL(blob);
+      bmp = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; });
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    drawBitmap(bmp);
+    if (bmp.close) bmp.close();
+  } catch (e) {}
+  ST.decoding = false;
+  if (ST.pending) decodeNext();
+}
+function drawBitmap(bmp) {
+  const fw = ST.frame.fw, fh = ST.frame.fh;
+  if (fw && fh && (cv.width !== fw || cv.height !== fh)) {
+    cv.width = fw; cv.height = fh; layoutCanvas();
+  }
+  try { ctx.drawImage(bmp, 0, 0, cv.width, cv.height); } catch (e) {}
+  if (!$("wait").classList.contains("hidden")) $("wait").classList.add("hidden");
+}
+function layoutCanvas() {
+  const box = stage.getBoundingClientRect();
+  const fw = ST.frame.fw || cv.width || 16, fh = ST.frame.fh || cv.height || 9;
+  if (!box.width || !box.height) return;
+  const s = Math.min(box.width / fw, box.height / fh);
+  const w = Math.max(1, Math.floor(fw * s)), h = Math.max(1, Math.floor(fh * s));
+  cv.style.width = w + "px"; cv.style.height = h + "px";
+  cv.style.left = Math.round((box.width - w) / 2) + "px";
+  cv.style.top = Math.round((box.height - h) / 2) + "px";
+}
+window.addEventListener("resize", layoutCanvas);
+window.addEventListener("orientationchange", () => setTimeout(layoutCanvas, 250));
+if (window.ResizeObserver) new ResizeObserver(layoutCanvas).observe(stage);
+
+/* ---------------- 视图参数 ---------------- */
+function applyView() {
+  ST.view.q = Math.round(+ST.view.q); ST.view.fps = Math.round(+ST.view.fps);
+  ST.view.scale = +ST.view.scale; ST.view.mon = +ST.view.mon || 0;
+  send({ t: "view", mon: ST.view.mon, scale: ST.view.scale, q: ST.view.q, fps: ST.view.fps });
+  savePrefs(); syncUi();
+}
+const applyViewSoon = debounce(applyView, 180);
+
+function populateScreens(info) {
+  const sel = $("selMon");
+  const list = info.screens || [];
+  const cur = +ST.view.mon || 0;
+  sel.innerHTML = "";
+  for (const s of list) {
+    const o = document.createElement("option");
+    o.value = s.id;
+    o.textContent = (s.id === 0 ? "全部屏幕" : s.name + (s.primary ? "（主）" : "")) + "  " + s.w + "×" + s.h;
+    sel.appendChild(o);
+  }
+  if (!list.some(s => s.id === cur)) ST.view.mon = 0;
+  sel.value = String(ST.view.mon);
+}
+
+function syncUi() {
+  // 模式
+  for (const b of $("segMode").children) b.classList.toggle("on", b.dataset.val === ST.mode);
+  $("modeBadge").textContent = ST.mode === "direct" ? "直接触摸：点=左键，长按=右键，双指滑动=滚轮" : "触控板：滑动移光标，轻点=左键，双指滑动=滚轮";
+  $("modeLabel").textContent = ST.mode === "direct" ? "直接触摸" : "触控板";
+  // 清晰度
+  for (const b of $("segScale").children) {
+    b.classList.toggle("on", Math.abs(+b.dataset.val - +ST.view.scale) < 0.03);
+  }
+  // 帧率
+  for (const b of $("segFps").children) b.classList.toggle("on", +b.dataset.val === +ST.view.fps);
+  $("rngQ").value = ST.view.q; $("valQ").textContent = ST.view.q;
+  $("rngSens").value = ST.sens; $("valSens").textContent = (+ST.sens).toFixed(1) + "×";
+  setAllowInput(ST.allowInput);
+  const maxFps = (ST.info && ST.info.caps && ST.info.caps.max_fps) || null;
+  if (maxFps) {
+    $("setNote").textContent = "清晰度「原画」= 按原生分辨率传输（4K 屏即 3840×2160）。当前电脑端帧率上限 " + maxFps +
+      " fps（ffmpeg 4.x 的 x11grab 上限 60fps；ffmpeg ≥ 5 或硬件更好的机器可到 120）。";
+  }
+}
+function updateStats() {
+  const s = ST.srv;
+  const parts = [ST.fps + " fps"];
+  if (ST.latency) parts.push(ST.latency + " ms");
+  if (s) parts.push("电脑 " + s.fps + " fps · 管线 " + s.cap_fps + " fps · " + s.out + " · " + s.backend);
+  $("statLine").textContent = parts.join(" · ");
+}
+
+/* ---------------- 指针交互 ---------------- */
+const P = new Map();            // pointerId -> {x0,y0,x,y,t0,moved}
+let leftDown = false;           // 直接触摸：当前触摸按住了左键
+let longRight = false;          // 长按已触发右键
+let multi = false;              // 双指手势进行中
+let multiT0 = 0, multiMoved = false;
+let scrollRef = null;
+let wheelAcc = { x: 0, y: 0 };
+let lpTimer = 0;
+
+function framePoint(clientX, clientY) {
+  const r = cv.getBoundingClientRect();
+  if (!r.width || !r.height || !ST.frame.fw) return null;
+  const nx = (clientX - r.left) / r.width, ny = (clientY - r.top) / r.height;
+  if (nx < -0.02 || nx > 1.02 || ny < -0.02 || ny > 1.02) return null;
+  return { x: Math.round(Math.min(1, Math.max(0, nx)) * ST.frame.fw), y: Math.round(Math.min(1, Math.max(0, ny)) * ST.frame.fh) };
+}
+function cancelLongPress() { clearTimeout(lpTimer); lpTimer = 0; }
+function releaseLeft() { if (leftDown) { send({ t: "b", btn: "l", down: false }); leftDown = false; } }
+
+stage.addEventListener("contextmenu", e => e.preventDefault());
+stage.addEventListener("pointerdown", e => {
+  if (ST.dragLock) return;
+  if (e.pointerType === "mouse") {
+    if (e.button === 2) {
+      const pt = framePoint(e.clientX, e.clientY);
+      if (pt) { send({ t: "m", x: pt.x, y: pt.y }); send({ t: "click", btn: "r", n: 1 }); }
+      e.preventDefault(); return;
+    }
+    if (e.button !== 0) return;
+  }
+  try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+  const now = performance.now();
+  const ptr = { x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: now, moved: false };
+  P.set(e.pointerId, ptr);
+  if (P.size === 1) {
+    multi = false; longRight = false; scrollRef = null;
+    if (ST.mode === "direct") {
+      const pt = framePoint(e.clientX, e.clientY);
+      if (pt) { send({ t: "m", x: pt.x, y: pt.y }); send({ t: "b", btn: "l", down: true }); leftDown = true; }
+      else { leftDown = false; }
+      cancelLongPress();
+      lpTimer = setTimeout(() => {
+        if (ptr.moved || P.size !== 1 || multi) return;
+        releaseLeft(); send({ t: "click", btn: "r", n: 1 }); longRight = true;
+      }, 520);
+    } else {
+      cancelLongPress();
+      lpTimer = setTimeout(() => {
+        if (ptr.moved || P.size !== 1 || multi) return;
+        send({ t: "click", btn: "r", n: 1 }); longRight = true;
+      }, 520);
+    }
+  } else if (P.size === 2) {
+    // 第二根手指落下：进入双指滚动
+    multi = true; multiT0 = performance.now(); multiMoved = false;
+    cancelLongPress();
+    releaseLeft();             // 避免第一根手指的左键按住干扰滚动
+    const pts = [...P.values()];
+    scrollRef = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    wheelAcc.x = 0; wheelAcc.y = 0;
+  }
+  e.preventDefault();
+}, { passive: false });
+
+stage.addEventListener("pointermove", e => {
+  const ptr = P.get(e.pointerId);
+  if (!ptr) return;
+  const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
+  ptr.x = e.clientX; ptr.y = e.clientY;
+  if (Math.hypot(ptr.x - ptr.x0, ptr.y - ptr.y0) > 8) ptr.moved = true;
+
+  if (P.size === 1 && !multi) {
+    if (longRight) return;
+    if (ST.mode === "direct") {
+      const pt = framePoint(e.clientX, e.clientY);
+      if (pt) send({ t: "m", x: pt.x, y: pt.y });
+    } else {
+      const r = cv.getBoundingClientRect();
+      const k = (r.width && ST.frame.fw) ? (ST.frame.fw / r.width) * ST.sens : 1;
+      const sx = Math.round(dx * k), sy = Math.round(dy * k);
+      if (sx || sy) send({ t: "mr", dx: sx, dy: sy });
+    }
+  } else if (P.size >= 2 && scrollRef) {
+    const pts = [...P.values()];
+    const cx = (pts[0].x + pts[1].x) / 2, cy = (pts[0].y + pts[1].y) / 2;
+    const ddx = cx - scrollRef.x, ddy = cy - scrollRef.y;
+    scrollRef = { x: cx, y: cy };
+    if (Math.abs(ddx) + Math.abs(ddy) > 1.5) multiMoved = true;
+    wheelAcc.x += ddx; wheelAcc.y += ddy;
+    const TH = 22; // 22 CSS px ≈ 1 格滚轮
+    let nx = 0, ny = 0;
+    while (wheelAcc.x >= TH) { nx++; wheelAcc.x -= TH; }
+    while (wheelAcc.x <= -TH) { nx--; wheelAcc.x += TH; }
+    while (wheelAcc.y >= TH) { ny++; wheelAcc.y -= TH; }
+    while (wheelAcc.y <= -TH) { ny--; wheelAcc.y += TH; }
+    if (ny || nx) send({ t: "wheel", dy: -ny, dx: -nx });
+  }
+  e.preventDefault();
+}, { passive: false });
+
+function endPointer(e) {
+  const ptr = P.get(e.pointerId);
+  if (!ptr) return;
+  P.delete(e.pointerId);
+  const now = performance.now();
+  if (P.size === 0) {
+    const wasMulti = multi;
+    cancelLongPress();
+    if (wasMulti) {
+      multi = false;
+      if (!multiMoved && now - multiT0 < 300 && !longRight) send({ t: "click", btn: "r", n: 1 }); // 双指轻点=右键
+      leftDown = false; scrollRef = null; longRight = false;
+    } else if (ST.mode === "direct") {
+      releaseLeft();
+      longRight = false;
+    } else {
+      if (!longRight && !ptr.moved) send({ t: "click", btn: "l", n: 1 }); // 触控板轻点=左键
+      longRight = false;
+    }
+  } else if (P.size === 1) {
+    // 双指 → 单指：把剩下那根手指重新记为单指起点
+    multi = false; scrollRef = null;
+    const rest = [...P.values()][0];
+    rest.x0 = rest.x; rest.y0 = rest.y; rest.t0 = performance.now(); rest.moved = false;
+    leftDown = false;
+  }
+  e.preventDefault();
+}
+stage.addEventListener("pointerup", endPointer, { passive: false });
+stage.addEventListener("pointercancel", endPointer, { passive: false });
+
+// 桌面浏览器滚轮
+let wheelDesktopAcc = 0;
+stage.addEventListener("wheel", e => {
+  e.preventDefault();
+  wheelDesktopAcc += e.deltaY;
+  if (Math.abs(wheelDesktopAcc) >= 40) {
+    const n = Math.trunc(wheelDesktopAcc / 40);
+    wheelDesktopAcc -= n * 40;
+    send({ t: "wheel", dy: n });
+  }
+}, { passive: false });
+
+/* ---------------- 底部按钮 ---------------- */
+$("mousebar").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const act = btn.dataset.act;
+  if (act === "left") send({ t: "click", btn: "l", n: 1 });
+  else if (act === "right") send({ t: "click", btn: "r", n: 1 });
+  else if (act === "dbl") send({ t: "click", btn: "l", n: 2 });
+  else if (act === "drag") {
+    ST.dragLock = !ST.dragLock;
+    send({ t: "b", btn: "l", down: ST.dragLock });
+    btn.classList.toggle("on", ST.dragLock);
+    toast(ST.dragLock ? "拖拽已锁定（左键按住），再点一次松开" : "拖拽已松开");
+  }
+  else if (act === "kbd") togglePanel("kbdPanel");
+  else if (act === "set") togglePanel("settings");
+});
+
+/* ---------------- 键盘面板 ---------------- */
+$("keyChips").addEventListener("click", e => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.key) send({ t: "key", k: b.dataset.key });
+  else if (b.dataset.hotkey) send({ t: "hotkey", combo: b.dataset.hotkey });
+});
+$("btnSendText").addEventListener("click", () => {
+  const ta = $("txtIn");
+  const s = ta.value;
+  if (!s) { toast("先输入要发送的文字"); return; }
+  send({ t: "text", s });
+  ta.value = "";
+  toast("已发送 " + s.length + " 个字符");
+});
+$("btnGetClip").addEventListener("click", () => {
+  if (!ST.ws || ST.ws.readyState !== 1) { toast("尚未连接到电脑"); return; }
+  send({ t: "clipboard_get" });
+  toast("正在读取电脑剪贴板…", 1200);
+});
+
+/* ---------------- 设置面板 ---------------- */
+$("segMode").addEventListener("click", e => {
+  const b = e.target.closest("button[data-val]"); if (!b) return;
+  ST.mode = b.dataset.val; savePrefs(); syncUi();
+  toast(ST.mode === "direct" ? "已切换：直接触摸" : "已切换：触控板");
+});
+$("segScale").addEventListener("click", e => {
+  const b = e.target.closest("button[data-val]"); if (!b) return;
+  ST.view.scale = +b.dataset.val; applyView();
+});
+$("segFps").addEventListener("click", e => {
+  const b = e.target.closest("button[data-val]"); if (!b) return;
+  ST.view.fps = +b.dataset.val; applyView();
+});
+$("rngQ").addEventListener("input", e => {
+  ST.view.q = +e.target.value; $("valQ").textContent = ST.view.q; applyViewSoon();
+});
+$("rngSens").addEventListener("input", e => {
+  ST.sens = +e.target.value; $("valSens").textContent = ST.sens.toFixed(1) + "×"; savePrefs();
+});
+$("selMon").addEventListener("change", e => { ST.view.mon = +e.target.value || 0; applyView(); });
+$("segCtrl").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-val]"); if (!b) return;
+  const want = b.dataset.val === "1";
+  if (want === ST.allowInput) return;
+  try {
+    const r = await fetch("/api/control", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allow_input: want }),
+    });
+    let j = null; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) throw new Error((j && j.error) || ("HTTP " + r.status));
+    setAllowInput(!!j.allow_input);
+    toast(j.allow_input ? "已允许远程操作（手机端可控制电脑）" : "已切换为只读查看（手机端只能看画面）", 2400);
+  } catch (e) { toast("切换失败：" + e.message, 3000); }
+});
+
+/* ---------------- 面板显隐 ---------------- */
+function closePanels() { $("kbdPanel").classList.add("hidden"); $("settings").classList.add("hidden"); }
+function togglePanel(id) {
+  const el = $(id), willShow = el.classList.contains("hidden");
+  closePanels();
+  if (willShow) { el.classList.remove("hidden"); if (id === "settings") syncUi(); }
+}
+document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => $(b.dataset.close).classList.add("hidden")));
+$("btnKbdTop").addEventListener("click", () => togglePanel("kbdPanel"));
+$("btnSetTop").addEventListener("click", () => togglePanel("settings"));
+$("btnExit").addEventListener("click", async () => {
+  ST.authed = false;
+  try { await fetch("/api/logout", { method: "POST", credentials: "same-origin" }); } catch (e) {}
+  showLogin("已断开连接并清除本机登录凭证，输入密码重新连接");
+});
+$("btnFull").addEventListener("click", async () => {
+  try {
+    if (!document.fullscreenElement) { await document.documentElement.requestFullscreen(); if (screen.orientation && screen.orientation.lock) screen.orientation.lock("any").catch(() => {}); }
+    else await document.exitFullscreen();
+  } catch (e) { toast("当前浏览器不支持全屏 API（iOS Safari 请用「添加到主屏幕」）"); }
+  setTimeout(layoutCanvas, 300);
+});
+
+/* ---------------- 保活 / 初始化 ---------------- */
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if (navigator.wakeLock && document.visibilityState === "visible") {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    }
+  } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && ST.authed) requestWakeLock(); });
+window.addEventListener("beforeunload", () => { ST.manualClose = true; try { ST.ws && ST.ws.close(); } catch (e) {} });
+
+(async function init() {
+  loadPrefs(); syncUi();
+  $("backendNote").textContent = "正在读取电脑端信息…";
+  if (await tryPairLogin()) return;
+  if (await checkAuth()) enterApp();
+  else { $("login").classList.remove("hidden"); $("app").classList.add("hidden"); setTimeout(() => { try { $("pwd").focus(); } catch (e) {} }, 200); }
+})();
+</script>
+</body>
+</html>

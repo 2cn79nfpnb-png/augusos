@@ -218,7 +218,7 @@ BUILTIN_GROUPS = [
                   "Plank Dock · LightDM · fcitx5 拼音输入法 · Liquid Glass 时间感知主题"),
     ("Augus 自研应用", "❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令（中文指令预览/执行/撤销）· "
                        "⚙️ Augus 设置中心 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛（含帧生成开关）· 🧬 Augus Breathe 呼吸引擎 · "
-                       "🧩 Augus 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 Augus 区域模拟 · 🎨 主题引擎 · "
+                       "🧩 Augus 快捷指令 · ⌨️ AUGUS 快速使用 · 🌍 Augus 区域模拟 · 📱 Augus RemoteDesk 远程桌面 · 🎨 主题引擎 · "
                        "💼🎮🎬🔓🖥️ 五模式引擎（Work/Game/Studio/Root/Server）· 🌐 多 Wi-Fi 聚合 · 🎞️ 系统级帧生成 · 🧭 设置向导"),
     ("浏览器与网络", "Firefox（Mozilla 官方中文版，非 Snap）· FileZilla · Remmina（RDP/VNC）· "
                      "Transmission · Deluge · yt-dlp"),
@@ -237,6 +237,9 @@ BUILTIN_GROUPS = [
     ("呼吸引擎（Augus Breathe）", "🧬 用户可编辑的白盒 AI 自适应：普通模式只读诊断并生成可编辑 JSON 提案；"
                                  "🔓 Root 模式才允许执行修改；执行前自动快照、执行后验证、失败/随时可回滚；"
                                  "配置、提示词、规则、画像与提案全部是用户可编辑文件（~/.config/augusos/breathe/）"),
+    ("远程桌面（Augus RemoteDesk）", "📱 手机 / 平板浏览器远程控制这台电脑（内置 RemoteDesk 2.1.0）："
+                                  "首次启动自动生成自签 HTTPS/WSS 证书并只放行 ufw 远程桌面端口；二维码含约 10 分钟临时配对凭证；"
+                                  "支持只读查看锁定、远程读取电脑剪贴板、登录自启；配置 /etc/augusos/remote.conf、~/.config/remotedesk/config.json"),
 ]
 
 

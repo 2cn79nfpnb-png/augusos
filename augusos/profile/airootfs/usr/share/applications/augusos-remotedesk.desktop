@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=📱 Augus RemoteDesk
+Name[zh_CN]=📱 Augus 远程桌面（RemoteDesk）
+Name[en]=📱 Augus RemoteDesk
+Comment=用手机 / 平板 / iOS 浏览器远程控制这台 Linux 桌面；内置 HTTPS/WSS、扫码自动登录、只读锁定、剪贴板读取
+Comment[zh_CN]=用手机 / 平板 / iOS 浏览器远程控制这台 Linux 桌面；内置 HTTPS/WSS、扫码自动登录、只读锁定、剪贴板读取
+Exec=/usr/local/bin/augus-remote-gui
+Icon=augusos
+Terminal=false
+Categories=Network;System;Utility;
+StartupNotify=true
+StartupWMClass=AugusOS-RemoteDesk
+Keywords=remote;desktop;vnc;rdp;remotedesk;远程桌面;手机控制;

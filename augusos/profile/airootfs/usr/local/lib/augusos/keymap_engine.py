@@ -113,6 +113,7 @@ QUICK_ACTIONS = [
     {"action": "lingo", "title": "🗣️ Augus 语令", "icon": "🗣️", "desc": "中文自然语言系统指令台"},
     {"action": "frost", "title": "❄️ Augus Frost", "icon": "❄️", "desc": "冰封窗口管理器"},
     {"action": "shift", "title": "⚡ Augus Shift", "icon": "⚡", "desc": "异构任务调度面板"},
+    {"action": "remote", "title": "📱 远程桌面", "icon": "📱", "desc": "打开 Augus RemoteDesk 远程桌面"},
     {"action": "task-manager", "title": "📊 任务管理器", "icon": "📊", "desc": "打开 Xfce 任务管理器"},
     {"action": "screenshot-full", "title": "📸 全屏截图", "icon": "📸", "desc": "全屏截图并保存"},
     {"action": "screenshot-region", "title": "🖼️ 区域截图", "icon": "🖼️", "desc": "拖框区域截图"},

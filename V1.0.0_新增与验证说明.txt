@@ -512,3 +512,91 @@ augusos/profile/airootfs 中）。
 4. 重新打包与推送
    · 重新生成 Augus_OS_27_January_V1.0.0_新功能源码.tar.gz（git archive HEAD 全仓库源码，
      排除运行时凭据/二进制），推送公开仓库 main，提交后记录 commit 与 sha256。
+
+================================================================================
+V1.0.0 深度整合 Augus RemoteDesk（远程桌面，2026-12-30）
+================================================================================
+
+目标：把用户仓库 2cn79nfpnb-png/RemoteDesk-Linux（v2.1.0）从“单独的开源服务端”
+深度整合进 Augus OS 27 January：内置运行时、系统级 CLI 与液态玻璃控制中心、可编辑策略、
+一键 HTTPS/ufw/自启、Settings/Hub/Spotlight/Island/Welcome/Setup/QuickUse/Lingo/Dock/
+快捷键与文档/测试全链路；系统版本号仍固定 V1.0.0，不升级。
+
+1. 新增/变更内容
+   · 内置运行时：profile/airootfs/usr/local/lib/augusos/remotedesk/（remotedesk_server.py、
+     remotedesk CLI、web/index.html、LICENSE、config.example.json，源版本 2.1.0）；
+     /usr/local/bin/remotedesk 为兼容包装入口（REMOTEDESK_HOME 指向内置目录）。
+   · 整合引擎 remote_engine.py：加载内置 RemoteDesk 模块；读取 /etc/augusos/remote.conf
+     （auto_tls / auto_firewall / 首次 port）；一键启动顺序“状态 → Server 模式门禁 →
+     自动生成自签 HTTPS/WSS（失败关闭，不静默降级明文）→ ufw 只放行单 TCP 端口 →
+     真实 remotedesk start”；提供状态/启停/只读/HTTPS/密码/自启/防火墙/二维码/自检。
+     ufw 状态查询不触发 pkexec（只 sudo -n 或直接读），仅明确操作时按 root→sudo -n→pkexec
+     提权；ufw 未安装/未启用自动跳过并说明；防火墙规则只针对 RemoteDesk 单端口、幂等。
+   · 登录自启：augus-remote autostart on 写入 ~/.config/autostart/augusos-remotedesk.desktop
+     （OnlyShowIn=XFCE，Exec=... autostart-run）；登录后静默启动（Server 模式/无 DISPLAY
+     自动跳过）；自启路径不触发防火墙弹窗；日志 ~/.local/state/augusos/remotedesk/autostart.log
+     不记录密码、配对凭证与含 #pair= 的完整链接。
+   · CLI augus-remote（augus remote 同义）：status [--json]、start [--no-qr] [--no-pair]
+     [--no-tls] [--no-firewall]、stop、restart、url、password [新密码]、control on|off|status、
+     tls enable|disable|status、autostart on|off|status、firewall allow|remove|status、
+     doctor [--json]、logs [-f]、gui、version。
+   · GUI augus-remote-gui（GTK3 液态玻璃，WMClass AugusOS-RemoteDesk）：运行状态/访问地址/
+     密码显隐/启动停止/复制扫码链接/二维码 PNG 弹窗/允许操作↔只读/HTTPS/登录自启/ufw 端口
+     放行移除/环境自检/当前模式提示（Server 拒绝、Root 警告）。
+   · 系统入口：augus 命令中心 remote|remotedesk|remote-desk|远程桌面；augus-settings 由
+     10 分区扩为 11 分区（远程桌面状态/打开/启动/只读/HTTPS）；augus-hub 增加「📱 远程桌面」
+     按钮与摘要状态；augus-spotlight 系统动作；augus-island 底部「📱 远程」按钮与右键菜单；
+     augusos-welcome 13→14 张卡片（新增第 9 张 RemoteDesk）；augus-setup 内置清单 10→11 组；
+     lingo_engine 增加“打开远程桌面”应用别名及 remote.start/remote.stop/remote.control
+     四类可预览/确认/撤销语令；keymap_engine/quickuse-helper 增加 remote 动作（共 23 个）；
+     Xfce 默认键位增加 Super+Shift+R；桌面入口 augusos-remotedesk.desktop（第 17 个）与
+     Dock 21-remotedesk.dockitem（第 22 项）；packages.jammy 新增 python3-xlib、xclip、
+     openssl、qrencode、iproute2（373 个唯一包 / 374 条清单）。
+   · 文档：README.md、augusos/README.md 新增 1.5.11 与内置应用/验证/计数更新；
+     AugusOS_安装后设置教程.txt 新增第 11 类内置软件、Dock 22 项、Settings 11 分区、
+     RemoteDesk 使用教程（第 6 节）、文件表、清理命令、FAQ Q15–Q17 与验证补充；
+     并同步 airootfs 教程副本。
+
+2. 新增/修改文件
+   · 新增：profile/airootfs/usr/local/lib/augusos/remotedesk/*、
+     profile/airootfs/usr/local/lib/augusos/remote_engine.py、
+     profile/airootfs/usr/local/bin/remotedesk、augus-remote、augus-remote-gui、
+     profile/airootfs/etc/augusos/remote.conf、
+     profile/airootfs/usr/share/applications/augusos-remotedesk.desktop、
+     profile/airootfs/etc/skel/.config/plank/dock1/launchers/21-remotedesk.dockitem、
+     tests/remote/test_remote.py、tests/remote/run_all.sh
+   · 修改：augus、augus-settings、augus-hub、augus-spotlight、augus-island、augusos-welcome、
+     augus-setup、lingo_engine.py、keymap_engine.py、augus-quickuse-helper、
+     xfce4-keyboard-shortcuts.xml、profile/packages.jammy、
+     tests/breathe/test_integrations.py（11 分区/14 卡片/11 组/17 desktop/22 dock 断言）、
+     README.md、augusos/README.md、AugusOS_安装后设置教程.txt 及 airootfs 副本、本说明。
+
+3. 验证记录（2026-12-30，云主机；Python 3.12.11 / ffmpeg 4.4.2 / Xvfb / openssl /
+   xclip / qrcode 模块；fake ufw；GTK stub；无真实 PyGObject）
+   · tests/remote/run_all.sh 共 14 项全部 PASS：
+     1) 静态整合（运行时文件/可执行位/策略/依赖包/桌面入口/Dock/快捷键/QuickUse/Lingo）；
+     2) status JSON 隔离（版本 2.1.0、临时配对链接、策略、依赖）；
+     3) 可编辑策略（auto_tls/auto_firewall/首次端口 9911）；
+     4) Server 纯命令行模式拒绝启动并说明原因；
+     5) fake ufw 未启用跳过/未放行→放行/幂等/移除（仅单端口）；
+     6) GTK stub 控制中心（状态/密码显隐/只读/HTTPS/自启/自检/二维码/复制/模式提示）；
+     7) Lingo 远程桌面语令（启动/停止/只读/恢复允许操作，预览→确认→可撤销，调用
+        fake augus-remote 接口）；
+     8) Xvfb + ffmpeg 真实一键启动（自动生成自签 HTTPS + 自动放行 fake ufw 单端口 +
+        运行状态 + 自检全通过）；
+     9) 真实 PNG 二维码（#pair 临时凭证不进入 HTTP 请求）；
+     10) 真实 HTTPS 自签服务（首页 200、密码登录 Cookie、/api/info、#pair 配对自动登录、
+         错误凭证 401）；
+     11) 只读即时切换 + HTTPS 运行中切换自动重启；
+     12) 重置密码（≥8 位校验/运行中自动重启/旧会话失效提示）；
+     13) 登录自启（XDG autostart，仅 XFCE 图形会话，可开可关）；
+     14) 停止/移除防火墙/登录自启静默启动并写脱敏日志（不含密码与配对凭证）。
+   · 回归：tests/breathe/run_all.sh 36 项、tests/region/run_all.sh 20 项全部 PASS；
+     所有改动 Python 文件 py_compile 与 shell 脚本 bash -n 通过。
+   · 未实测（必须诚实）：真实手机浏览器、真实公网 IPv6 入口、真实 ufw/polkit 交互、
+     iOS/Safari 信任自签证书、真实 Xfce 会话与 PyGObject 渲染（容器无 gi，GUI 仅 GTK stub
+     逻辑验证）、真实系统防火墙规则、最终 ISO 重打与实机验收。ufw 测试使用 fake 脚本，
+     不能替代真机 `sudo ufw status` 验证；自签证书浏览器必提示不安全，未加 HSTS。
+
+4. 重新打包与推送
+   · 推送公开仓库 main；生成增量/全量源码包与校验和，交付链接。

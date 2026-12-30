@@ -17,6 +17,7 @@ ACTIONS = {
     "lingo": "打开 Augus 语令（中文指令台）",
     "frost": "打开 Augus Frost 冰封窗口管理器",
     "shift": "打开 Augus Shift 异构任务调度面板",
+    "remote": "打开 Augus RemoteDesk 远程桌面",
     "settings": "打开 Augus 设置中心",
     "task-manager": "打开 Xfce 任务管理器",
     "lock": "锁定当前桌面会话",
@@ -188,6 +189,8 @@ def run_action(action):
         return _spawn(["/usr/local/bin/augus-frost-gui"])
     if action == "shift":
         return _spawn(["/usr/local/bin/augus-shift-gui"])
+    if action == "remote":
+        return _spawn(["/usr/local/bin/augus-remote-gui"])
     if action == "settings":
         return _spawn(["/usr/local/bin/augus-settings"])
     if action == "task-manager":

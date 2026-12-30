@@ -1,0 +1,14 @@
+{
+  "port": 8765,
+  "bind": "::",
+  "password": "",
+  "secret": "",
+  "max_fps": 0,
+  "idle_stop_sec": 8.0,
+  "draw_mouse": true,
+  "capture_cmd": null,
+  "web_dir": null,
+  "allow_input": true,
+  "tls_cert": "",
+  "tls_key": ""
+}

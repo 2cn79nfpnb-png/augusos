@@ -393,3 +393,10 @@ xdotool
 wmctrl
 libnotify-bin
 python3-dbus
+
+# ===== 12. Augus RemoteDesk 远程桌面（深度整合） =====
+python3-xlib
+xclip
+openssl
+qrencode
+iproute2
