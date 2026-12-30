@@ -600,3 +600,39 @@ V1.0.0 深度整合 Augus RemoteDesk（远程桌面，2026-12-30）
 
 4. 重新打包与推送
    · 推送公开仓库 main；生成增量/全量源码包与校验和，交付链接。
+
+================================================================================
+V1.0.0 文档重构：用户 README 与开发者文档分离（2026-12-30）
+================================================================================
+
+目标：把原来 425 行、兼有宣传册与变更日志的 README 拆开，让新用户一眼看懂，
+同时给开发者和贡献者保留完整的技术入口。
+
+1. 变更内容
+   · README.md 重写为面向用户的简洁首页：亮眼标题与一句定位、9 个亮点速览、
+     内置软件概览、首次启动 6 步、最短构建/运行方式、诚实的当前状态与限制、
+     文档导航、参与与 GPL-2.0 许可；不再罗列 1.5.x 全部变更日志。
+   · 新增 DEVELOPERS.md：架构与启动链路、仓库结构、核心模块地图（主题/模式/
+     前端壳层/快捷指令/QuickUse/Lingo/Frost/Shift/Region/Breathe/RemoteDesk/
+     Setup+AI/OpenCode）、构建流水线 0/9–9/9、测试命令与覆盖边界、贡献硬性约定、
+     新应用接入清单、代码/UI 风格、已知缺口 Roadmap 与命令备忘。
+   · augusos/README.md 由旧 README 副本改为源码目录入口，指向根 README、
+     DEVELOPERS.md、设置教程，并给出最短构建与测试命令，避免两份 README 漂移。
+   · 新增 scripts/host-setup-ubuntu.sh（本地工作副本中已有、公开仓库此前缺失）：
+     幂等安装 debootstrap/xorriso/squashfs-tools/GRUB/syslinux/qemu/ovmf 等构建
+     依赖；将原硬编码个人目录的 macos-de 依赖下载位置改为
+     AUGUS_HOST_ASSETS（默认 ${TMPDIR:-/tmp}/augus-host-assets）；脚本会覆盖
+     /etc/apt/sources.list 为阿里云镜像，已在文档中醒目说明。
+   · 文档明确两个此前被忽略的事实：OpenCode 206 MB 二进制与
+     /etc/skel/.config/opencode/opencode.json 因 .gitignore 不进入公开仓库，
+     新克隆构建需自行放置；仓库当前无 GitHub Actions CI。
+
+2. 修改/新增文件
+   · README.md（重写）、DEVELOPERS.md（新）、augusos/README.md（改为指针）、
+     augusos/scripts/host-setup-ubuntu.sh（新）、
+     V1.0.0_新增与验证说明.txt（本段）。
+
+3. 验证
+   · 文档链接目标与文件存在性检查；host-setup-ubuntu.sh `bash -n` 通过；
+     本次只改文档与构建机准备脚本，未改系统运行时代码；此前 tests/remote 14、
+     tests/breathe 36、tests/region 20 全部 PASS 仍适用于当前运行时。
