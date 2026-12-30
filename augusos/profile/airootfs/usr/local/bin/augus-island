@@ -597,6 +597,7 @@ class AugusIsland:
             ("⚡ Shift 面板", lambda *_: self._run_detached(None, ["augus-shift-gui"])),
             ("⚙️ Augus 设置", lambda *_: self._run_detached(None, ["augus-settings"])),
             ("📱 远程桌面（RemoteDesk）", lambda *_: self._run_detached(None, ["augus-remote-gui"])),
+            ("🔄 自动更新（驱动 / 内核 / 用户态）", lambda *_: self._run_detached(None, ["augus-autoupdate-gui"])),
             ("🚀 打开应用库", lambda *_: self._run_detached(None, ["augus-hub"])),
             ("📸 截屏", lambda *_: self._run_detached(None, ["xfce4-screenshooter"])),
             ("🔧 编辑灵动岛配置", lambda *_: self._run_detached(None, ["xfce4-terminal", "--", "bash", "-c", "nano ~/.config/augusos/island.conf"])),

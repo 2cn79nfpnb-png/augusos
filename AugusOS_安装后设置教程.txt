@@ -3,7 +3,8 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 适用版本：V1.0.0（版本号永久固定，不升级）
 覆盖范围：安装完成后的首次登录 → 6 步设置向导 → 进入桌面后的基础配置
 配套程序：augus-setup（设置向导）、augus-ai（AI 助手配置）、augus-mode（五模式）、
-          region_engine / augus-region（区域模拟）、augusos-welcome（欢迎中心）
+          region_engine / augus-region（区域模拟）、augusos-welcome（欢迎中心）、
+          autoupdate_engine / augus-autoupdate（开机自动更新）
 
 一、首次登录会看到什么
 --------------------------------------------------------------------------------
@@ -220,7 +221,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
      预览/执行/撤销）· ⚙️ Augus 设置中心 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 ·
      🏝️ 灵动岛（含帧生成开关）· 🧩 Augus 快捷指令（19 种动作块/变量/嵌套/全局快捷键）·
      ⌨️ AUGUS 快速使用（Windows/macOS/Augus 三套快捷键方案 + 23 个快速动作）·
-     🌍 Augus 区域模拟 · 🎨 主题引擎 · 🧭 首次设置向导 ·
+     🌍 Augus 区域模拟 · 🔄 Augus 自动更新（CPU/GPU 驱动/内核/用户态）· 🎨 主题引擎 · 🧭 首次设置向导 ·
      📱 Augus RemoteDesk 远程桌面（手机/平板浏览器控制电脑：内置 HTTPS/WSS、扫码自动登录、只读锁定）·
      💼🎮🎬🔓🖥️ 五模式引擎（Work/Game/Studio/Root/Server）· 🌐 多 Wi-Fi 聚合 ·
      🎞️ 系统级帧生成 · 🧬 Augus Breathe 呼吸引擎 · 🤖 OpenCode 集成
@@ -256,6 +257,11 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
      首次启动自动生成自签 HTTPS/WSS 证书并只放行 ufw 远程桌面端口；二维码含约 10 分钟
      临时配对凭证；支持只读查看锁定、远程读取电脑剪贴板、登录自启；策略文件
      /etc/augusos/remote.conf，配置 ~/.config/remotedesk/config.json
+ 12) 自动更新（Augus AutoUpdate）
+     🔄 开机后约 2 分钟由 augus-autoupdate.timer 自动执行：CPU 微码 + GPU 驱动
+     （NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）+ linux-firmware、内核
+     linux-generic-hwe-22.04、用户态 full-upgrade；默认全开，可在设置或自动更新中心随时关闭，
+     更新后不自动重启；Live ISO 默认跳过；配置 /etc/augusos/autoupdate.conf
 【Plank Dock 默认 22 项】
   🚀 应用库与控制中心 · 👋 欢迎中心 · 📁 Thunar · 🌐 Firefox · 🖥️ 终端 · 📝 文本编辑器 ·
   🧮 计算器 · 🎬 VLC · 🖼️ GIMP · 📄 LibreOffice Writer · 🛍️ 软件商店 · 📥 安装 Augus OS ·
@@ -266,7 +272,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
   · 点击「完成」：写入 first-run-done 与 setup-complete 标记，关闭向导并自动打开
     「Augus OS 欢迎中心」；以后登录不再自动弹出向导。
 
-八、V1.0.0 新应用使用教程（Frost / Shift / 语令 / 设置 / Breathe / RemoteDesk / Emoji 标志）
+八、V1.0.0 新应用使用教程（Frost / Shift / 语令 / 设置 / Breathe / RemoteDesk / 自动更新 / Emoji 标志）
 --------------------------------------------------------------------------------
 【1. ❄️ Augus Frost 冰封窗口】
   入口：Dock「❄️ Augus Frost」、应用库、命令中心 `augus frost gui`，或运行
@@ -339,7 +345,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 
 【4. ⚙️ Augus 设置中心】
   入口：Dock「⚙️ Augus 设置」、应用库/欢迎中心卡片、`augus settings` 或 `augus-settings`。
-  十一个分区：
+  十二个分区：
         🎨 外观：浅色 / 深色 / 自动（随昼夜）/ 夜间主题
         🚀 性能：五模式按钮（💼 Work / 🎮 Game / 🎬 Studio / 🔓 Root / 🖥️ Server）、当前模式、
            电源状态、Shift 状态与基准、Frost 状态与管理器入口
@@ -350,6 +356,8 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
            「打开可编辑配置」
         📱 远程桌面 · Augus RemoteDesk：运行/未运行、访问地址、HTTPS、只读/允许操作、登录自启、
            ufw 端口状态；按钮「打开远程桌面」「启动远程服务」「切换只读 / 可操作」「切换 HTTPS/WSS」
+        🔄 自动更新 · CPU/GPU 驱动 · 内核 · 用户态：总开关、三类开关、开机定时器、上次运行结果与
+           是否需要重启；按钮「打开自动更新中心」「开启 / 关闭开机更新」「仅检查更新（dry-run）」
         🌍 区域模拟：基础地区、模拟状态、模拟 IP 画像、真实出口状态与入口（未配置真实出口时不改变公网出口 IP）
         🗣️ 语令与效率工具：语令、撤销上一步、快捷指令、快速使用、Spotlight
         🧩 应用库与首次设置：应用库、重新运行设置向导、表情标志一览
@@ -513,17 +521,63 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         · 当前容器无 PyGObject/GTK，图形面板仅在无头 GTK stub 验证逻辑；真实手机浏览器、
           公网 IPv6、真实 ufw/polkit 授权、iOS 信任自签证书与 Xfce 渲染未实测；尚未重打 ISO。
 
-【7. Emoji 简化标志】
+【7. 🔄 Augus 自动更新（开机自动更新 CPU/GPU 驱动、内核、用户态）】
+  入口：⚙️ Augus 设置第 12 分区「🔄 自动更新」；Augus Hub「🔄 自动更新」；欢迎中心第 12 张
+        卡片；Spotlight 搜「自动更新」；灵动岛右键；语令「打开自动更新」；终端
+        `augus autoupdate gui` 或 `augus-autoupdate-gui`。
+  它做什么：安装到硬盘的系统开机约 2 分钟后，由 systemd 定时器
+        augus-autoupdate.timer → augus-autoupdate.service 自动运行一次：
+        1) CPU/GPU 驱动与固件：Intel CPU 装 intel-microcode、AMD CPU 装 amd64-microcode；
+           识别到 NVIDIA 显卡时安装 ubuntu-drivers-common 并执行 ubuntu-drivers autoinstall；
+           AMD/Intel 显卡更新 Mesa/Vulkan 包；每次都包含 linux-firmware。
+        2) 内核版本：安装 linux-generic-hwe-22.04（HWE 内核元包，更新后需重启生效）。
+        3) 用户态软件包：apt-get update 后执行 apt-get full-upgrade -y（只使用系统现有 Ubuntu 官方源）。
+  默认策略（用户可编辑文件 /etc/augusos/autoupdate.conf）：
+        enabled=true          # 开机自动更新总开关
+        drivers=true          # CPU 微码 / GPU 驱动 / linux-firmware
+        kernel=true           # 内核版本
+        userspace=true        # 用户态软件包
+        phased_updates=true   # 不等待 Ubuntu 分阶段发布节流
+        check_network=true    # 离线时跳过本轮并记录
+        skip_live=true        # Live ISO / casper 默认跳过
+        kernel_package=linux-generic-hwe-22.04
+  怎么关闭 / 调整：
+        ⚙️ 设置 → 🔄 自动更新 → 点「⏸ 关闭开机更新」；或在「🔄 自动更新」控制中心里
+        点总开关、单独切换「CPU/GPU 驱动」「内核版本」「用户态软件包」，或点「🔍 仅检查」
+        预览将安装哪些包。关闭总开关后开机不再自动执行，但仍可以点「⬆️ 立即更新」手动运行。
+        命令行（写入配置需要管理员授权，图形会话会弹 pkexec）：
+          augus autoupdate status                 # 查看总开关/三类开关/定时器/上次运行/重启提示
+          augus autoupdate check                  # 仅检查（dry-run），不修改系统
+          augus autoupdate disable                # 关闭开机自动更新
+          augus autoupdate enable                 # 重新开启
+          augus autoupdate set kernel false       # 只关闭内核自动更新（drivers/userspace 同理）
+          augus autoupdate run --only drivers     # 立即仅更新 CPU/GPU 驱动（需要 root/pkexec）
+          augus autoupdate run --only kernel      # 立即仅更新内核
+          sudo augus autoupdate run               # 立即执行全部已开启类别
+          augus autoupdate log -n 20              # 查看最近更新日志
+          augus autoupdate gui                    # 打开图形控制中心
+  规则与诚实边界：
+        · 一次开机只自动执行一次；同时已有更新在运行时文件锁会跳过；离线时本轮跳过并记录状态；
+          Live ISO 默认跳过（安装到硬盘后的系统才会自动更新）。
+        · 不替换软件源、不执行 do-release-upgrade、不跨发行版升级，也不安装 Ubuntu 官方仓库
+          之外的第三方闭源驱动；需要非官方驱动的机器请自行安装并手动维护。
+        · 更新了内核、微码或驱动后只记录并显示「需要重启」，不会擅自重启电脑；请保存工作后重启。
+        · NVIDIA Secure Boot / MOK、apt 被其他程序长时间占用等场景可能失败或只部分成功，
+          状态和日志会写明原因，不会假装成功。
+        · 当前在隔离环境用 fake apt / fake ubuntu-drivers / fake systemctl 与 GTK stub 验证；
+          真实 systemd 开机触发、真实 apt 驱动/内核升级与重启生效仍待最终 ISO / 真机验收。
+
+【8. Emoji 简化标志】
   桌面入口、Plank Dock、Hub、欢迎中心、设置向导、Spotlight、灵动岛、快速使用统一使用
   简单表情作为功能标志：🚀 应用库/控制中心 · ⚙️ 设置 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🧬 Breathe ·
   📱 RemoteDesk 远程桌面 · 🌍 区域模拟 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🧩 快捷指令 · ⌨️ 快速使用 ·
-  🎨 外观 · 🤖 AI · 🧭 设置向导 · 🩺 体检 · 🛡️ 防火墙 · 🔄 更新 · 👋 欢迎中心 · 📥 安装 ·
+  🎨 外观 · 🤖 AI · 🧭 设置向导 · 🩺 体检 · 🛡️ 防火墙 · 🔄 自动更新 / 更新 · 👋 欢迎中心 · 📥 安装 ·
   📁 文件 · 🖥️ 终端。
 
 九、进入桌面后的基础设置（建议顺序）
 --------------------------------------------------------------------------------
 1. 欢迎中心（👋 Augus OS 欢迎中心）：安装到硬盘、应用库与控制中心、切换外观、Augus 设置、
-   Frost、Shift、语令、区域模拟、Augus RemoteDesk、快捷指令、快速使用、系统更新、Augus Breathe、
+   Frost、Shift、语令、区域模拟、Augus RemoteDesk、快捷指令、快速使用、自动更新、Augus Breathe、
    OpenCode 等 14 张卡片入口。
 2. 安装到硬盘：点击“安装到硬盘”启动 Calamares（中文向导），可选 alongside / erase /
    manual 分区；安装前确认备份数据。
@@ -536,7 +590,10 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 7. 安全与更新：
         augus doctor             # 10 项体检 + 健康评分
         sudo augus fix           # 自动修复可修复项
-        sudo augus update        # 刷新 APT 并升级
+        augus autoupdate status  # 查看开机自动更新状态（默认开启：驱动/内核/用户态）
+        augus autoupdate gui     # 打开自动更新中心（可关闭总开关或单独关闭某一类）
+        augus autoupdate disable # 不想开机自动更新时：关闭总开关
+        sudo augus update        # 手动刷新 APT 并升级（与自动更新互不冲突）
         sudo ufw status          # 默认拒绝入站
 8. 开发者模式与 AI：需要时在灵动岛/终端切换到 root；终端运行 opencode 或 oc 使用 AI 助手。
    🧬 呼吸引擎（Augus Breathe）：普通模式下先说哪里不好用并编辑提案；切到 🔓 Root 模式后
@@ -609,8 +666,9 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         augus-shift-gui           # ⚡ 异构调度：运行真实基准
         augus-breathe-gui         # 🧬 呼吸引擎：输入“优化性能” → 编辑提案 → Root 模式应用/回滚
         augus-remote-gui          # 📱 远程桌面：启动/停止、扫码、只读、HTTPS、自启、防火墙、自检
+        augus-autoupdate-gui      # 🔄 自动更新：总开关、三类开关、仅检查、立即更新、日志
 12. 日常排障顺序：先看 `augus status` / `augus doctor`，再在 ⚙️ Augus 设置 → 系统体检
-    查看摘要；Frost/Shift/语令/Breathe/RemoteDesk 状态也可在设置页一屏确认。
+    查看摘要；Frost/Shift/语令/Breathe/RemoteDesk/自动更新状态也可在设置页一屏确认。
 
 十、设置文件与重置
 --------------------------------------------------------------------------------
@@ -643,6 +701,11 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
 | ~/.config/autostart/augusos-remotedesk.desktop     | RemoteDesk 登录自启（augus remote autostart on 生成） |
 | ~/.local/state/remotedesk/server.log               | RemoteDesk 服务日志 |
 | ~/.local/state/augusos/remotedesk/autostart.log    | RemoteDesk 自启日志（不记录密码/配对凭证） |
+| /etc/augusos/autoupdate.conf                       | 开机自动更新策略（用户可编辑；总开关/驱动/内核/用户态/内核包） |
+| /etc/systemd/system/augus-autoupdate.service、.timer | 开机自动更新 systemd 单元（timer 开机延迟 2 分钟触发） |
+| /var/lib/augusos/autoupdate/state.json             | 自动更新上次运行结果与最近 20 条历史 |
+| /var/log/augusos/autoupdate.log                    | 自动更新日志（超过 2 MiB 自动截断保留尾部） |
+| /run/augusos/autoupdate.lock、autoupdate.pid       | 自动更新运行锁与 PID（防止并发执行） |
 重跑向导：augus-setup；清理完成标记：augus setup --reset（不会删除上述实际配置）。
 清理新应用状态（可选，先退出相关应用）：
         rm -rf ~/.config/augusos/frost ~/.config/augusos/shift ~/.config/augusos/lingo
@@ -653,6 +716,10 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         rm -rf ~/.config/remotedesk ~/.local/state/remotedesk ~/.local/state/augusos/remotedesk
         rm -f ~/.config/autostart/augusos-remotedesk.desktop
         # 如需同时撤销 ufw 放行规则：augus remote firewall remove
+        # 关闭或重新启用自动更新（不需要删除状态/日志；配置文件可直接编辑）：
+        augus autoupdate disable        # 关闭开机自动更新
+        augus autoupdate enable         # 重新开启
+        sudo rm -f /var/lib/augusos/autoupdate/state.json   # 可选：清空上次运行记录
 注意：删除 frost 状态文件不会自动解冻仍在暂停的进程；请先运行 augus frost thaw <ID> 或
       augus frost list 查看并解冻。
 
@@ -735,6 +802,24 @@ Q17：我关闭了 RemoteDesk 为什么端口规则还在？
       请在面板点「🛡 已放行端口（点击移除）」或运行 `augus remote firewall remove`，关闭自启运行
       `augus remote autostart off`。
 
+Q18：开机自动更新是什么？会不会偷偷重启或升级我的系统？
+  A：默认开启（可在 ⚙️ 设置 → 🔄 自动更新 → 「⏸ 关闭开机更新」，或 `augus autoupdate disable`
+     关闭，也可单独关闭 drivers / kernel / userspace）。开机约 2 分钟后由 systemd timer
+     执行一次，只使用系统现有 Ubuntu 官方软件源：CPU 微码、GPU 驱动（NVIDIA 用
+     ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）、linux-firmware、HWE 内核与用户态
+     full-upgrade。它不会自动重启，只提示需要重启；不会替换软件源或跨发行版升级；
+     Live ISO 默认跳过；离线时跳过本轮。更新操作需要 root（图形界面会弹 pkexec）；
+     状态/仅检查不需要管理员权限。
+Q18-1：自动更新失败 / 只成功了一部分怎么办？
+  A：运行 `augus autoupdate status` 看上次结果和 `augus autoupdate log -n 50` 看日志；
+     NVIDIA 驱动动作失败会记为 partial 并写明原因（不会假装成功）。常见原因是 Secure
+     Boot/MOK 未处理、apt 被其他程序占用超过 120 秒或网络中断；问题解决后可在自动更新
+     中心点「⬆️ 立即更新」重试。被中断的 apt/dpkg 请先按 Ubuntu 常规方式修复
+     （`sudo dpkg --configure -a && sudo apt-get -f install`）。
+Q18-2：如何只更新驱动、不更新内核？
+  A：在自动更新中心点「🧠 内核版本：开」切为关，或运行 `augus autoupdate set kernel false`；
+     然后手动更新用 `augus autoupdate run --only drivers`。想恢复改回 true 或点按钮切回开。
+
 十二、诚实边界与验证状态
 --------------------------------------------------------------------------------
 · 本教程描述的是 V1.0.0 源码中实际实现的设置向导（usr/local/bin/augus-setup）、
@@ -761,11 +846,23 @@ Q17：我关闭了 RemoteDesk 为什么端口规则还在？
   （门禁、快照、验证失败自动回滚、手动回滚、路径白名单、规则命中、配置锁定、破坏性命令确认
   与 undo、多意图启发式等）；无头 GTK stub 通过 Breathe GUI 6 项冒烟（初始化、门禁横幅、
   生成提案渲染、普通模式点应用被拦截、Root 模式应用成功、回滚/拒绝/配置目录）；集成测试 8 项现覆盖
-  Settings 11 分区、Hub、Welcome 14 卡片、Spotlight、Lingo、Setup 11 组、17 个 desktop、22 个 dockitem，已通过；本地
+  Settings 12 分区、Hub、Welcome 14 卡片、Spotlight、Lingo、Setup 12 组、17 个 desktop、22 个 dockitem，已通过；本地
   mock OpenAI 兼容服务器验证 AI 规划器真实 HTTP / Bearer 鉴权 / 模型 / profile 注入 / verify
   归一化 / Root 执行 / 500 与非 JSON 回退 / 显式 AI 报错。真实 root 会话、真实 sysctl/systemctl/
   apt 修改、真实 Xfce 渲染、快照自动清理与 AI 改写自身代码的副本测试管线未实测/未实现，不能把
   stub 与假命令测试等同于真机验收。
+· Augus AutoUpdate 补充验证（V1.0.0，源码已入 airootfs、尚未重打 ISO）：
+  tests/autoupdate/run_all.sh 共 11 组全部通过：配置默认值/注释保留/非法值与包名校验/日志轮转；
+  Intel/AMD/未知 CPU 与 NVIDIA/AMD/Intel GPU 检测与驱动计划；dry-run 与 --only 分类（不调用
+  apt）；fake apt/ubuntu-drivers 完整执行顺序（update → full-upgrade → 驱动包 → NVIDIA
+  autoinstall → 内核）、apt 参数与 DEBIAN_FRONTEND/NEEDRESTART_MODE；phased_updates 开关；
+  重启检测（/boot 新内核对比与 reboot-required 标记）；开机语义（禁用、Live 跳过、同 boot_id
+  已跑跳过、离线跳过并记录、文件锁、全关无事可做）；CLI 全部子命令/错误码/非 root 提权提示；
+  systemd unit 静态内容、customize 启用 timer 与 bash -n；GTK stub 控制中心刷新/分类开关/
+  总开关/仅检查/立即更新/重启提示/日志；augus 命令中心、Hub、Welcome、Spotlight、Setup、
+  Settings、Island 入口注册。既有 RemoteDesk 14 项、Breathe 36 项、Region 20 项回归全部通过。
+  未实测（必须诚实）：真实 systemd 开机定时触发、真实 apt 升级 NVIDIA/AMD 驱动与内核、
+  Secure Boot/MOK 环境、真实 dpkg/apt 锁竞争、真实重启生效、真实 Xfce/GTK 渲染与最终 ISO。
 · V1.0.0 新主轴补充验证：Frost 在云主机以 signal 后端实际冻结/解冻 sleep 子进程并验证
   /proc 状态；用假 cgroup 目录验证 cgroup.freeze 写入与解冻清理；真实 root 可写 cgroup v2 +
   swap 换出未实测。Shift 在无 GPU 环境实测 CPU 路径、决策器与 3 个真实负载基准，GPU 路径

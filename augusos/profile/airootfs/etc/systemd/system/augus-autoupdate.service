@@ -1,0 +1,14 @@
+[Unit]
+Description=Augus OS Boot AutoUpdate (CPU/GPU drivers, kernel, userspace)
+Documentation=https://github.com/2cn79nfpnb-png/augusos
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/augus-autoupdate boot-run
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3600
+StandardOutput=journal
+StandardError=journal

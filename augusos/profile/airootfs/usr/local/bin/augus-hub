@@ -142,7 +142,7 @@ class HubWindow(Gtk.Window):
         tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         t = Gtk.Label(label="🚀 Augus OS 应用库与控制中心", xalign=0)
         t.get_style_context().add_class("title")
-        s = Gtk.Label(label="🚀 应用库 · ⚙️ 五模式 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🌐 多链路 · 🌍 区域模拟 · 📱 RemoteDesk · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🧬 Breathe · 🩺 体检", xalign=0)
+        s = Gtk.Label(label="🚀 应用库 · ⚙️ 五模式 · 🎞️ 帧生成 · 🏝️ 灵动岛 · 🌐 多链路 · 🌍 区域模拟 · 📱 RemoteDesk · 🔄 自动更新 · ❄️ Frost · ⚡ Shift · 🗣️ 语令 · 🧬 Breathe · 🩺 体检", xalign=0)
         s.get_style_context().add_class("subtitle")
         tbox.pack_start(t, False, False, 0)
         tbox.pack_start(s, False, False, 0)
@@ -323,7 +323,7 @@ class HubWindow(Gtk.Window):
 
         # ---------- 底部：其他操作 ----------
         act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        for label, cb in [("🔄 系统更新", self.on_update), ("📸 创建快照", self.on_snapshot),
+        for label, cb in [("🔄 自动更新", self.on_update), ("📸 创建快照", self.on_snapshot),
                           ("📥 安装 Augus OS", self.on_install), ("⚙️ Augus 设置", self.on_settings),
                           ("👋 欢迎中心", lambda *_: spawn(["/usr/local/bin/augusos-welcome"]))]:
             b = Gtk.Button(label=label)
@@ -529,11 +529,15 @@ class HubWindow(Gtk.Window):
         remote_bin = shutil.which("augus-remote") or "/usr/local/bin/augus-remote"
         rem = self._json_cmd([remote_bin, "status", "--json"])
         rem_txt = "远程桌面 运行中" if rem.get("running") else ("远程桌面 未运行" if rem.get("ok") else "远程桌面 不可用")
+        au_bin = shutil.which("augus-autoupdate") or "/usr/local/bin/augus-autoupdate"
+        au = self._json_cmd([au_bin, "status", "--json"])
+        au_cfg = au.get("config") or {}
+        au_txt = "自动更新 %s" % ("开启" if au_cfg.get("enabled") else "关闭") if au.get("ok") else "自动更新 不可用"
         self.lbl_quick.set_text(
-            "帧生成 %s · %sx · %s · 网络策略 %s（%s，在线链路 %s/%s）· %s" % (
+            "帧生成 %s · %sx · %s · 网络策略 %s（%s，在线链路 %s/%s）· %s · %s" % (
                 "开启" if fg_on else "关闭", fg_x, fg_m, net_m,
                 net.get("effective_mode") or "-", net.get("up_links", 0),
-                net.get("total_links", 0), rem_txt))
+                net.get("total_links", 0), rem_txt, au_txt))
 
     def _auto_refresh(self):
         self.refresh()
@@ -593,8 +597,7 @@ class HubWindow(Gtk.Window):
             self._refresh_quick()
 
     def on_update(self, *_):
-        spawn(["xfce4-terminal", "--title=Augus OS 系统更新", "--hold", "-e",
-               "bash -c 'sudo apt update && sudo apt full-upgrade -y'"])
+        spawn(["/usr/local/bin/augus-autoupdate-gui"])
 
     def on_snapshot(self, *_):
         spawn(["pkexec", "timeshift-gtk"])

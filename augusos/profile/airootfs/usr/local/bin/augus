@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Augus OS 27 January —— augus 命令中心
 # 统一入口：系统概览 / 体检修复 / 主题引擎 / 更新 / 清理
-# 用法: augus [status|doctor|fix|theme|update|clean|apps|mode|framegen|region|remote|setup|ai|frost|shift|lingo|breathe|settings|version|help]
+# 用法: augus [status|doctor|fix|theme|update|clean|apps|mode|framegen|region|remote|autoupdate|setup|ai|frost|shift|lingo|breathe|settings|version|help]
 
 VERSION="V1.0.0"
 SESSION_DIR="${XDG_RUNTIME_DIR:-/tmp}"
@@ -406,6 +406,10 @@ cmd_remote() {
     "$BIN_DIR/augus-remote" "$@"
 }
 
+cmd_autoupdate() {
+    "$BIN_DIR/augus-autoupdate" "$@"
+}
+
 cmd_setup() {
     "$BIN_DIR/augus-setup" "$@"
 }
@@ -465,6 +469,9 @@ cmd_help() {
   ${C_CYAN}augus remote${C_RESET} [status|start|stop|restart|url|password|control on|off|status|tls enable|disable|status|autostart on|off|status|firewall allow|remove|status|doctor|logs|gui]
                        📱 Augus RemoteDesk 远程桌面：手机/平板浏览器控制电脑（内置 HTTPS/WSS、
                        扫码自动登录、只读锁定、剪贴板读取；首次启动自动放行 ufw 端口）
+  ${C_CYAN}augus autoupdate${C_RESET} [status|enable|disable|set <key> <value>|check|run [--only drivers,kernel,userspace]|log|gui]
+                       🔄 开机自动更新：CPU/GPU 驱动与固件、内核、用户态（默认全开，可随时关闭；
+                       开机约 2 分钟后由 augus-autoupdate.timer 执行；更新后不自动重启）
   ${C_CYAN}augus setup${C_RESET} [--first-run|--print-tutorial|--show-state|--reset]
                        首次启动设置向导：语言→国家与地区→AI 智能助手→默认模式→用户许可→完成
   ${C_CYAN}augus ai${C_RESET} [status|enable|disable|test]
@@ -481,7 +488,7 @@ cmd_help() {
   ${C_CYAN}augus version${C_RESET}         版本信息
 
   图形控制中心：${C_VIOLET}augus-hub${C_RESET}    欢迎中心：${C_VIOLET}augusos-welcome${C_RESET}
-  新应用：${C_VIOLET}augus-settings${C_RESET} · ${C_VIOLET}augus-frost-gui${C_RESET} · ${C_VIOLET}augus-shift-gui${C_RESET} · ${C_VIOLET}augus-lingo-gui${C_RESET} · ${C_VIOLET}augus-breathe-gui${C_RESET}
+  新应用：${C_VIOLET}augus-settings${C_RESET} · ${C_VIOLET}augus-frost-gui${C_RESET} · ${C_VIOLET}augus-shift-gui${C_RESET} · ${C_VIOLET}augus-lingo-gui${C_RESET} · ${C_VIOLET}augus-breathe-gui${C_RESET} · ${C_VIOLET}augus-autoupdate-gui${C_RESET}
 EOF
 }
 
@@ -503,6 +510,7 @@ case "${1:-help}" in
     quickuse|quick-use|keys) shift; cmd_quickuse "$@" ;;
     region|regions|geo-sim) shift; cmd_region "$@" ;;
     remote|remotedesk|remote-desk|远程桌面) shift; cmd_remote "$@" ;;
+    autoupdate|auto-update|auto_update|自动更新) shift; cmd_autoupdate "$@" ;;
     setup|first-run|onboarding) shift; cmd_setup "$@" ;;
     ai|assistant) shift; cmd_ai "$@" ;;
     frost|ice|freeze) shift; cmd_frost "$@" ;;

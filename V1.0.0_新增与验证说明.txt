@@ -636,3 +636,89 @@ V1.0.0 文档重构：用户 README 与开发者文档分离（2026-12-30）
    · 文档链接目标与文件存在性检查；host-setup-ubuntu.sh `bash -n` 通过；
      本次只改文档与构建机准备脚本，未改系统运行时代码；此前 tests/remote 14、
      tests/breathe 36、tests/region 20 全部 PASS 仍适用于当前运行时。
+
+================================================================================
+V1.0.0 新增 Augus AutoUpdate（开机自动更新 CPU/GPU 驱动、内核、用户态，2026-12-30）
+================================================================================
+
+需求：开机后自动更新 GPU 与 CPU 驱动，用户可关闭；并在发行版允许范围内自动更新内核版本
+与用户态软件包。版本号仍永久固定 V1.0.0，不升级；系统名仍为 Augus OS 27 January。
+
+1. 新增能力
+   · 开机自动执行：systemd timer `augus-autoupdate.timer`（OnBootSec=2min、AccuracySec=30s、
+     WantedBy=timers.target）→ `augus-autoupdate.service`（Type=oneshot、
+     ExecStart=/usr/local/bin/augus-autoupdate boot-run、Wants/After=network-online.target、
+     Nice=10、IOSchedulingClass=idle）。customize_airootfs.sh 通过 enable_timer 启用，
+     systemd 不可用时回退创建 timers.target.wants 软链。
+   · 默认策略（/etc/augusos/autoupdate.conf，用户可编辑）：enabled/drivers/kernel/userspace/
+     phased_updates/check_network/skip_live 均为 true，kernel_package=linux-generic-hwe-22.04。
+   · CPU/GPU 驱动与固件：读取 /proc/cpuinfo 识别 Intel/AMD（intel-microcode /
+     amd64-microcode，未知厂商跳过并记录）；读取 /sys/class/drm/card*/device/vendor
+     （0x10de/0x1002/0x8086）识别 NVIDIA/AMD/Intel，无 DRM 时回退 lspci；AMD/Intel GPU 更新
+     mesa-vulkan-drivers、libgl1-mesa-dri、libegl-mesa0、libglx-mesa0；NVIDIA 安装
+     ubuntu-drivers-common 后执行 ubuntu-drivers autoinstall；总是包含 linux-firmware。
+   · 内核与用户态：apt-get update → apt-get full-upgrade -y（用户态）→ 驱动计划包 →
+     NVIDIA 动作 → apt-get install -y linux-generic-hwe-22.04（内核）。全部
+     DEBIAN_FRONTEND=noninteractive、APT_LISTCHANGES_FRONTEND=none、NEEDRESTART_MODE=l、
+     Dpkg::Options=--force-confdef/--force-confold、DPkg::Lock::Timeout=120；
+     phased_updates=true 时仅 install/full-upgrade 带 APT::Get::Always-Include-Phased-Updates=true。
+   · 安全与语义：一次开机只自动执行一次（按 boot_id 记录）；Live/casper 默认跳过（仅当
+     cmdline 含 casper 或存在 /run/live/medium、/run/casper、/cdrom/.disk/info、
+     /cdrom/casper，不把普通安装版的空 /cdrom 目录误判为 Live）；离线跳过并记录
+     skipped_offline；flock 防止并发；NVIDIA 驱动动作失败记为 partial 并保留 driver_errors；
+     绝不自动重启，只通过 /var/run/reboot-required 或 /boot/vmlinuz-* 与 uname 对比记录
+     reboot_required 及原因；日志超过 2 MiB 截断保留尾部约 1 MiB。
+   · 用户开关：⚙️ Augus 设置新增第 12 分区「🔄 自动更新 · CPU/GPU 驱动 · 内核 · 用户态」，
+     提供「打开自动更新中心」「开启 / 关闭开机更新」「仅检查（dry-run）」；新 GTK3 控制中心
+     augus-autoupdate-gui（液态玻璃，WMClass AugusOS-AutoUpdate）支持总开关、三类分项开关、
+     刷新、仅检查、立即更新（pkexec 提权）、查看日志、清除提示与重启提示。
+   · CLI `augus-autoupdate`：status [--json] / enable / disable / set <key> <value> /
+     config [path] / check [--json] / run [--dry-run] [--only drivers,kernel,userspace] [--json] /
+     boot-run / log [-n N] / gui / version / help；只读 status/check 不需要 root，写配置与
+     实际运行在非 root 下通过 pkexec（有 DISPLAY）或提示 sudo。
+   · 系统入口整合：augus 命令中心新增 autoupdate/auto-update/自动更新 子命令与帮助；
+     Hub 第 1 个按钮改为「🔄 自动更新」并显示摘要；Welcome 第 12 张卡片改为打开自动更新
+     中心（仍 14 张）；Spotlight 新增系统动作；Island 右键菜单新增；Lingo APP_ALIASES 新增
+     「自动更新/驱动更新/autoupdate/updater」并修复「打开自动更新」被“自动”主题正则抢走；
+     Setup 内置清单 11→12 组；不新增桌面入口与 Dock（仍 17 desktop / 22 dockitem）。
+
+2. 新增/修改文件
+   · 新增：profile/airootfs/usr/local/lib/augusos/autoupdate_engine.py、
+     profile/airootfs/usr/local/bin/augus-autoupdate、
+     profile/airootfs/usr/local/bin/augus-autoupdate-gui、
+     profile/airootfs/etc/augusos/autoupdate.conf、
+     profile/airootfs/etc/systemd/system/augus-autoupdate.service、
+     profile/airootfs/etc/systemd/system/augus-autoupdate.timer、
+     tests/autoupdate/test_autoupdate.py、tests/autoupdate/run_all.sh
+   · 修改：profile/airootfs/root/customize_airootfs.sh、augus-settings、augus、augus-hub、
+     augusos-welcome、augus-spotlight、augus-island、augus-setup、lingo_engine.py、
+     tests/breathe/test_integrations.py（Settings 11→12、Setup 11→12，新增 AutoUpdate 断言）、
+     README.md、DEVELOPERS.md、augusos/README.md、AugusOS_安装后设置教程.txt 及 airootfs 副本、
+     本说明。
+
+3. 验证记录（2026-12-30，云主机 uid=1234 非 root，Python 3.12.11，fake apt /
+   ubuntu-drivers / systemctl，GTK stub，无真实 PyGObject）
+   · tests/autoupdate/run_all.sh 共 11 组全部 PASS：
+     1) 配置默认值、读写保留注释、非法布尔/非法包名/未知键拒绝、network check 关闭、日志轮转；
+     2) Intel/AMD/未知 CPU、NVIDIA/Intel/AMD GPU 检测与驱动计划（含去重/notes）；
+     3) dry-run 计划、--only 分类、未知类别拒绝，且不调用 apt/ubuntu-drivers；
+     4) fake 完整执行顺序 apt update → full-upgrade → 驱动包 → NVIDIA autoinstall → 内核，
+        apt 参数与 DEBIAN_FRONTEND/NEEDRESTART_MODE、状态/历史/日志；
+     5) phased_updates=false 与仅用户态/仅内核/仅驱动；
+     6) 重启检测（/boot 新内核对比、reboot-required 标记、status 联动）；
+     7) 开机语义：disabled 跳过、manual dry-run 仍可用、Live 跳过、boot 成功后同 boot_id
+        已跑跳过、新 boot_id 离线跳过并记录、文件锁跳过、全类关闭 nothing_to_do；
+     8) CLI 全部子命令、JSON、错误码、log/version/help/未知命令、boot-run 两次语义、
+        非 root 提权提示（set/run 拒绝并提示 sudo，check 只读可用）；
+     9) systemd unit 静态断言（OnBootSec=2min / boot-run / network-online / Nice / timer
+        WantedBy）、customize enable_timer 与 bash -n、脚本可执行位；
+     10) GTK stub 控制中心：标题/刷新/总开关/分类开关/仅检查/立即更新/重启提示/日志/错误提示；
+     11) augus 命令中心、Hub、Welcome、Spotlight、Setup、Settings、Island 七个入口注册。
+   · 回归：tests/breathe/run_all.sh 36 项（含集成 8 项：Settings 12 分区、Setup 12 组、
+     Welcome 14 卡片、17 desktop、22 dock）、tests/region/run_all.sh 20 项、
+     tests/remote/run_all.sh 14 项全部 PASS；改动 Python 文件 py_compile 与
+     customize_airootfs.sh bash -n 通过。
+   · 未实测（必须诚实）：真实 systemd 开机 timer 触发、真实 apt-get/dpkg 升级 NVIDIA/AMD
+     驱动、内核与用户态、Secure Boot/MOK、真实 apt 锁竞争、真实重启生效、真实 Xfce/GTK
+     渲染、最终 ISO 重打与实机验收。fake apt/ubuntu-drivers/systemctl 与 GTK stub 不能
+     等同于真机验收。只使用系统已配置的 Ubuntu 22.04 官方源，不换源、不跨发行版升级。

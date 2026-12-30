@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""🔄 Augus 自动更新控制中心（GTK3，Liquid Glass）。
+
+功能：
+  · 总开关：开启 / 关闭开机自动更新（写入 /etc/augusos/autoupdate.conf）
+  · 分项开关：CPU/GPU 驱动与固件、内核版本、用户态软件包
+  · 仅检查（dry-run）列出将要更新的驱动包 / 内核包
+  · 立即更新（pkexec 提权）、查看日志、检测 CPU/GPU 与重启提示
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for _p in (os.path.normpath(os.path.join(HERE, "..", "lib", "augusos")), "/usr/local/lib/augusos"):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import autoupdate_engine as au_  # noqa: E402
+
+try:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gtk, Gdk  # noqa: E402
+except Exception as exc:  # noqa: BLE001
+    print("augus-autoupdate-gui 需要 GTK3：%s" % exc, file=sys.stderr)
+    raise SystemExit(1)
+
+APP_TITLE = "🔄 Augus 自动更新"
+VERSION = au_.AUGUS_VERSION
+
+CSS = b"""
+window.autoupdate { background-image: linear-gradient(155deg, rgba(15, 18, 34, 0.97), rgba(8, 10, 20, 0.97)); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
+.title { font-size: 28px; font-weight: 800; color: #FFFFFF; }
+.subtitle { font-size: 13px; color: rgba(235,235,245,0.66); }
+.chip { background-image: linear-gradient(135deg, rgba(10,132,255,0.34), rgba(100,210,255,0.18)); border: 1px solid rgba(100,210,255,0.42); border-radius: 999px; padding: 6px 13px; color: #D8F1FF; font-size: 12px; font-weight: 700; }
+.chip.off { background-color: rgba(255,255,255,0.08); border-color: rgba(255,255,255,0.18); color: rgba(235,235,245,0.75); }
+.card { background-image: linear-gradient(160deg, rgba(255,255,255,0.10), rgba(255,255,255,0.035) 55%, rgba(10,132,255,0.05)); border: 1px solid rgba(255,255,255,0.14); border-radius: 20px; padding: 16px 18px; box-shadow: 0 10px 28px rgba(0,0,0,0.18); }
+.section-title { font-size: 17px; font-weight: 800; color: #FFFFFF; }
+.status-line { font-size: 15px; font-weight: 700; color: #FFFFFF; }
+.body { font-size: 13px; color: rgba(232,238,250,0.88); }
+.hint { font-size: 12px; color: rgba(232,238,250,0.58); }
+.msg { font-size: 13px; color: #9FD8FF; }
+.err { font-size: 13px; color: #FF8A80; }
+.mono { font-family: "JetBrains Mono", "Hack", "DejaVu Sans Mono", monospace; font-size: 12px; color: #CFE8FF; }
+button.pill { background-color: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.14); border-radius: 999px; padding: 8px 14px; color: #F5F5F7; font-size: 13px; font-weight: 600; }
+button.pill:hover { background-color: rgba(10,132,255,0.32); border-color: rgba(100,210,255,0.7); }
+button.pill.primary { background-color: #0A84FF; border-color: #0A84FF; }
+button.pill.primary:hover { background-color: #3399FF; }
+button.pill.active { background-color: rgba(10,132,255,0.55); border-color: #64D2FF; }
+button.pill.danger { background-color: rgba(255,69,58,0.28); border-color: rgba(255,105,97,0.6); }
+button.pill:disabled { background-color: rgba(255,255,255,0.035); border-color: rgba(255,255,255,0.06); color: rgba(235,235,245,0.28); }
+"""
+
+
+def _bin(name):
+    p = shutil.which(name)
+    if p:
+        return p
+    cand = os.path.join("/usr/local/bin", name)
+    if os.path.exists(cand):
+        return cand
+    cand = os.path.join(HERE, name)
+    return cand if os.path.exists(cand) else name
+
+
+def _json(text):
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(0))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _first_line(text, limit=240):
+    s = " ".join((text or "").strip().split())
+    return s if len(s) <= limit else s[:limit - 1] + "…"
+
+
+def _run(argv, timeout=120):
+    try:
+        cp = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=timeout)
+        return cp.returncode, (cp.stdout or "").strip(), (cp.stderr or "").strip()
+    except FileNotFoundError:
+        return 127, "", "找不到命令：%s" % argv[0]
+    except subprocess.TimeoutExpired:
+        return 124, "", "命令执行超时"
+    except Exception as exc:  # noqa: BLE001
+        return 1, "", str(exc)
+
+
+class AutoUpdateWindow(Gtk.Window):
+    def __init__(self):
+        super().__init__(title=APP_TITLE)
+        self.set_wmclass("augus-autoupdate-gui", "AugusOS-AutoUpdate")
+        self.get_style_context().add_class("autoupdate")
+        self.set_default_size(920, 760)
+        self.set_position(Gtk.WindowPosition.CENTER)
+        self.set_icon_name("augusos")
+        self.connect("destroy", Gtk.main_quit)
+        self.st = {}
+        self.cat_buttons = {}
+        self.last_msg = ""
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        for side in ("top", "bottom", "start", "end"):
+            getattr(outer, "set_margin_" + side)(20)
+        self.add(outer)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        t = Gtk.Label(label="🔄 Augus 自动更新", xalign=0)
+        t.get_style_context().add_class("title")
+        s = Gtk.Label(label="Augus OS 27 January · %s · 开机后自动更新 CPU/GPU 驱动、内核与用户态" % VERSION, xalign=0)
+        s.get_style_context().add_class("subtitle")
+        col.pack_start(t, False, False, 0)
+        col.pack_start(s, False, False, 0)
+        head.pack_start(col, True, True, 0)
+        self.btn_refresh = Gtk.Button(label="🔄 刷新")
+        self.btn_refresh.get_style_context().add_class("pill")
+        self.btn_refresh.connect("clicked", lambda *_: self.refresh())
+        head.pack_end(self.btn_refresh, False, False, 0)
+        self.lbl_chip = Gtk.Label(label="○ 读取中")
+        self.lbl_chip.get_style_context().add_class("chip")
+        self.lbl_chip.set_valign(Gtk.Align.CENTER)
+        head.pack_end(self.lbl_chip, False, False, 0)
+        outer.pack_start(head, False, False, 0)
+
+        # ---------- 总开关 ----------
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.get_style_context().add_class("card")
+        tt = Gtk.Label(label="🔘 开机自动更新 · 总开关", xalign=0)
+        tt.get_style_context().add_class("section-title")
+        card.pack_start(tt, False, False, 0)
+        self.lbl_master = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_master.get_style_context().add_class("status-line")
+        card.pack_start(self.lbl_master, False, False, 0)
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_enable = Gtk.Button(label="✅ 开启自动更新")
+        self.btn_enable.get_style_context().add_class("pill"); self.btn_enable.get_style_context().add_class("primary")
+        self.btn_enable.connect("clicked", lambda *_: self.on_set("enabled", True))
+        self.btn_disable = Gtk.Button(label="⏸ 关闭自动更新")
+        self.btn_disable.get_style_context().add_class("pill"); self.btn_disable.get_style_context().add_class("danger")
+        self.btn_disable.connect("clicked", lambda *_: self.on_set("enabled", False))
+        row.pack_start(self.btn_enable, True, True, 0)
+        row.pack_start(self.btn_disable, True, True, 0)
+        card.pack_start(row, False, False, 0)
+        h = Gtk.Label(label="关闭后开机不再自动更新（仍可点击下方「立即更新」手动运行）；也可直接编辑 /etc/augusos/autoupdate.conf。", xalign=0, wrap=True)
+        h.get_style_context().add_class("hint")
+        card.pack_start(h, False, False, 0)
+        outer.pack_start(card, False, False, 0)
+
+        # ---------- 更新范围 ----------
+        card2 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card2.get_style_context().add_class("card")
+        t2 = Gtk.Label(label="🧩 更新范围（点击按钮切换开 / 关）", xalign=0)
+        t2.get_style_context().add_class("section-title")
+        card2.pack_start(t2, False, False, 0)
+        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for key in ("drivers", "kernel", "userspace"):
+            b = Gtk.Button(label="")
+            b.get_style_context().add_class("pill")
+            b.connect("clicked", lambda _b, k=key: self.on_toggle(k))
+            row2.pack_start(b, True, True, 0)
+            self.cat_buttons[key] = b
+        card2.pack_start(row2, False, False, 0)
+        self.lbl_cats = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_cats.get_style_context().add_class("body")
+        card2.pack_start(self.lbl_cats, False, False, 0)
+        h2 = Gtk.Label(label="驱动：CPU 微码 + GPU（NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）+ linux-firmware；内核默认 linux-generic-hwe-22.04；用户态为 Ubuntu 官方源 full-upgrade。更新内核/微码后需要重启生效，系统不会擅自重启。", xalign=0, wrap=True)
+        h2.get_style_context().add_class("hint")
+        card2.pack_start(h2, False, False, 0)
+        outer.pack_start(card2, False, False, 0)
+
+        # ---------- 硬件与状态 ----------
+        card3 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        card3.get_style_context().add_class("card")
+        t3 = Gtk.Label(label="🖥 检测到的硬件与上次运行", xalign=0)
+        t3.get_style_context().add_class("section-title")
+        card3.pack_start(t3, False, False, 0)
+        self.lbl_detected = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_detected.get_style_context().add_class("body")
+        self.lbl_last = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_last.get_style_context().add_class("body")
+        self.lbl_timer = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_timer.get_style_context().add_class("hint")
+        card3.pack_start(self.lbl_detected, False, False, 0)
+        card3.pack_start(self.lbl_last, False, False, 0)
+        card3.pack_start(self.lbl_timer, False, False, 0)
+        outer.pack_start(card3, False, False, 0)
+
+        # ---------- 操作 ----------
+        card4 = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card4.get_style_context().add_class("card")
+        t4 = Gtk.Label(label="⚡ 操作", xalign=0)
+        t4.get_style_context().add_class("section-title")
+        card4.pack_start(t4, False, False, 0)
+        row4 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for label, cb in (("🔍 仅检查", lambda *_: self.on_check()),
+                          ("⬆️ 立即更新", lambda *_: self.on_run()),
+                          ("📜 最近日志", lambda *_: self.on_log()),
+                          ("🧹 清除提示", lambda *_: self.set_msg(""))):
+            b = Gtk.Button(label=label)
+            b.get_style_context().add_class("pill")
+            b.connect("clicked", cb)
+            row4.pack_start(b, True, True, 0)
+        card4.pack_start(row4, False, False, 0)
+        card4.pack_start(Gtk.Label(label="「立即更新」会调用 pkexec 请求管理员授权；「仅检查」不需要授权。", xalign=0, wrap=True), False, False, 0)
+        outer.pack_start(card4, False, False, 0)
+
+        self.lbl_msg = Gtk.Label(label="就绪。", xalign=0, wrap=True)
+        self.lbl_msg.get_style_context().add_class("msg")
+        outer.pack_start(self.lbl_msg, False, False, 0)
+        self.lbl_log = Gtk.Label(label="", xalign=0, wrap=True)
+        self.lbl_log.get_style_context().add_class("mono")
+        outer.pack_start(self.lbl_log, False, False, 0)
+
+        self.refresh()
+
+    # ---------------- helpers ----------------
+    def set_msg(self, text, error=False):
+        self.last_msg = text or ""
+        self.lbl_msg.set_text(("❌ " if error else "") + (text or ""))
+
+    def _priv_prefix(self):
+        cli = _bin("augus-autoupdate")
+        if os.geteuid() == 0 or au_._allow_nonroot():
+            return [cli]
+        pk = shutil.which("pkexec")
+        if pk and os.environ.get("DISPLAY") and os.environ.get("AUGUS_AUTOUPDATE_NO_PKEXEC") != "1":
+            return [pk, cli]
+        return [cli]
+
+    def _cli(self, args, timeout=120):
+        return _run(self._priv_prefix() + list(args), timeout=timeout)
+
+    # ---------------- actions ----------------
+    def on_set(self, key, value):
+        rc, out, err = self._cli(["set", key, "true" if value else "false"], timeout=90)
+        if rc == 0:
+            label = {"enabled": "开机自动更新", "drivers": "CPU/GPU 驱动与固件", "kernel": "内核版本", "userspace": "用户态软件包"}.get(key, key)
+            self.set_msg("✅ %s：%s" % (label, "已开启" if value else "已关闭"))
+        else:
+            self.set_msg("设置失败（需要管理员授权）：%s" % _first_line(err or out, 220), error=True)
+        self.refresh()
+
+    def on_toggle(self, key):
+        cfg = (self.st or {}).get("config") or {}
+        self.on_set(key, not bool(cfg.get(key, True)))
+
+    def on_check(self):
+        rc, out, err = _run([_bin("augus-autoupdate"), "check", "--json"], timeout=90)
+        j = _json(out)
+        if rc != 0 or not isinstance(j, dict):
+            self.set_msg("检查失败：%s" % _first_line(err or out, 220), error=True)
+            return
+        plan = j.get("plan") or {}
+        cats = plan.get("categories") or {}
+        dp = plan.get("drivers") or {}
+        parts = []
+        if cats.get("userspace"):
+            parts.append("用户态 full-upgrade")
+        if cats.get("drivers"):
+            pkgs = dp.get("packages") or []
+            parts.append("驱动包 " + ("、".join(pkgs) if pkgs else "无"))
+            for a in dp.get("actions") or []:
+                parts.append("NVIDIA: ubuntu-drivers autoinstall")
+        if cats.get("kernel"):
+            parts.append("内核 " + str((plan.get("kernel") or {}).get("package")))
+        if not parts:
+            parts.append("全部类别已关闭")
+        self.set_msg("🔍 仅检查（不会修改系统）：" + "；".join(parts))
+        self.lbl_log.set_text("")
+        self.refresh()
+
+    def on_run(self):
+        self.set_msg("⏳ 正在执行自动更新，请稍候（内核/驱动更新可能需要数分钟）…")
+        rc, out, err = self._cli(["run", "--json"], timeout=7200)
+        j = _json(out)
+        if rc != 0 and isinstance(j, dict) and j.get("message"):
+            self.set_msg(j["message"], error=True)
+        elif rc != 0:
+            self.set_msg("更新未完成：%s" % _first_line(err or out, 260), error=True)
+        elif isinstance(j, dict):
+            self.set_msg("✅ " + str(j.get("message", "更新完成")) + (" ｜ 需要重启：" + str(j.get("reboot_reason") or "是") if j.get("reboot_required") else ""))
+        else:
+            self.set_msg("更新完成：" + _first_line(out, 240))
+        self.refresh()
+
+    def on_log(self):
+        lines = au_.log_tail(12)
+        self.lbl_log.set_text("\n".join(lines) if lines else "（暂无日志）")
+        self.set_msg("📜 最近日志（完整路径：%s）" % au_.log_path())
+
+    def refresh(self):
+        s = au_.status()
+        self.st = s
+        cfg = s.get("config") or {}
+        enabled = bool(cfg.get("enabled"))
+        self.lbl_chip.set_text("● 已开启" if enabled else "○ 已关闭")
+        ctx = self.lbl_chip.get_style_context()
+        if enabled:
+            if ctx.has_class("off"):
+                ctx.remove_class("off")
+        else:
+            ctx.add_class("off")
+        self.lbl_master.set_text("开机自动更新：%s" % ("✅ 已开启（下次开机自动检查）" if enabled else "⏸ 已关闭（不会在开机时自动运行）"))
+        for key, b in self.cat_buttons.items():
+            on = bool(cfg.get(key))
+            names = {"drivers": "🖥 CPU/GPU 驱动", "kernel": "🧠 内核版本", "userspace": "📦 用户态软件包"}
+            b.set_label("%s：%s" % (names[key], "开" if on else "关"))
+            c = b.get_style_context()
+            if on:
+                c.add_class("active")
+            elif c.has_class("active"):
+                c.remove_class("active")
+        self.lbl_cats.set_text("当前策略：驱动 %s ｜ 内核 %s（%s）｜ 用户态 %s ｜ 分阶段更新 %s ｜ 网络检查 %s ｜ Live 跳过 %s" % (
+            "开" if cfg.get("drivers") else "关", "开" if cfg.get("kernel") else "关",
+            cfg.get("kernel_package", au_.DEFAULT_KERNEL_PACKAGE), "开" if cfg.get("userspace") else "关",
+            "开" if cfg.get("phased_updates") else "关", "开" if cfg.get("check_network") else "关",
+            "开" if cfg.get("skip_live") else "关"))
+        det = s.get("detected") or {}
+        cpu = det.get("cpu") or {}
+        gpus = det.get("gpus") or []
+        self.lbl_detected.set_text("🖥 CPU：%s（%s，%s）\n🎮 GPU：%s\n🐧 当前内核：%s%s" % (
+            cpu.get("model", "unknown"), cpu.get("vendor_id", "?"), cpu.get("microcode_package") or "无微码包",
+            " / ".join("%s (%s)" % (g.get("name"), g.get("vendor_id")) for g in gpus) or "未检测到 GPU",
+            det.get("kernel_running", "?"), " ｜ Live 环境（默认跳过自动更新）" if det.get("live") else ""))
+        last = s.get("last_run") or {}
+        if last:
+            extra = (" ｜ 🔁 需要重启：" + str(last.get("reboot_reason") or "是")) if last.get("reboot_required") else ""
+            self.lbl_last.set_text("📌 上次运行：%s ｜ %s ｜ %s%s" % (
+                last.get("time", "?"), last.get("status", "?"), last.get("message", ""), extra))
+        else:
+            self.lbl_last.set_text("📌 上次运行：尚无记录")
+        timer = s.get("timer") or {}
+        self.lbl_timer.set_text("⏱ 开机定时器：%s（%s）｜ 配置文件：%s" % (
+            timer.get("state", "unknown"), timer.get("detail", ""), s.get("config_path", au_.config_path())))
+
+
+def main():
+    win = AutoUpdateWindow()
+    win.show_all()
+    Gtk.main()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

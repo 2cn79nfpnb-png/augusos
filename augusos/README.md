@@ -21,6 +21,7 @@ sudo bash scripts/build-ubuntu.sh
 bash tests/remote/run_all.sh
 bash tests/breathe/run_all.sh
 bash tests/region/run_all.sh
+bash tests/autoupdate/run_all.sh
 ```
 
 版本号固定为 `V1.0.0`；系统名称固定为 `Augus OS 27 January`；项目自有代码采用 GPL-2.0。

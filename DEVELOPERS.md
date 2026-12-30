@@ -17,7 +17,7 @@
 | 桌面 | Xfce 4.16 + picom（dual_kawase 毛玻璃）+ Plank + LightDM + 自研液态玻璃主题层 |
 | 预装包 | `profile/packages.jammy` 共 373 个唯一包（374 行清单） |
 | 构建 | `scripts/build-ubuntu.sh`：debootstrap → chroot → airootfs → squashfs → BIOS/UEFI ISO |
-| 测试 | `tests/breathe` 36 项、`tests/region` 20 项、`tests/remote` 14 项 |
+| 测试 | `tests/breathe` 36 项、`tests/region` 20 项、`tests/remote` 14 项、`tests/autoupdate` 11 组 |
 | 源码形态 | 系统文件全部通过 `profile/airootfs/` 覆盖进 rootfs；二进制大文件不跟踪 |
 | 文档 | 用户 README、本开发文档、设置教程、V1.0.0 验证说明、设计目标书 |
 
@@ -62,7 +62,8 @@ augusos/
 ├── profile/
 │   ├── packages.jammy                  # 包清单
 │   └── airootfs/                       # 覆盖进 rootfs 的全部文件
-│       ├── etc/augusos/                # 模式/主题/Breathe/Region/RemoteDesk 策略
+│       ├── etc/augusos/                # 模式/主题/Breathe/Region/RemoteDesk/AutoUpdate 策略
+│       ├── etc/systemd/system/         # augus-autoupdate.service / .timer 等系统单元
 │       ├── etc/skel/                   # 默认用户配置、Dock、Xfce 快捷键
 │       ├── root/                       # customize_airootfs.sh、02-user-home.sh
 │       ├── usr/local/bin/              # 全部 augus-*、remotedesk、OpenCode 包装入口
@@ -72,7 +73,8 @@ augusos/
     ├── gtk_stub/                       # 无头 GTK 验证桩
     ├── breathe/                        # 呼吸引擎 + GUI + AI + 集成回归
     ├── region/                         # 区域模拟 + 真实出口基础/进阶
-    └── remote/                         # RemoteDesk 系统级集成
+    ├── remote/                         # RemoteDesk 系统级集成
+    └── autoupdate/                     # 开机自动更新（驱动/内核/用户态）引擎、CLI、systemd、GTK stub
 ```
 
 **顶层仓库文档**
@@ -92,7 +94,7 @@ augusos/
 
 | 模块 | 主要文件 / 命令 | 配置与状态 | 说明与边界 |
 |---|---|---|---|
-| **命令中心** | `bin/augus` | — | 汇总 `status/doctor/theme/mode/apps/region/remote/frost/shift/lingo/breathe/shortcuts/quickuse/settings` 等子命令。 |
+| **命令中心** | `bin/augus` | — | 汇总 `status/doctor/theme/mode/apps/region/remote/autoupdate/frost/shift/lingo/breathe/shortcuts/quickuse/settings` 等子命令。 |
 | **主题引擎** | `bin/augus-theme-engine` | `~/.config/augusos/theme-mode` | 按 05–08 / 08–17 / 17–20 / 20–05 切换 dawn/day/dusk/night；后台守护每 5 分钟检查。 |
 | **模式引擎** | `bin/augus-mode`、`augus-mode-guard`、`etc/augusos/modes/*.conf` | `/run/augusos/mode/`、`/etc/augusos/root-power.conf` | 五模式 Work/Game/Studio/Root/Server；Root 支持 powersave/performance；Server 锁定显示管理器并切 `multi-user.target`。 |
 | **前端壳层** | `bin/augus-hub`、`augus-settings`、`augusos-welcome`、`augus-island`、`augus-spotlight`、`augus-setup` | 各用户配置 | 统一液态玻璃视觉；新应用或功能要在这些入口登记（见第 7 节清单）。 |
@@ -105,7 +107,23 @@ augusos/
 | **Breathe** | `lib/augusos/breathe_engine.py`、`bin/augus-breathe`、`-gui` | `~/.config/augusos/breathe/`、`~/.local/state/augusos/breathe/` | 白盒可编辑提案：配置/提示词/规则/画像/提案均为真实文件；Root+euid0 双门禁、白名单动作、快照/验证/自动回滚。 |
 | **RemoteDesk** | `lib/augusos/remotedesk/`（上游 v2.1.0）、`lib/augusos/remote_engine.py`、`bin/augus-remote`、`-gui`、`etc/augusos/remote.conf` | `~/.config/remotedesk/config.json`（600）、TLS 证书、`~/.local/state/augusos/remotedesk/` | 手机浏览器远程桌面；自动自签 HTTPS、ufw 单端口、`#pair=` 临时扫码、只读/允许操作、登录自启；Server 模式拒绝启动。 |
 | **初始设置 + AI** | `bin/augus-setup`、`augus-ai`、`etc/augusos/about.json` | `~/.config/opencode/opencode.json`、`~/.config/augusos/ai.json` | 六步向导；AI Key 600 存储、不回显，可停用恢复 OpenCode 原配置。 |
+| **AutoUpdate** | `lib/augusos/autoupdate_engine.py`、`bin/augus-autoupdate`、`-gui`、`etc/augusos/autoupdate.conf`、`etc/systemd/system/augus-autoupdate.{service,timer}` | `/etc/augusos/autoupdate.conf`、`/var/lib/augusos/autoupdate/state.json`、`/var/log/augusos/autoupdate.log`、`/run/augusos/autoupdate.{lock,pid}` | 开机约 2 分钟后自动更新 CPU 微码、GPU 驱动（NVIDIA 走 `ubuntu-drivers autoinstall`；AMD/Intel 走 Mesa/Vulkan）、`linux-firmware`、内核与用户态；默认全开、可分别关闭；不自动重启；Live 默认跳过。 |
 | **OpenCode 集成** | `/usr/local/bin/opencode`（**不跟踪**）、`augus-code`、`augus-nim-relay` | `/etc/skel/.config/opencode/opencode.json`（600，**不跟踪**） | 206 MB 单文件 ELF 与预置配置被 `.gitignore`（`opencode` / `opencode.json`）排除；新克隆仓库需要自行放入二进制与配置，否则构建出的 ISO 不带预置 OpenCode。 |
+
+### AutoUpdate 集成要点
+
+- **入口**：`augus autoupdate ...`（命令中心）→ `augus-autoupdate`（CLI）→ `autoupdate_engine.py`（引擎）；GTK3 控制中心 `augus-autoupdate-gui`（WMClass `AugusOS-AutoUpdate`），同时注册在 Settings 第 12 分区、Hub、Welcome 第 12 张卡片、Spotlight、Island 右键菜单、Lingo「打开自动更新」与 Setup 内置清单第 12 组；**不额外占用桌面入口与 Dock**（保持 17 desktop / 22 dock）。
+- **开机执行链路**：`augus-autoupdate.timer`（`OnBootSec=2min`, `AccuracySec=30s`, `WantedBy=timers.target`）→ `augus-autoupdate.service`（`Type=oneshot`, `ExecStart=/usr/local/bin/augus-autoupdate boot-run`, `After/Wants=network-online.target`, `Nice=10`, `IOSchedulingClass=idle`）。`customize_airootfs.sh` 调用 `enable_timer augus-autoupdate.timer`，systemd 不可用时回退创建 `/etc/systemd/system/timers.target.wants/augus-autoupdate.timer` 软链。
+- **默认策略**（`/etc/augusos/autoupdate.conf`，用户可编辑，键见 `CONFIG_SPEC`）：`enabled=true`、`drivers=true`、`kernel=true`、`userspace=true`、`phased_updates=true`、`check_network=true`、`skip_live=true`、`kernel_package=linux-generic-hwe-22.04`。
+- **一次开机只执行一次**：`boot-run` 先检查 `skip_live` → `enabled` → 同 `boot_id` 已执行则 `skipped_already_ran` → 全类关闭 `nothing_to_do` → 只读 dry-run → root 检查 → `flock`（并发运行返回 `skipped_locked`）→ 网络检查（`check_network`，离线记 `skipped_offline` 并跳过）→ `apt-get update` → 用户态 `full-upgrade -y` → 驱动计划包安装 + NVIDIA `ubuntu-drivers autoinstall` → 内核包安装 → 重启检测 → 写状态/历史/日志。
+- **硬件识别**：CPU 读取 `/proc/cpuinfo` 的 `vendor_id/model name`，Intel→`intel-microcode`、AMD→`amd64-microcode`、未知→跳过微码并记录 note；GPU 读取 `/sys/class/drm/card*/device/vendor`（`0x10de` NVIDIA / `0x1002` AMD / `0x8086` Intel），无 DRM 时尝试 `lspci -nn`。AMD/Intel GPU 追加 `mesa-vulkan-drivers`、`libgl1-mesa-dri`、`libegl-mesa0`、`libglx-mesa0`；NVIDIA 追加 `ubuntu-drivers-common` 并执行 `ubuntu-drivers autoinstall`；总是包含 `linux-firmware`。
+- **apt 参数**：全部使用 `DEBIAN_FRONTEND=noninteractive`、`APT_LISTCHANGES_FRONTEND=none`、`NEEDRESTART_MODE=l`，`Dpkg::Options=--force-confdef/--force-confold`、`DPkg::Lock::Timeout=120`；`phased_updates=true` 时加 `APT::Get::Always-Include-Phased-Updates=true`（只用于 install/full-upgrade，`apt-get update` 不带分阶段选项）。
+- **重启检测**：`/var/run/reboot-required` 存在，或 `/boot/vmlinuz-*` 中版本号最新的内核不等于当前 `uname -r` 时标记 `reboot_required`，记录原因；引擎绝不自动重启。
+- **状态/日志/锁**：状态 `/var/lib/augusos/autoupdate/state.json`（`last_run` + 最近 20 条 `history`），日志 `/var/log/augusos/autoupdate.log`（超过 2 MiB 自动截到约 1 MiB 保留尾部，权限 0644），运行锁与 PID `/run/augusos/autoupdate.{lock,pid}`；`status --json` / `check` 只读，不弹 pkexec；`set` / `run` 在非 root 下通过 `pkexec`（有 `DISPLAY`）或提示 `sudo`。
+- **配置写入**：`write_config` 保留注释和未知行，仅替换已知键并补齐缺失键，临时文件原子替换为 0644；非法布尔值或包名（不符合 `^[A-Za-z0-9][A-Za-z0-9+._-]*$`）拒绝。
+- **测试钩子**：`AUGUS_AUTOUPDATE_CONFIG`、`_STATE_DIR`、`_LOG`、`_RUN_DIR`、`_APT_BIN`、`_UBUNTU_DRIVERS_BIN`、`_SYSTEMCTL_BIN`、`_DRM_DIR`、`_CPUINFO`、`_OS_RELEASE`、`_BOOT_DIR`、`_UNAME`、`_BOOT_ID`、`_CMDLINE`、`_REBOOT_REQUIRED`、`_ALLOW_NONROOT=1`、`_SKIP_NETWORK_CHECK=1`、`_FORCE_OFFLINE=1`、`_NETWORK_HOST`；CLI 提权禁用 `AUGUS_AUTOUPDATE_NO_PKEXEC`，Settings 沿用 `AUGUS_SETTINGS_NO_PKEXEC`。
+- **Live 判定边界**：仅当 `/proc/cmdline` 含 `boot=casper`/`casper`，或存在 `/run/live/medium`、`/run/casper`、`/cdrom/.disk/info`、`/cdrom/casper` 才视为 Live；**不能仅凭空的 `/cdrom` 挂载点目录判定**（普通安装版 Ubuntu 也可能有该目录）。
+- **诚实边界**：只使用系统已配置的 Ubuntu 官方源，不替换 `/etc/apt/sources.list`、不做 `do-release-upgrade`、不跨发行版、不安装仓库外第三方闭源驱动；只支持 Ubuntu 22.04（jammy）体系；NVIDIA autoinstall 失败会记为 `partial` 并保留 `driver_errors`，不会假装成功。Secure Boot/MOK 环境、真实 NVIDIA/AMD 驱动升级、真实 systemd 开机计时、apt 锁竞争与重启生效均待在真机/最终 ISO 验证。
 
 ### RemoteDesk 集成要点
 
@@ -177,6 +195,7 @@ cd augusos
 timeout 300 bash tests/remote/run_all.sh    # 14 项
 timeout 300 bash tests/breathe/run_all.sh   # 36 项（engine 17 + gui 6 + ai 5 + integrations 8）
 timeout 300 bash tests/region/run_all.sh    # 20 项（基础 10 + 进阶 10）
+timeout 300 bash tests/autoupdate/run_all.sh # 11 组（配置/检测/计划/执行/重启/开机语义/CLI/systemd/GUI/入口注册）
 ```
 
 语法检查：
@@ -195,6 +214,7 @@ python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 | RemoteDesk | 静态集成、status、策略、Server 模式拒绝、fake ufw、GTK stub 控制中心、Lingo、Xvfb+ffmpeg 真实启动、真实自签 HTTPS 服务、配对登录、只读切换、重置密码、自启与脱敏日志 | 真实手机浏览器、真实公网 IPv6、Safari 自签证书信任、真实 ufw/polkit、真实 Xfce 渲染、最终 ISO |
 | Breathe | 隔离引擎/CLI 17 项、GUI stub 6 项、mock AI 5 项、集成 8 项；Root 门禁、快照/回滚、白名单/路径逃逸拒绝、规则与提示词可编辑 | 真实 root 会话 + 真实 `sysctl/systemctl/apt-get` 系统变更、真实 Xfce 渲染 |
 | 区域模拟 | 本机模拟真实 HTTP 定位服务、切换城市、时区回滚；真实出口 20 项（mock HTTP/HTTPS Geo、mock SOCKS5/HTTP 代理、fake ssh/wg-quick/openvpn/nft） | 真实美国节点、真实 nftables 规则、DNS/IPv6 泄漏、真实 Xfce 节点配置窗口 |
+| AutoUpdate | 11 组：配置默认值与注释保留/非法值拒绝、日志轮转、Intel/AMD/未知 CPU 与 NVIDIA/AMD/Intel GPU 识别、驱动计划、dry-run/`--only` 分类、完整顺序与 apt 参数/环境变量、phased 开关、重启检测、boot 语义（禁用/Live/已跑/离线/锁/全关）、CLI 全部子命令与提权提示、systemd 单元静态断言、GTK stub 控制中心刷新/开关/检查/更新/日志、7 个系统入口注册（fake apt/ubuntu-drivers/systemctl） | 真实开机 systemd timer 触发、真实 apt 升级 NVIDIA/AMD 驱动与内核、Secure Boot/MOK、apt 锁竞争、真实重启生效、真实 Xfce 渲染、最终 ISO |
 | Frost / Shift | Frost 以 signal 后端冻结 `sleep`、fake cgroup 验证；Shift CPU 路径与 3 个负载基准 | 真实 root cgroup+swap 释放内存、真实窗口灰卡；CUDA+PyTorch GPU 路径 |
 | 构建 / 安装 | `build-ubuntu.sh` 历史记录称完整跑通过；本轮只做静态整合断言 | 本次最新源码重新打包 ISO、Live / 安装器 / 启动链实机点验 |
 
@@ -238,7 +258,7 @@ python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 
 ### 7.3 代码与界面风格
 
-- **语言**：系统 UI 与 CLIs 用中文；命令、选项和路径用英文；桌面图标统一用简单 emoji 标志（已有约定：⚙️ 设置、❄️ Frost、⚡ Shift、🗣️ 语令、🌍 区域、🧬 Breathe、📱 RemoteDesk、🧩 快捷指令、⌨️ 快速使用）。
+- **语言**：系统 UI 与 CLIs 用中文；命令、选项和路径用英文；桌面图标统一用简单 emoji 标志（已有约定：⚙️ 设置、❄️ Frost、⚡ Shift、🗣️ 语令、🌍 区域、🧬 Breathe、📱 RemoteDesk、🔄 自动更新、🧩 快捷指令、⌨️ 快速使用）。
 - **GUI**：GTK3 + CSS，沿用液态玻璃面板/圆角/半透明风格；窗口设置 `WMClass` 为 `AugusOS-<Name>`，保证单实例与图标匹配。
 - **Python**：优先标准库；导入 PyGObject 的入口要允许在无 GTK 环境下被测试（或提供 stub 测试）；不要依赖第三方库除非 `packages.jammy` 已包含或自带回退。
 - **Shell**：`#!/usr/bin/env bash` + `set -euo pipefail`；路径引用加引号；不得硬编码 `/home/user` 等个人目录。
@@ -261,10 +281,11 @@ python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 - [ ] **真实出口真机验收**：真实节点、真实 nftables Kill-Switch、DNS/IPv6 泄漏检查、断线守护长期稳定性。
 - [ ] **Frost 真实释放内存**：root 可写 cgroup v2 + swap 环境下的 `memory.reclaim` 与真实窗口占位。
 - [ ] **Shift GPU 路径**：CUDA + PyTorch 环境中的 matmul 调度与基准。
+- [ ] **AutoUpdate 真机验收**：真实 systemd timer 开机触发、真实 `apt-get` 驱动/内核/用户态升级、NVIDIA `ubuntu-drivers autoinstall` 在 Secure Boot/MOK 机器上的结果、重启生效与 apt 锁竞争。
 - [ ] **Breathe 后续**：AI 修改自身源码的副本测试/原子替换管线、旧快照自动清理、多用户隔离。
 - [ ] **macos-de**：Rust/Smithay 合成器仍有大量编译错误，仅作实验源码保留，不进默认 ISO。
 - [ ] **OpenCode 二进制分发**：206 MB ELF 目前未纳入仓库，需单独提供获取/放置方式。
-- [ ] **CI**：当前无 GitHub Actions；可优先把三套隔离测试接到 CI。
+- [ ] **CI**：当前无 GitHub Actions；可优先把四套隔离测试（breathe / region / remote / autoupdate）接到 CI。
 
 ---
 
@@ -276,6 +297,10 @@ augus status
 augus doctor
 augus mode work|game|studio|root|server
 augus remote status
+augus autoupdate status
+augus autoupdate check
+augus autoupdate disable   # 关闭开机自动更新（改 /etc/augusos/autoupdate.conf）
+augus autoupdate gui
 augus region status
 augus breathe status
 augus lingo "打开深色模式，然后开启帧生成"
@@ -287,6 +312,7 @@ sudo bash scripts/build-ubuntu.sh
 bash tests/remote/run_all.sh
 bash tests/breathe/run_all.sh
 bash tests/region/run_all.sh
+bash tests/autoupdate/run_all.sh
 ```
 
 有问题先看 [V1.0.0_新增与验证说明.txt](./V1.0.0_新增与验证说明.txt) 里的验证边界，再提 Issue；带上你的系统环境、命令输出和复现步骤，会比一句“用不了”更容易被修好。

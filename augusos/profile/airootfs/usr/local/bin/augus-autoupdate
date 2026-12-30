@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus OS 27 January —— augus-autoupdate CLI（V1.0.0）。"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for _p in (os.path.normpath(os.path.join(HERE, "..", "lib", "augusos")), "/usr/local/lib/augusos"):
+    if os.path.isdir(_p) and _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import autoupdate_engine as au  # noqa: E402
+
+VERSION = au.AUGUS_VERSION
+
+
+def _json_out(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def _root_ok():
+    return os.geteuid() == 0 or au._allow_nonroot()
+
+
+def _elevate(args):
+    """非 root 时尝试 pkexec（有 DISPLAY）重跑当前命令；否则提示 sudo。"""
+    if os.environ.get("AUGUS_AUTOUPDATE_NO_PKEXEC") == "1":
+        pk = None
+    else:
+        pk = shutil.which("pkexec")
+    if pk and os.environ.get("DISPLAY"):
+        try:
+            cp = subprocess.run([pk, os.path.realpath(os.path.abspath(__file__))] + list(args))
+            return cp.returncode
+        except Exception as exc:  # noqa: BLE001
+            print("授权启动失败：%s" % exc, file=sys.stderr)
+            return 1
+    print("需要管理员权限：sudo augus-autoupdate %s" % " ".join(args), file=sys.stderr)
+    return 1
+
+
+def _human_run(res, check=False):
+    if res.get("status") == "dry_run":
+        plan = res.get("plan") or {}
+        cats = plan.get("categories") or {}
+        print("🔍 仅检查（dry-run），不会修改系统")
+        print("类别：驱动=%s ｜ 内核=%s ｜ 用户态=%s" % (
+            "开" if cats.get("drivers") else "关", "开" if cats.get("kernel") else "关",
+            "开" if cats.get("userspace") else "关"))
+        if cats.get("userspace"):
+            print("将执行：apt-get update → apt-get full-upgrade -y")
+        if cats.get("drivers"):
+            dp = plan.get("drivers") or {}
+            print("CPU 微码：%s ｜ GPU：%s" % (
+                (dp.get("cpu") or {}).get("microcode_package") or "无",
+                " / ".join(g.get("name", "?") for g in (dp.get("gpus") or [])) or "未检测到"))
+            if dp.get("packages"):
+                print("驱动/固件包：%s" % " ".join(dp.get("packages", [])))
+            for a in dp.get("actions", []):
+                print("驱动动作：%s" % a.get("title"))
+            for n in dp.get("notes", []):
+                print("提示：%s" % n)
+        if cats.get("kernel"):
+            print("内核包：%s" % (plan.get("kernel") or {}).get("package"))
+        if plan.get("reboot_required"):
+            print("当前已需要重启")
+        return
+    icon = "✅" if res.get("ok") else "❌"
+    print("%s %s" % (icon, res.get("message", res.get("status", ""))))
+    if res.get("reboot_required"):
+        print("🔁 需要重启：%s" % (res.get("reboot_reason") or "内核/驱动更新后需重启生效"))
+    if res.get("status") in ("skipped_offline", "skipped_disabled", "skipped_already_ran", "skipped_live", "skipped_locked", "nothing_to_do"):
+        return
+
+
+def cmd_status(args):
+    s = au.status()
+    if "--json" in args:
+        _json_out(s)
+    else:
+        print(au.human_status(s))
+    return 0
+
+
+def cmd_set(args):
+    if len(args) < 2:
+        print("用法：augus-autoupdate set <key> <value>", file=sys.stderr)
+        return 2
+    key, value = args[0], args[1]
+    if not _root_ok():
+        if os.environ.get("AUGUS_AUTOUPDATE_NO_PKEXEC") == "1" or not os.environ.get("DISPLAY"):
+            return _elevate(["set", key, value])
+        # 允许测试钩子下直接；否则用 pkexec 重跑
+        return _elevate(["set", key, value])
+    try:
+        cfg = au.set_config(key, value)
+    except Exception as exc:  # noqa: BLE001
+        print("❌ 设置失败：%s" % exc, file=sys.stderr)
+        return 1
+    if key == "enabled":
+        print("✅ 开机自动更新：%s" % ("已开启" if cfg["enabled"] else "已关闭"))
+    else:
+        v = cfg[key]
+        print("✅ %s = %s" % (key, ("true" if v else "false") if isinstance(v, bool) else v))
+    return 0
+
+
+def _parse_run_args(args):
+    dry = "--dry-run" in args
+    only = None
+    i = 0
+    while i < len(args):
+        if args[i] == "--only" and i + 1 < len(args):
+            only = args[i + 1]
+            i += 2
+            continue
+        i += 1
+    return dry, only, ("--json" in args)
+
+
+def cmd_run(args, check=False):
+    dry, only, jsonout = _parse_run_args(args)
+    if check:
+        dry = True
+    if not dry and not _root_ok():
+        return _elevate(["run"] + list(args))
+    res = au.run_update(dry_run=dry, only=only, boot=False)
+    if jsonout:
+        _json_out(res)
+    else:
+        if check:
+            _human_run(res, check=True)
+        else:
+            _human_run(res)
+    return 0 if res.get("ok") else 1
+
+
+def cmd_boot(args):
+    res = au.run_update(boot=True)
+    if "--json" in args:
+        _json_out(res)
+    else:
+        print(res.get("message", res.get("status", "")))
+    if res.get("status") not in ("success", "partial", "skipped_disabled", "skipped_offline", "skipped_already_ran", "skipped_live", "skipped_locked", "nothing_to_do"):
+        return 1
+    return 0 if res.get("ok") else 1
+
+
+def cmd_config(args):
+    if args and args[0] == "path":
+        print(au.config_path())
+        return 0
+    _json_out({"path": au.config_path(), "config": au.read_config()})
+    return 0
+
+
+def cmd_log(args):
+    n = 20
+    if "-n" in args:
+        try:
+            n = int(args[args.index("-n") + 1])
+        except Exception:  # noqa: BLE001
+            pass
+    lines = au.log_tail(n)
+    if lines:
+        print("\n".join(lines))
+    else:
+        print("（暂无日志：%s）" % au.log_path())
+    return 0
+
+
+def cmd_gui():
+    cand = os.path.join(HERE, "augus-autoupdate-gui")
+    exe = cand if os.path.exists(cand) else (shutil.which("augus-autoupdate-gui") or "/usr/local/bin/augus-autoupdate-gui")
+    if not os.path.exists(exe):
+        print("找不到 augus-autoupdate-gui", file=sys.stderr)
+        return 1
+    try:
+        return subprocess.call([exe])
+    except Exception as exc:  # noqa: BLE001
+        print("启动 GUI 失败：%s" % exc, file=sys.stderr)
+        return 1
+
+
+def help_text():
+    return """🔄 augus-autoupdate —— Augus OS 27 January 开机自动更新（V1.0.0）
+
+用法：
+  augus-autoupdate status [--json]        查看开关、上次运行、定时器、检测到的 CPU/GPU
+  augus-autoupdate enable | disable       开启 / 关闭开机自动更新（需要管理员授权）
+  augus-autoupdate set <key> <value>      修改配置：enabled drivers kernel userspace
+                                          phased_updates check_network skip_live kernel_package
+  augus-autoupdate config [path]          查看当前策略与配置文件路径
+  augus-autoupdate check [--json]         仅检查（dry-run），不修改系统
+  augus-autoupdate run [--dry-run] [--only drivers,kernel,userspace] [--json]
+                                          立即执行一次自动更新（需要 root / pkexec）
+  augus-autoupdate boot-run               供 systemd timer 调用：开机后执行一次
+  augus-autoupdate log [-n N]             查看最近 N 行更新日志
+  augus-autoupdate gui                    打开图形控制中心
+  augus-autoupdate version | help
+
+说明：默认只使用系统已有 Ubuntu 软件源；默认开启驱动/内核/用户态更新，默认不自动重启；
+      Live ISO 默认不执行（skip_live=true）；设 enabled=false 可完全关闭开机自动更新。"""
+
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        args = ["status"]
+    cmd = args[0]
+    rest = args[1:]
+    if cmd in ("help", "-h", "--help"):
+        print(help_text()); return 0
+    if cmd in ("version", "--version"):
+        print("Augus AutoUpdate · Augus OS 27 January · %s" % VERSION); return 0
+    if cmd == "status":
+        return cmd_status(rest)
+    if cmd == "enable":
+        return cmd_set(["enabled", "true"])
+    if cmd == "disable":
+        return cmd_set(["enabled", "false"])
+    if cmd == "set":
+        return cmd_set(rest)
+    if cmd in ("check", "plan", "dry-run"):
+        return cmd_run(rest, check=True)
+    if cmd == "run":
+        return cmd_run(rest, check=False)
+    if cmd in ("boot-run", "boot"):
+        return cmd_boot(rest)
+    if cmd == "config":
+        return cmd_config(rest)
+    if cmd == "log":
+        return cmd_log(rest)
+    if cmd in ("gui", "open"):
+        return cmd_gui()
+    print("未知子命令：%s\n\n%s" % (cmd, help_text()), file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

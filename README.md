@@ -23,6 +23,7 @@ Augus OS 27 January 是一套中文桌面 Linux：底子是大家熟悉的 Ubunt
 | 🧬 **Augus Breathe 呼吸引擎** | 告诉它“性能不好用”“磁盘该清了”，它会先体检、生成可编辑提案；只有进入 Root 模式才允许执行，执行前有快照，失败自动回滚。 |
 | 🌍 **Augus 区域模拟** | 把本机的时区、语言、坐标和定位接口模拟成另一个国家或城市；也支持接入自己的 SOCKS5 / HTTP / SSH / WireGuard / OpenVPN 节点来真正改变出口。 |
 | 📱 **Augus RemoteDesk** | 用手机或平板浏览器远程控制电脑桌面；支持自签 HTTPS、二维码配对、只读查看、登录自启，以及 ufw 单端口放行。 |
+| 🔄 **Augus 自动更新** | 开机约 2 分钟后自动更新 CPU/GPU 驱动、固件、内核与用户态软件包；默认全开、可随时关闭，更新后不擅自重启；Live ISO 默认跳过。 |
 | 🗣️ **Augus 语令** | 用中文直接说“打开深色模式，然后开启帧生成”“把远程控制设为只读”，先预览动作卡，确认后才执行，还能撤销。 |
 | ❄️⚡ **Frost + Shift** | Frost 把暂时不用的程序冻结并尝试释放内存（不支持时如实提示）；Shift 会在 CPU / GPU 都能跑的负载之间做真实调度。 |
 
@@ -32,9 +33,16 @@ Augus OS 27 January 是一套中文桌面 Linux：底子是大家熟悉的 Ubunt
 
 - **日常软件**：Firefox、LibreOffice、GIMP、Inkscape、VLC、mpv、Thunar、终端、截图、Timeshift、GParted、btop、htop 等。
 - **中文体验**：简体中文界面、fcitx5 拼音输入法，安装后按 `Ctrl+Space` 切换中英文。
-- **Augus 自研应用**：Augus Hub 控制中心、Augus 设置、欢迎中心、灵动岛、Spotlight、初始设置向导、Augus 语令、快捷指令、AUGUS 快速使用、区域模拟、Augus Frost、Augus Shift、Augus Breathe、Augus RemoteDesk 和主题引擎。
+- **Augus 自研应用**：Augus Hub 控制中心、Augus 设置、欢迎中心、灵动岛、Spotlight、初始设置向导、Augus 语令、快捷指令、AUGUS 快速使用、区域模拟、Augus Frost、Augus Shift、Augus Breathe、Augus RemoteDesk、Augus 自动更新和主题引擎。
 - **AI 助手**：设置向导里可以填自己的 OpenAI 兼容 API；也集成了 OpenCode 编程助手（公开源码仓库不跟踪 206 MB 的可执行文件，自行构建时需要单独放置）。
-- **桌面入口**：17 个 Augus 桌面入口、22 个 Dock 图标、14 张欢迎中心卡片、11 个设置分区，常用功能都能点得到。
+- **桌面入口**：17 个 Augus 桌面入口、22 个 Dock 图标、14 张欢迎中心卡片、12 个设置分区、12 组内置软件清单，常用功能都能点得到。
+
+### 🔄 自动更新怎么用
+
+- 默认开启：开机约 2 分钟后由 `augus-autoupdate.timer` 自动检查并安装 CPU 微码、GPU 驱动/固件、内核 `linux-generic-hwe-22.04` 和 Ubuntu 用户态更新。
+- 想关掉：⚙️ Augus 设置 → 🔄 自动更新 → 「⏸ 关闭开机更新」，或运行 `augus autoupdate disable`；也可以单独关闭驱动 / 内核 / 用户态三类更新。
+- 不擅自重启：装完内核或微码后会在状态和下次开机提示需要重启；Live ISO 默认不执行自动更新。
+- 诚实边界：只使用系统已配置的 Ubuntu 官方软件源，不换源、不跨发行版升级，也不安装第三方闭源源中没有的驱动。
 
 ---
 
@@ -80,14 +88,15 @@ augusos/out/augusos-V1.0.0-amd64.iso
 
 已经做到的：
 
-- 最新 V1.0.0 功能（包括 RemoteDesk、Breathe、区域模拟、快捷指令、快速使用、Frost、Shift、语令）都已经并入 `profile/airootfs` 源码。
-- 自动测试全部通过：RemoteDesk 集成 **14 项**、Breathe **36 项**、区域模拟 **20 项**；Python / Shell 语法检查通过。
+- 最新 V1.0.0 功能（包括 RemoteDesk、Breathe、自动更新、区域模拟、快捷指令、快速使用、Frost、Shift、语令）都已经并入 `profile/airootfs` 源码。
+- 自动测试全部通过：RemoteDesk 集成 **14 项**、Breathe **36 项**、区域模拟 **20 项**、自动更新 **11 组**；Python / Shell 语法检查通过。
 
 还没做到的：
 
 - 尚未重新打包最终 ISO，也没有经过真实 Xfce 桌面逐项点验。
 - GTK 界面目前主要用无头 GTK stub 验证逻辑；ufw、Kill-Switch 用模拟命令验证规则。
 - 真实手机浏览器、公网 IPv6 入口、Safari 信任自签证书、真实外部节点和真实 nftables 防火墙仍待真机验收。
+- 自动更新的真实开机 systemd 定时执行、真实 apt 升级 NVIDIA/AMD 驱动与内核重启仍待在实机/最终 ISO 验收（当前用 fake apt/ubuntu-drivers/systemctl 与 GTK stub 验证）。
 - `macos-de` 合成器仍是实验路线，暂不进入默认 ISO。
 
 ---

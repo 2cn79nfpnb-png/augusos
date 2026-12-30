@@ -44,6 +44,7 @@ APP_ALIASES = [
     (("语令", "lingo"), "augus-lingo-gui", "Augus 语令"),
     (("呼吸引擎", "呼吸", "breathe", "自适应"), "augus-breathe-gui", "Augus Breathe 呼吸引擎"),
     (("远程桌面", "远程控制", "remotedesk", "remote desk"), "augus-remote-gui", "Augus RemoteDesk 远程桌面"),
+    (("自动更新", "驱动更新", "autoupdate", "updater"), "augus-autoupdate-gui", "Augus 自动更新"),
     (("灵动岛", "island"), "augus-island", "灵动岛"),
     (("终端", "terminal"), "xfce4-terminal", "终端"),
     (("文件管理器", "文件", "thunar"), "thunar", "文件管理器"),
@@ -219,6 +220,10 @@ def _parse_theme(raw, t):
     if not mode:
         return None
     has_theme_word = bool(re.search(r"主题|外观|配色|壁纸|模式", t))
+    if mode == "auto" and not has_theme_word and not re.fullmatch(
+            r"(?:打开|开启|启用|切换|切到|切换到|换为|换成|改为|改成|调成|调为|设为|设成)?(?:一下)?(?:自动|auto)", t):
+        # 「打开自动更新」等是应用启动句，不应被「自动」主题抢走；主题句需带「主题/外观…」或就是单独的自动
+        return None
     has_verb = bool(re.search(r"切换|切到|切为|换成|换为|改为|改成|调成|调为|设为|设成|变成|变为|开启|打开|启用|关闭|关掉|取消|退出|用|换|改|调|切|设", t))
     off = bool(re.search(r"关闭|关掉|取消|退出|停用|禁用", t))
     if off:
@@ -494,7 +499,7 @@ def help_text():
         "  ⚡ 调度：「运行哈希任务」「运行矩阵乘法」「用 GPU 跑 256 矩阵乘法」「跑一下 Shift 基准测试」\n"
         "  🧬 Breathe：「让系统呼吸：优化性能」「打开呼吸引擎」——只生成可编辑提案，执行修改需 Root 模式\n"
         "  📱 Augus RemoteDesk（远程桌面）：「打开远程桌面」打开控制中心；「启动远程桌面」「停止远程桌面」「把远程控制设为只读」「把远程控制设为允许操作」直接操作真实服务\n"
-        "  🚀 应用：「打开设置」「打开应用库」「打开终端」「打开区域模拟」「打开远程桌面」\n"
+        "  🚀 应用：「打开设置」「打开应用库」「打开终端」「打开区域模拟」「打开远程桌面」「打开自动更新」\n"
         "  🔗 多动作：「打开深色模式，然后开启帧生成」\n"
         "先预览，确认后才执行；每个可撤销动作都可运行 augus-lingo undo 撤回上一步。"
     )

@@ -27,6 +27,19 @@ enable_unit() {  # enable_unit <unit>
     return 1
 }
 
+enable_timer() {  # enable_timer <unit>：systemd 不可用时回退 timers.target.wants 软链
+    local unit="$1"
+    if systemctl enable "$unit" >/dev/null 2>&1; then return 0; fi
+    local frag
+    frag="$(ls "/etc/systemd/system/$unit" "/lib/systemd/system/$unit" "/usr/lib/systemd/system/$unit" 2>/dev/null | head -1 || true)"
+    if [ -n "$frag" ]; then
+        mkdir -p /etc/systemd/system/timers.target.wants
+        ln -sf "$frag" "/etc/systemd/system/timers.target.wants/$unit"
+        return 0
+    fi
+    return 1
+}
+
 # ===== 1. 品牌信息 =====
 if [[ "$DISTRO" == "arch" ]]; then
     cat > /etc/os-release <<'EOF'
@@ -165,6 +178,8 @@ else
     enable_unit augus-mode-guard.service || true
     enable_unit augus-netd.service || true
     enable_unit augus-framegen.service || true
+    # 开机自动更新：timer 在进入系统约 2 分钟后触发 oneshot 服务；用户可在设置/自动更新中心关闭
+    enable_timer augus-autoupdate.timer || true
     systemctl set-default graphical.target >/dev/null 2>&1 || ln -sf /lib/systemd/system/graphical.target /etc/systemd/system/default.target
     # 关掉 live 不需要的服务，加快开机
     systemctl disable cups-browsed.service 2>/dev/null || true

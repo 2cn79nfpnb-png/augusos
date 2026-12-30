@@ -51,6 +51,8 @@ SYSTEM_ACTIONS = [
      ["/usr/local/bin/augus-settings"], False),
     (("应用库", "控制中心", "hub", "体检"), "🚀 打开 Augus Hub 应用库与控制中心",
      ["/usr/local/bin/augus-hub"], False),
+    (("自动更新", "autoupdate", "驱动更新", "更新驱动", "系统更新"), "🔄 打开 Augus 自动更新中心（驱动 / 内核 / 用户态）",
+     ["/usr/local/bin/augus-autoupdate-gui"], False),
     (("区域模拟", "region", "地区", "城市", "模拟"), "🌍 打开 Augus 区域模拟",
      ["/usr/local/bin/augus-region-gui"], False),
     (("快捷指令", "shortcut", "shortcuts", "自动化"), "🧩 打开 Augus 快捷指令",

@@ -22,6 +22,17 @@ os.environ.update({
     "AUGUS_OPENCODE_CONFIG": os.path.join(TMP, "opencode.json"), "AUGUS_SHIFT_STATE": os.path.join(TMP, "shift"),
     "AUGUS_FROST_STATE": os.path.join(TMP, "frost"), "AUGUS_REGION_STATE": os.path.join(TMP, "region"),
     "AUGUS_FRAMEGEN_STATE": os.path.join(TMP, "framegen"),
+    "AUGUS_AUTOUPDATE_CONFIG": os.path.join(AIROOT, "etc/augusos/autoupdate.conf"),
+    "AUGUS_AUTOUPDATE_STATE_DIR": os.path.join(TMP, "au-state"),
+    "AUGUS_AUTOUPDATE_LOG": os.path.join(TMP, "au.log"),
+    "AUGUS_AUTOUPDATE_RUN_DIR": os.path.join(TMP, "au-run"),
+    "AUGUS_AUTOUPDATE_DRM_DIR": os.path.join(TMP, "au-drm"),
+    "AUGUS_AUTOUPDATE_CPUINFO": os.path.join(TMP, "au-cpuinfo"),
+    "AUGUS_AUTOUPDATE_BOOT_DIR": os.path.join(TMP, "au-boot"),
+    "AUGUS_AUTOUPDATE_UNAME": "6.8.0-40-generic",
+    "AUGUS_AUTOUPDATE_CMDLINE": os.path.join(TMP, "au-cmdline"),
+    "AUGUS_AUTOUPDATE_ALLOW_NONROOT": "1",
+    "AUGUS_AUTOUPDATE_SKIP_NETWORK_CHECK": "1",
 })
 os.makedirs(os.path.join(TMP, "mode"), exist_ok=True); open(os.path.join(TMP, "mode", "current"), "w").write("work\n")
 os.makedirs(os.path.join(TMP, "run"), mode=0o700, exist_ok=True)
@@ -43,26 +54,30 @@ def walk(w, labels):
 
 
 try:
-    # Settings 11 sections
+    # Settings 12 sections
     sm = load("augus_settings_mod", os.path.join(BIN, "augus-settings")); win = sm.SettingsWindow(); win.show_all()
     sections = win.content.get_children(); titles = []
     for card in sections:
         labs = [c.get_text() for c in card.get_children() if hasattr(c, "get_text")]
         if labs: titles.append(labs[0])
-    assert len(sections) == 11, (len(sections), titles)
+    assert len(sections) == 12, (len(sections), titles)
     assert any("Augus Breathe" in t for t in titles), titles
     assert any("RemoteDesk" in t for t in titles), titles
+    assert any("自动更新" in t for t in titles), titles
     assert "Augus Breathe" in win.breathe_label.get_text() or "状态读取失败" in win.breathe_label.get_text()
     assert "RemoteDesk" in win.remote_label.get_text()
-    print("PASS: Settings 11 sections including Breathe + RemoteDesk; label =", win.remote_label.get_text().splitlines()[0])
+    assert "Augus AutoUpdate" in win.autoupdate_label.get_text() or "自动更新" in win.autoupdate_label.get_text(), win.autoupdate_label.get_text()
+    print("PASS: Settings 12 sections including Breathe + RemoteDesk + AutoUpdate; label =", win.remote_label.get_text().splitlines()[0])
 
     # Hub
     hm = load("augus_hub_mod", os.path.join(BIN, "augus-hub")); hw = hm.HubWindow(); hw.show_all()
     labels = []; walk(hw, labels)
     assert "🧬 自适应" in labels
     assert "📱 远程桌面" in labels
+    assert "🔄 自动更新" in labels
     assert any("Breathe" in str(x) for x in labels)
-    print("PASS: Hub has Breathe + RemoteDesk app buttons and subtitle")
+    assert any("自动更新" in str(x) for x in labels)
+    print("PASS: Hub has Breathe + RemoteDesk + AutoUpdate app buttons and subtitle")
 
     # Welcome 14 cards
     wm = load("augus_welcome_mod", os.path.join(BIN, "augusos-welcome")); ww = wm.WelcomeWindow(); ww.show_all()
@@ -79,7 +94,8 @@ try:
     sp = load("augus_spot_mod", os.path.join(BIN, "augus-spotlight"))
     assert any("Breathe" in str(a[1]) or "呼吸" in str(a[0]) for a in sp.SYSTEM_ACTIONS)
     assert any("RemoteDesk" in str(a[1]) for a in sp.SYSTEM_ACTIONS)
-    print("PASS: Spotlight has Breathe + RemoteDesk actions")
+    assert any("autoupdate" in str(a[1]) or "自动更新" in str(a[0]) for a in sp.SYSTEM_ACTIONS)
+    print("PASS: Spotlight has Breathe + RemoteDesk + AutoUpdate actions")
 
     # Lingo engine parse + execute breathe.request
     lm = load("lingo_mod", os.path.join(AIROOT, "usr/local/lib/augusos/lingo_engine.py"))
@@ -100,12 +116,15 @@ try:
     r4 = lm.preview("打开远程桌面")
     assert r4.get("ok") and r4["plan"]["actions"][0]["kind"] == "app.launch" and "remote" in r4["plan"]["actions"][0]["app_cmd"]
     assert "RemoteDesk" in lm.help_text()
-    print("PASS: Lingo parses Breathe request + RemoteDesk app alias; execute generates pending proposal only; legacy theme parse intact")
+    r5 = lm.preview("打开自动更新")
+    assert r5.get("ok") and r5["plan"]["actions"][0]["kind"] == "app.launch" and "autoupdate" in r5["plan"]["actions"][0]["app_cmd"]
+    assert "自动更新" in lm.help_text()
+    print("PASS: Lingo parses Breathe request + RemoteDesk/AutoUpdate app aliases; execute generates pending proposal only; legacy theme parse intact")
 
     # Setup builtin groups
     su = load("augus_setup_mod", os.path.join(BIN, "augus-setup"))
-    assert len(su.BUILTIN_GROUPS) == 11 and any("呼吸引擎" in g[0] for g in su.BUILTIN_GROUPS) and any("RemoteDesk" in g[0] for g in su.BUILTIN_GROUPS), [g[0] for g in su.BUILTIN_GROUPS]
-    print("PASS: Setup builtin groups = 11 incl. Breathe + RemoteDesk")
+    assert len(su.BUILTIN_GROUPS) == 12 and any("呼吸引擎" in g[0] for g in su.BUILTIN_GROUPS) and any("RemoteDesk" in g[0] for g in su.BUILTIN_GROUPS) and any("自动更新" in g[0] for g in su.BUILTIN_GROUPS), [g[0] for g in su.BUILTIN_GROUPS]
+    print("PASS: Setup builtin groups = 12 incl. Breathe + RemoteDesk + AutoUpdate")
 
     # desktop/dock
     desk = sorted(f for f in os.listdir(os.path.join(AIROOT, "usr/share/applications")) if f.startswith("augusos-") and f.endswith(".desktop"))
@@ -126,7 +145,8 @@ try:
     am = open(os.path.join(BIN, "augus")).read()
     assert "augus breathe" in am and "cmd_breathe" in am and "breathe|呼吸|自适应" in am
     assert "augus remote" in am and "cmd_remote" in am and "remote|remotedesk|remote-desk|远程桌面" in am
-    print("PASS: augus command center includes breathe + remote")
+    assert "augus autoupdate" in am and "cmd_autoupdate" in am and "autoupdate|auto-update|auto_update|自动更新" in am
+    print("PASS: augus command center includes breathe + remote + autoupdate")
 
     print("\nALL INTEGRATION TESTS PASSED")
 finally:

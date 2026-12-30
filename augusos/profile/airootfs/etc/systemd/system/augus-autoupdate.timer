@@ -1,0 +1,10 @@
+[Unit]
+Description=Augus OS AutoUpdate after boot (default 2 min delay)
+
+[Timer]
+OnBootSec=2min
+AccuracySec=30s
+Unit=augus-autoupdate.service
+
+[Install]
+WantedBy=timers.target

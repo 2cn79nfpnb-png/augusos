@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """Augus 设置 · 统一设置中心（GTK3，V1.0.0 原型）。
 
-集中管理：外观主题、性能（Shift/Frost）、AI 智能助手状态、Augus Breathe 自适应、区域模拟、Augus RemoteDesk 远程桌面、帧生成/灵动岛、语令自动化、首次设置向导、关于与开源。
+集中管理：外观主题、性能（Shift/Frost）、AI 智能助手状态、Augus Breathe 自适应、自动更新（CPU/GPU 驱动/内核/用户态）、区域模拟、Augus RemoteDesk 远程桌面、帧生成/灵动岛、语令自动化、首次设置向导、关于与开源。
 不直接保存或回显 API Key；AI 配置由 augus-ai / augus-setup 管理。
 """
 import json
@@ -33,7 +33,7 @@ TUTORIAL_CANDIDATES = [
     os.path.normpath(os.path.join(HERE, "..", "share", "doc", "augusos", "AugusOS_安装后设置教程.txt")),
     os.path.normpath(os.path.join(HERE, "..", "..", "..", "AugusOS_安装后设置教程.txt")),
 ]
-EMOJI_APPS = ("❄️ Frost 冰封窗口  ·  ⚡ Shift 异构调度  ·  🗣️ Augus 语令  ·  🌍 区域模拟  ·  📱 RemoteDesk 远程桌面\n"
+EMOJI_APPS = ("❄️ Frost 冰封窗口  ·  ⚡ Shift 异构调度  ·  🗣️ Augus 语令  ·  🌍 区域模拟  ·  📱 RemoteDesk 远程桌面  ·  🔄 自动更新\n"
               "🎞️ 帧生成  ·  🏝️ 灵动岛  ·  🧩 快捷指令  ·  ⌨️ AUGUS 快速使用  ·  🤖 AI 智能助手  ·  🧬 Augus Breathe  ·  🧭 设置向导  ·  🚀 应用库  ·  🎨 主题引擎")
 CSS = b"""
 window.settings { background-color: rgba(13, 15, 27, 0.97); color: #F5F5F7; font-family: "Noto Sans CJK SC", "Noto Sans", sans-serif; }
@@ -210,6 +210,16 @@ class SettingsWindow(Gtk.Window):
                        ("⚡ 应用最早的待执行提案（仅 Root）", lambda *_: self.on_breathe_apply()),
                        ("📂 打开可编辑配置", lambda *_: self.open_breathe_config())],
                       hint="用户可编辑的 AI 自适应：普通模式只诊断并生成提案（JSON/Markdown 均可编辑）；只有 🔓 Root 模式才允许执行修改。执行前自动快照，执行后验证，失败/可随时回滚。")
+
+        # 6 自动更新（CPU/GPU 驱动 · 内核 · 用户态）
+        self.autoupdate_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.autoupdate_label.get_style_context().add_class("body")
+        self._section("🔄 自动更新 · CPU/GPU 驱动 · 内核 · 用户态", self.autoupdate_label,
+                      [("🔄 打开自动更新中心", lambda *_: self.launch("augus-autoupdate-gui")),
+                       ("✅ 开启开机更新", lambda *_: self.on_autoupdate(True)),
+                       ("⏸ 关闭开机更新", lambda *_: self.on_autoupdate(False)),
+                       ("🔍 仅检查更新（dry-run）", lambda *_: self.on_autoupdate_check())],
+                      hint="开机后由 systemd timer 延迟约 2 分钟自动执行：CPU 微码、GPU 驱动（NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）与 linux-firmware、内核（linux-generic-hwe-22.04）、用户态 full-upgrade。更新内核/微码后需要重启生效，不会自动重启；Live ISO 默认跳过。关闭总开关后开机不再自动更新，仍可手动运行。策略文件：/etc/augusos/autoupdate.conf。")
 
         # 6 区域模拟
         self.region_label = Gtk.Label(label="", xalign=0, wrap=True)
@@ -400,6 +410,39 @@ class SettingsWindow(Gtk.Window):
         except Exception as exc:  # noqa: BLE001
             self._set_msg("打开失败：%s（%s）" % (exc, d), error=True)
 
+    def on_autoupdate(self, enable):
+        if os.geteuid() == 0 or os.environ.get("AUGUS_AUTOUPDATE_ALLOW_NONROOT") == "1":
+            argv = [_bin("augus-autoupdate"), "set", "enabled", "true" if enable else "false"]
+        elif shutil.which("pkexec") and os.environ.get("DISPLAY") and not os.environ.get("AUGUS_SETTINGS_NO_PKEXEC"):
+            argv = [shutil.which("pkexec"), _bin("augus-autoupdate"), "set", "enabled", "true" if enable else "false"]
+        else:
+            argv = [_bin("augus-autoupdate"), "set", "enabled", "true" if enable else "false"]
+        rc, out, err = _run(argv, timeout=90)
+        if rc == 0:
+            self._set_msg("🔄 开机自动更新：%s" % ("✅ 已开启" if enable else "⏸ 已关闭"))
+        else:
+            self._set_msg("自动更新开关修改失败（可能需要管理员授权）：%s" % _short(err or out, 180), error=True)
+        self.refresh()
+
+    def on_autoupdate_check(self):
+        rc, out, err = _run([_bin("augus-autoupdate"), "check", "--json"], timeout=90)
+        j = _json_tail(out)
+        if rc == 0 and isinstance(j, dict):
+            plan = j.get("plan") or {}
+            cats = plan.get("categories") or {}
+            dp = plan.get("drivers") or {}
+            parts = []
+            if cats.get("drivers"):
+                parts.append("驱动包: " + (" ".join(dp.get("packages") or []) or "无"))
+            if cats.get("kernel"):
+                parts.append("内核: " + str((plan.get("kernel") or {}).get("package")))
+            if cats.get("userspace"):
+                parts.append("用户态 full-upgrade")
+            self._set_msg("🔍 自动更新仅检查：" + ("；".join(parts) if parts else "全部类别已关闭"))
+        else:
+            self._set_msg("自动更新检查失败：%s" % _short(err or out, 180), error=True)
+        self.refresh()
+
     def on_remote(self, action):
         rc, out, err = _run([_bin("augus-remote"), action], timeout=60)
         if rc == 0:
@@ -517,6 +560,24 @@ class SettingsWindow(Gtk.Window):
         except Exception as exc:  # noqa: BLE001
             bt_txt = "🧬 Augus Breathe：状态读取失败（%s）" % exc
         self.breathe_label.set_text(bt_txt)
+
+        # 自动更新
+        au_txt = "🔄 自动更新：状态读取失败"
+        rc, out, err = _run([_bin("augus-autoupdate"), "status", "--json"], timeout=20)
+        aj = _json_tail(out)
+        if rc == 0 and isinstance(aj, dict):
+            acfg = aj.get("config") or {}
+            last = aj.get("last_run") or {}
+            timer = (aj.get("timer") or {}).get("state", "unknown")
+            au_txt = "🔄 自动更新：%s ｜ 驱动 %s ｜ 内核 %s ｜ 用户态 %s ｜ 开机定时器 %s\n📌 上次运行：%s%s" % (
+                "✅ 开启" if acfg.get("enabled") else "⏸ 关闭",
+                "开" if acfg.get("drivers") else "关", "开" if acfg.get("kernel") else "关",
+                "开" if acfg.get("userspace") else "关", timer,
+                ("%s（%s）%s" % (last.get("time", "?"), last.get("status", "?"), last.get("message", ""))) if last else "尚无记录",
+                (" ｜ 🔁 需要重启：" + str(last.get("reboot_reason") or "是")) if last.get("reboot_required") else "")
+        else:
+            au_txt = "🔄 自动更新：状态读取失败（%s）" % _short(err or out, 80)
+        self.autoupdate_label.set_text(au_txt)
 
         # 区域
         region_txt = "🌍 区域模拟：未启用"
