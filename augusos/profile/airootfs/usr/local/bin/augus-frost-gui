@@ -37,6 +37,12 @@ window.frost { background-color: rgba(14, 16, 28, 0.97); color: #F5F5F7; font-fa
 .ghost-sub { font-size: 14px; color: rgba(242,246,252,0.80); }
 """
 
+BACKEND_LABELS = {
+    "criu": "CRIU 检查点（dump/restore）",
+    "cgroup": "cgroup v2 + swap",
+    "signal": "SIGSTOP 仅暂停（未释放 RAM）",
+}
+
 
 def _spawn(argv):
     if os.environ.get("AUGUS_FROST_NO_SPAWN"):
@@ -86,6 +92,24 @@ class FrostWindow(Gtk.Window):
         self.status_label.get_style_context().add_class("panel")
         root.pack_start(self.status_label, False, False, 0)
 
+        # 后端选择行：CRIU 状态 + 后端下拉 + 重新检测
+        be_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        be_row.get_style_context().add_class("panel")
+        self.criu_label = Gtk.Label(label="", xalign=0, wrap=True)
+        self.criu_label.get_style_context().add_class("subtitle")
+        be_row.pack_start(self.criu_label, True, True, 0)
+        self.backend_combo = Gtk.ComboBoxText()
+        self.backend_combo.append("auto", "自动（优先 CRIU）")
+        self.backend_combo.append("cgroup", "cgroup v2 冻结（SIGSTOP）")
+        self.backend_combo.append("criu", "CRIU 检查点")
+        self.backend_combo.set_active(0)
+        be_row.pack_start(self.backend_combo, False, False, 0)
+        self.btn_redetect = Gtk.Button()
+        self.btn_redetect.set_label("🔍 重新检测")
+        self.btn_redetect.connect("clicked", self.on_redetect)
+        be_row.pack_start(self.btn_redetect, False, False, 0)
+        root.pack_start(be_row, False, False, 0)
+
         # 冻结入口
         form = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         form.get_style_context().add_class("panel")
@@ -113,9 +137,9 @@ class FrostWindow(Gtk.Window):
         root.pack_start(sw, True, True, 0)
 
         tip = Gtk.Label(
-            label="· cgroup + swap 模式：显示真实释放内存；无 cgroup/swap 时自动回退为仅暂停（不释放 RAM）。\n"
+            label="· 自动后端：CRIU 可用时走检查点 dump/restore；否则使用 cgroup v2 冻结；无 cgroup/swap 时回退 SIGSTOP 暂停（不释放 RAM）。\n"
                   "· 冻结前请保存文档；网络/音频/定时器在冻结期间可能断开或超时。\n"
-                  "· X11 下冻结窗口会尝试取消映射原窗口，并弹出灰色占位（点击解冻）；无 X11 时在下方卡片点击解冻。",
+                  "· X11 下冻结窗口会尝试取消映射原窗口，并弹出灰色占位（点击解冻）；Wayland 下窗口隐藏不可用，仅冻结进程。",
             xalign=0, wrap=True)
         tip.get_style_context().add_class("hint")
         root.pack_end(tip, False, False, 0)
@@ -125,9 +149,25 @@ class FrostWindow(Gtk.Window):
         for child in list(self.cards.get_children()):
             self.cards.remove(child)
 
+    def on_redetect(self, *_):
+        fe.criu_probe(refresh=True)
+        self.refresh()
+        self.msg.set_text("已重新检测后端能力。")
+
     def refresh(self):
         st = fe.status()
-        backend_text = "cgroup + swap" if st["backend_preferred"] == "cgroup" else "SIGSTOP 暂停（不释放 RAM）"
+        probe = st["criu"]
+        if probe["available"]:
+            self.criu_label.set_text(
+                "CRIU 后端：可用（版本 %s · %s）" % (probe.get("version") or "未知", probe.get("path") or ""))
+        else:
+            self.criu_label.set_text(
+                "CRIU 未安装/不可用 → 使用 cgroup v2 冻结（SIGSTOP）：%s" % (probe.get("reason") or ""))
+        backend_text = {
+            "criu": "CRIU 检查点",
+            "cgroup": "cgroup v2 + swap",
+            "signal": "SIGSTOP 暂停（不释放 RAM）",
+        }.get(st["backend_preferred"], st["backend_preferred"])
         self.status_label.set_text(
             "当前首选后端：%s ｜ swap：%s ｜ 已冻结 %d 项 ｜ 共释放 %s" % (
                 backend_text, "已配置" if st["has_swap"] else "未配置",
@@ -147,16 +187,30 @@ class FrostWindow(Gtk.Window):
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         title = Gtk.Label(label="🧊 %s" % (e.get("title") or "未命名窗口"), xalign=0, wrap=True)
         title.get_style_context().add_class("frozen-title")
-        if e.get("backend") == "cgroup":
+        b = e.get("backend")
+        if b == "criu":
+            freed = "检查点 %s（%s）" % (os.path.basename(e.get("checkpoint_dir") or ""),
+                                      fe.format_bytes(e.get("checkpoint_bytes", 0)))
+        elif b == "cgroup":
             freed = "已释放 %s（swap 增量 %s）" % (
                 fe.format_bytes(e.get("freed_bytes", 0)), fe.format_bytes(e.get("swap_delta_bytes", 0)))
         else:
             freed = "仅暂停 · 未释放 RAM（无 cgroup/swap）"
         meta = Gtk.Label(label="PID %s · %s · 后端 %s · %s" % (
-            e.get("pid"), freed, e.get("backend"), e.get("frozen_at", "")), xalign=0, wrap=True)
+            e.get("pid"), freed, BACKEND_LABELS.get(b, b), e.get("frozen_at", "")),
+            xalign=0, wrap=True)
         meta.get_style_context().add_class("frozen-meta")
         text.pack_start(title, False, False, 0)
         text.pack_start(meta, False, False, 0)
+        if e.get("degrade_notice"):
+            note = Gtk.Label(label=e["degrade_notice"], xalign=0, wrap=True)
+            note.get_style_context().add_class("hint")
+            text.pack_start(note, False, False, 0)
+        if e.get("fallback_from"):
+            fb = Gtk.Label(label="· 从 %s 回退：%s" % (e.get("fallback_from"), e.get("criu_error") or ""),
+                           xalign=0, wrap=True)
+            fb.get_style_context().add_class("err")
+            text.pack_start(fb, False, False, 0)
         card.pack_start(text, True, True, 0)
         btn = Gtk.Button()
         btn.set_label("🔥 解冻")
@@ -171,12 +225,14 @@ class FrostWindow(Gtk.Window):
             return
         pid = int(raw)
         title = str(self.title_entry.get_text()).strip() or None
+        backend = self.backend_combo.get_active_id() or "auto"
         try:
-            e = fe.freeze(pid, title=title)
+            e = fe.freeze(pid, title=title, backend=backend)
         except fe.FrostError as exc:
             self.msg.set_text("冻结失败：%s" % exc)
             return
-        self.msg.set_text("❄️ 已冰封 %s（%s）" % (e.get("title"), e.get("id")))
+        self.msg.set_text("❄️ 已冰封 %s（%s · %s）" % (e.get("title"), e.get("id"),
+                                                    BACKEND_LABELS.get(e.get("backend"), e.get("backend"))))
         self.pid_entry.set_text("")
         self.title_entry.set_text("")
         if e.get("geometry") and os.environ.get("DISPLAY") and not os.environ.get("AUGUS_FROST_NO_SPAWN"):
@@ -189,7 +245,12 @@ class FrostWindow(Gtk.Window):
         except fe.FrostError as exc:
             self.msg.set_text("解冻失败：%s" % exc)
             return
-        self.msg.set_text("🔥 已解冻 %s" % entry.get("title", ""))
+        cur = fe.find_entry(entry["id"])
+        if cur and cur.get("state") == "restore_failed":
+            self.msg.set_text("⚠️ CRIU restore 未完成，已尝试救援残留进程：%s" %
+                              "; ".join(cur.get("thaw_errors") or []))
+        else:
+            self.msg.set_text("🔥 已解冻 %s" % entry.get("title", ""))
         self.refresh()
 
 

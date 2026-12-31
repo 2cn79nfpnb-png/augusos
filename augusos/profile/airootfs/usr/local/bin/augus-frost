@@ -4,8 +4,9 @@
 
 用法：
   augus-frost status [--json]
-  augus-frost list [--json]
-  augus-frost freeze --pid PID [--title 名称] [--window-id WID] [--backend auto|cgroup|signal] [--json]
+  augus-frost list [--json] [--all]
+  augus-frost doctor [--json]      （别名 backend：CRIU/cgroup/SIGSTOP 后端探测汇总）
+  augus-frost freeze --pid PID [--title 名称] [--window-id WID] [--backend auto|cgroup|criu|signal] [--json]
   augus-frost freeze --title 名称 [...]
   augus-frost thaw <ID|PID|标题> [--json]
   augus-frost gui
@@ -13,6 +14,7 @@
 import argparse
 import json
 import os
+import shutil
 import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -28,19 +30,38 @@ except Exception as exc:  # noqa: BLE001
 
 VERSION = fe.VERSION
 
+BACKEND_LABELS = {
+    "criu": "CRIU 检查点（dump/restore）",
+    "cgroup": "cgroup v2 + swap",
+    "signal": "SIGSTOP 仅暂停（未释放 RAM）",
+}
+
+
+def _backend_label(b):
+    return BACKEND_LABELS.get(b, b or "?")
+
 
 def print_entry(e, verbose=True):
     icon = "❄️" if e.get("state") == "frozen" else "🔥"
     b = e.get("backend", "?")
     fb = fe.format_bytes(e.get("freed_bytes", 0))
-    print("%s %s  [%s]  PID %s  %s%s" % (
-        icon, e.get("title", ""), e.get("id", ""), e.get("pid", ""),
-        "已释放 %s" % fb if b == "cgroup" else "仅暂停（未释放 RAM）",
-        "" if b == "cgroup" else "  backend=signal"))
+    if b == "criu":
+        head = "检查点目录：%s（%s）" % (e.get("checkpoint_dir") or "无",
+                                     fe.format_bytes(e.get("checkpoint_bytes", 0)))
+    elif b == "cgroup":
+        head = "已释放 %s" % fb
+    else:
+        head = "仅暂停（未释放 RAM）"
+    print("%s %s  [%s]  PID %s  %s" % (
+        icon, e.get("title", ""), e.get("id", ""), e.get("pid", ""), head))
     if verbose:
         print("   后端=%s  pids=%s  窗口=%s  时间=%s" % (
-            b, ",".join(str(x) for x in (e.get("pids") or [])), e.get("window_id") or "无",
-            e.get("frozen_at") or e.get("thawed_at") or ""))
+            _backend_label(b), ",".join(str(x) for x in (e.get("pids") or [])),
+            e.get("window_id") or "无", e.get("frozen_at") or e.get("thawed_at") or ""))
+        if e.get("fallback_from"):
+            print("   · 从 %s 回退：%s" % (e.get("fallback_from"), e.get("criu_error") or ""))
+        if e.get("degrade_notice"):
+            print("   · " + e["degrade_notice"])
         for n in e.get("notes") or []:
             print("   · " + n)
 
@@ -52,12 +73,47 @@ def cmd_status(args):
         return 0
     print("Augus Frost 冰封窗口 · %s" % VERSION)
     print("  首选后端：%s（cgroup=%s，swap=%s）" % (
-        st["backend_preferred"], st["cgroup_root"], "有" if st["has_swap"] else "无 / 未配置"))
+        _backend_label(st["backend_preferred"]), st["cgroup_root"],
+        "有" if st["has_swap"] else "无 / 未配置"))
+    probe = st["criu"]
+    if probe["available"]:
+        print("  CRIU：可用（版本 %s，%s）" % (probe.get("version") or "未知", probe.get("path") or ""))
+    else:
+        print("  CRIU：不可用 → 使用 cgroup v2 冻结（SIGSTOP）：%s" % probe.get("reason"))
     print("  已冻结：%d 个，共释放 %s" % (st["frozen_count"], fe.format_bytes(st["freed_bytes_total"])))
     for e in st["entries"]:
         print_entry(e)
     if not st["entries"]:
         print("  （暂无冻结项）")
+    return 0
+
+
+def cmd_doctor(args):
+    st = fe.status()
+    probe = st["criu"]
+    wl = st["wayland"]
+    report = {"criu": probe, "backend_preferred": st["backend_preferred"],
+              "session": wl["session"], "window_hide": wl["window_hide"],
+              "cgroup_freeze": wl["cgroup_freeze"]}
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0
+    print("Augus Frost 后端自检 · %s" % VERSION)
+    if probe["available"]:
+        print("  CRIU：可用")
+        print("    路径：%s" % (probe.get("path") or ""))
+        print("    版本：%s" % (probe.get("version") or "未知"))
+        print("    criu check：通过；状态目录可写：%s" % ("是" if probe["state_writable"] else "否"))
+    else:
+        print("  CRIU：未安装/不可用 → 使用 cgroup v2 冻结（SIGSTOP）")
+        print("    原因：%s" % probe.get("reason"))
+    print("  当前首选后端：%s" % _backend_label(st["backend_preferred"]))
+    print("  会话类型：%s" % {"wayland": "Wayland", "x11": "X11", "none": "无图形会话"}.get(
+        wl["session"], wl["session"]))
+    wh = wl["window_hide"]
+    print("  窗口隐藏：%s（%s）" % ("可用" if wh["supported"] else "不可用", wh.get("reason", "")))
+    cf = wl["cgroup_freeze"]
+    print("  进程冻结：%s（%s）" % ("可用" if cf["supported"] else "不可用", cf.get("reason", "")))
     return 0
 
 
@@ -106,28 +162,30 @@ def cmd_thaw(args):
         return 1
     if args.json:
         print(json.dumps(e, ensure_ascii=False, indent=2))
+        return 0
+    method = {"criu": "CRIU restore 检查点恢复", "cgroup": "cgroup v2 解冻",
+              "signal": "SIGCONT 恢复"}.get(e.get("backend"), e.get("backend") or "?")
+    if e.get("state") == "restore_failed":
+        print("⚠️ 解冻未完成：%s" % e.get("title", ""))
     else:
         print("🔥 已解冻：%s（%s）" % (e.get("title", ""), e.get("id", "")))
-        if e.get("thaw_errors"):
-            for err in e["thaw_errors"]:
-                print("   ! " + err)
+    print("   恢复方式：%s" % method)
+    if e.get("restored_pid") is not None:
+        print("   恢复后 PID：%s（原 PID %s）" % (e.get("restored_pid"), e.get("restored_from_pid")))
+    elif e.get("backend") == "criu":
+        print("   说明：CRIU restore 后 PID 可能与原进程不同（未读取到新 PID 记录）")
+    if e.get("thaw_errors"):
+        for err in e["thaw_errors"]:
+            print("   ! " + err)
     return 0
 
 
 def cmd_gui(args):
-    for cand in (os.path.join(HERE, "augus-frost-gui"), shutil_which("augus-frost-gui")):
+    for cand in (os.path.join(HERE, "augus-frost-gui"), shutil.which("augus-frost-gui")):
         if cand and os.path.exists(cand):
             os.execv(cand, [cand] + list(args.extra or []))
     print("找不到 augus-frost-gui", file=sys.stderr)
     return 1
-
-
-def shutil_which(name):
-    try:
-        import shutil
-        return shutil.which(name)
-    except Exception:  # noqa: BLE001
-        return None
 
 
 def main():
@@ -135,14 +193,17 @@ def main():
     sub = ap.add_subparsers(dest="cmd")
     p = sub.add_parser("status", help="查看后端与冻结概览")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("doctor", help="CRIU / cgroup / Wayland 后端探测自检")
+    p.add_argument("--json", action="store_true")
+    sub.add_parser("backend", help="doctor 的别名").add_argument("--json", action="store_true")
     p = sub.add_parser("list", help="列出冻结项")
     p.add_argument("--json", action="store_true")
     p.add_argument("--all", action="store_true", help="包含已解冻历史（--all）")
-    p = sub.add_parser("freeze", help="冻结进程树/窗口（仅暂停或 cgroup+swap 换出）")
+    p = sub.add_parser("freeze", help="冻结进程树/窗口（CRIU 检查点 / cgroup+swap / SIGSTOP）")
     p.add_argument("--pid", type=int)
     p.add_argument("--title", help="按窗口标题/命令行模糊匹配")
     p.add_argument("--window-id", help="X11 窗口 ID（可选）")
-    p.add_argument("--backend", choices=("auto", "cgroup", "signal"), default=None)
+    p.add_argument("--backend", choices=("auto", "cgroup", "criu", "signal"), default=None)
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("thaw", help="解冻并恢复进程/窗口")
     p.add_argument("ref", help="冻结项 ID / PID / 标题关键字")
@@ -153,6 +214,8 @@ def main():
     args = ap.parse_args()
     if args.cmd == "status":
         return cmd_status(args)
+    if args.cmd in ("doctor", "backend"):
+        return cmd_doctor(args)
     if args.cmd == "list":
         return cmd_list(args)
     if args.cmd == "freeze":
