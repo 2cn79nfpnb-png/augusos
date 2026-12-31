@@ -278,8 +278,9 @@ def probe_portal(env=None, refresh=False):
       reason    : 中文说明
     """
     env = os.environ if env is None else env
-    key = "|".join((_session_bus(env), str(bool(env.get("AUGUS_WAYLAND_NO_CACHE")))))
-    if not refresh and key in _PORTAL_CACHE:
+    no_cache = bool(env.get("AUGUS_WAYLAND_NO_CACHE"))
+    key = "|".join((_session_bus(env), str(no_cache)))
+    if not refresh and not no_cache and key in _PORTAL_CACHE:
         return dict(_PORTAL_CACHE[key])
 
     res = {"available": None, "screencast": False, "remotedesktop": False,
@@ -288,7 +289,8 @@ def probe_portal(env=None, refresh=False):
     if not bus:
         res.update(available=False,
                    reason="无会话 D-Bus（DBUS_SESSION_BUS_ADDRESS 未设置且 $XDG_RUNTIME_DIR/bus 不存在）")
-        _PORTAL_CACHE[key] = dict(res)
+        if not no_cache:
+            _PORTAL_CACHE[key] = dict(res)
         return res
 
     gdbus = _which("gdbus", env)
@@ -309,7 +311,8 @@ def probe_portal(env=None, refresh=False):
     if not out:
         res.update(available=None,
                    reason="已检测到会话 D-Bus，但缺少 gdbus/busctl 或探测失败，无法确认 portal 接口")
-        _PORTAL_CACHE[key] = dict(res)
+        if not no_cache:
+            _PORTAL_CACHE[key] = dict(res)
         return res
 
     if PORTAL_IFACES["screencast"] in out or "ScreenCast" in out:
@@ -322,7 +325,8 @@ def probe_portal(env=None, refresh=False):
         res["reason"] = "xdg-desktop-portal 提供接口：" + " / ".join(have) + "（经 %s 探测）" % res["backend"]
     else:
         res["reason"] = "xdg-desktop-portal.Desktop 未导出 ScreenCast/RemoteDesktop 接口（未安装 portal 后端）"
-    _PORTAL_CACHE[key] = dict(res)
+    if not no_cache:
+        _PORTAL_CACHE[key] = dict(res)
     return res
 
 
@@ -330,11 +334,47 @@ def _tool(name, env=None):
     return bool(_which(name, env))
 
 
+def pipewire_consumer(env=None):
+    """探测是否存在可消费 portal ScreenCast PipeWire 流的真实帧消费端。
+
+    真实探测顺序：
+      1. GStreamer：gst-launch-1.0 可用，且 gst-inspect-1.0 能查到 pipewiresrc 元素；
+      2. ffmpeg：ffmpeg 可用且 -devices 列表里出现 pipewire 输入。
+    返回 dict：
+      ok        : bool（是否有任一可用消费端）
+      consumer  : 'gstreamer' | 'ffmpeg' | 'none'
+      detail    : 中文说明（不可用时写明缺什么）
+    """
+    env = os.environ if env is None else env
+    gst_launch = _which("gst-launch-1.0", env)
+    gst_inspect = _which("gst-inspect-1.0", env)
+    if gst_launch and gst_inspect:
+        rc, out = _run([gst_inspect, "pipewiresrc"], env=env, timeout=4)
+        if rc == 0 and "pipewiresrc" in out:
+            return {"ok": True, "consumer": "gstreamer",
+                    "detail": "GStreamer pipewiresrc 可用（gst-launch-1.0 + gst-inspect-1.0）"}
+    ff = _which("ffmpeg", env)
+    if ff:
+        rc, out = _run([ff, "-hide_banner", "-devices"], env=env, timeout=5)
+        if rc == 0 and "pipewire" in out.lower():
+            return {"ok": True, "consumer": "ffmpeg",
+                    "detail": "ffmpeg 内置 pipewire 输入可用"}
+    missing = []
+    if not gst_launch:
+        missing.append("gst-launch-1.0 / gstreamer1.0-pipewire")
+    if not ff:
+        missing.append("ffmpeg")
+    return {"ok": False, "consumer": "none",
+            "detail": "缺少 PipeWire 帧消费端（%s）；portal 抓屏无法产出帧" % "、".join(missing)}
+
+
 def capabilities(env=None, refresh=False):
     """汇总当前会话能力（真实探测结果，供 GUI/CLI/测试展示）。"""
     env = os.environ if env is None else env
     st = session_type(env)
     portal = probe_portal(env, refresh=refresh)
+    consumer = pipewire_consumer(env)
+    gst_launch = bool(_which("gst-launch-1.0", env))
     caps = {
         "session": st,
         "display": (env.get("DISPLAY") or ""),
@@ -343,6 +383,7 @@ def capabilities(env=None, refresh=False):
         "portal": portal,
         "portal_screencast": bool(portal.get("screencast")),
         "portal_remotedesktop": bool(portal.get("remotedesktop")),
+        "pipewire_consumer": consumer,
         "tools": {
             "xdotool": _tool("xdotool", env),
             "wmctrl": _tool("wmctrl", env),
@@ -355,6 +396,7 @@ def capabilities(env=None, refresh=False):
             "xset": _tool("xset", env),
             "gdbus": _tool("gdbus", env),
             "busctl": _tool("busctl", env),
+            "gst_launch": gst_launch,
         },
     }
     return caps
@@ -390,10 +432,17 @@ def support(app, feature, caps=None, env=None):
         if raw == "native":
             ok, level, backend, reason = True, "native", "wayland-native", "Wayland 原生可用（与显示服务器无关）"
         elif req == "portal_screencast":
-            ok = bool(caps.get("portal_screencast"))
-            backend = "portal:ScreenCast" if ok else "none"
-            reason = ("xdg-desktop-portal ScreenCast 可用" if ok else
-                      "xdg-desktop-portal ScreenCast 不可用：" + (caps["portal"].get("reason") or "portal 未提供该接口"))
+            consumer = caps.get("pipewire_consumer") or {}
+            has_portal = bool(caps.get("portal_screencast"))
+            has_consumer = bool(consumer.get("ok"))
+            ok = has_portal and has_consumer
+            if has_portal and not has_consumer:
+                backend = "none"
+                reason = "xdg-desktop-portal ScreenCast 可用，但缺少 PipeWire 帧消费端：" + consumer.get("detail", "")
+            else:
+                backend = "portal:ScreenCast" if ok else "none"
+                reason = ("xdg-desktop-portal ScreenCast 可用" if ok else
+                          "xdg-desktop-portal ScreenCast 不可用：" + (caps["portal"].get("reason") or "portal 未提供该接口"))
             level = "portal" if ok else "unsupported"
         elif req == "portal_remotedesktop":
             ok = bool(caps.get("portal_remotedesktop"))
@@ -448,6 +497,64 @@ def app_support(app, caps=None, env=None):
     """某应用全部能力的判定列表。"""
     caps = caps if caps is not None else capabilities(env=env)
     return [support(app, f, caps=caps) for f in FEATURES.get(app, {})]
+
+
+def remote_desk_plan(caps=None, env=None, requested: str = "auto") -> dict:
+    """RemoteDesk 后端选择建议（auto / portal / x11 / none 由调用方约束）。
+
+    返回 dict：
+      session     : 'wayland' | 'x11' | 'none'
+      backend     : 'portal' | 'x11' | 'none'
+      capture     : support() 判定结果（RemoteDesk/capture）
+      input       : support() 判定结果（RemoteDesk/input）
+      clipboard   : support() 判定结果（RemoteDesk/clipboard）
+      degrade     : list[str] 中文降级/不可用原因（可多条）
+      note        : 面向 CLI/GUI 的一句话说明
+    规则（诚实降级，绝不假报）：
+      * 无图形会话 → backend=none；
+      * X11 会话 → backend=x11（真实抓屏/注入由服务端运行时再探测）；
+      * 纯 Wayland：仅当 ScreenCast 接口与 PipeWire 消费端都在才走 portal 采集；
+        采集不可用时 backend=none，不允许回退 x11grab/grim 冒充 portal 抓屏；
+        输入需 RemoteDesktop 接口，缺失时仅可观看、不可操作。
+    requested 非 auto 时做显式约束：portal/x11 不可用则降为 none 并写明原因。
+    """
+    caps = caps if caps is not None else capabilities(env=env)
+    capture = support("RemoteDesk", "capture", caps=caps)
+    inp = support("RemoteDesk", "input", caps=caps)
+    clip = support("RemoteDesk", "clipboard", caps=caps)
+    degrade = list(dict.fromkeys(r for r in (capture["reason"], inp["reason"]) if r))
+
+    session = caps["session"]
+    backend = "none"
+    if session == "x11":
+        backend = "x11"
+    elif session == "wayland" and capture["supported"]:
+        backend = "portal"
+
+    if requested == "x11":
+        if session == "x11":
+            backend = "x11"
+        else:
+            backend = "none"
+            degrade.append("显式指定 X11 后端，但当前不是 X11 会话（%s）" % session)
+    elif requested == "portal":
+        if backend != "portal":
+            backend = "none"
+            degrade.append("显式指定 portal 后端，但当前会话 portal 采集不可用")
+    elif requested == "none":
+        backend = "none"
+
+    if session == "none":
+        note = "无图形会话（DISPLAY 与 WAYLAND_DISPLAY 均未设置），RemoteDesk 无法抓屏"
+    elif backend == "x11":
+        note = "X11 会话：使用原生 x11grab / XTest 采集与注入"
+    elif backend == "portal":
+        note = "Wayland 会话：使用 xdg-desktop-portal ScreenCast/RemoteDesktop（PipeWire）"
+    else:
+        note = "纯 Wayland 会话且 portal 不可用：不回退 X11 抓屏，RemoteDesk 采集/输入已停用"
+    return {"session": session, "backend": backend, "capture": capture, "input": inp,
+            "clipboard": clip, "degrade": degrade, "note": note,
+            "portal": caps.get("portal", {})}
 
 
 def feature_ok(app, feature, env=None):
@@ -540,8 +647,12 @@ def format_caps(caps):
             portal.get("reason", "")),
     ]
     t = caps["tools"]
+    consumer = caps.get("pipewire_consumer") or {}
     lines.append("工具: " + " ".join("%s=%s" % (k, "✓" if t.get(k) else "✗") for k in
                                       ("xdotool", "wmctrl", "grim", "wl_copy", "wl_paste", "ffmpeg", "gdbus", "busctl")))
+    lines.append("PipeWire 消费端: %s（%s）" % (
+        "可用 · " + consumer.get("consumer", "") if consumer.get("ok") else "不可用",
+        consumer.get("detail", "")))
     return "\n".join(lines)
 
 

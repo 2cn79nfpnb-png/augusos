@@ -315,13 +315,20 @@ class RemoteDeskWindow(Gtk.Window):
 
         mode = st.get("mode") or {}
         deps = st.get("dependencies") or {}
-        mtxt = "🧭 当前系统模式：%s\n🖥️ 运行环境：ffmpeg %s ｜ X11 %s ｜ 输入注入 %s ｜ 剪贴板 %s ｜ 二维码 %s" % (
-            mode.get("label", mode.get("current", "?")),
+        sess = {"wayland": "Wayland", "x11": "X11", "none": "无图形会话"}.get(
+            deps.get("session_type") or "", deps.get("session_type") or "?")
+        backend_label = {"portal": "Portal（ScreenCast/RemoteDesktop · PipeWire）",
+                         "x11": "X11（x11grab / XTest）",
+                         "none": "不可用"}.get(st.get("recommended_backend") or deps.get("recommended_backend"), "?")
+        mtxt = "🧭 当前系统模式：%s\n🖥️ 会话/后端：%s ｜ %s\n🖥️ 运行环境：ffmpeg %s ｜ X11 %s ｜ 输入注入 %s ｜ 剪贴板 %s ｜ 二维码 %s" % (
+            mode.get("label", mode.get("current", "?")), sess, backend_label,
             "✓ " + deps.get("ffmpeg_version", "") if deps.get("ffmpeg") else "✗ 未安装",
             deps.get("x11_display") or "✗ 无 DISPLAY",
             "✓" if (deps.get("python_xlib") or deps.get("xdotool")) else "✗ 未安装 python3-xlib / xdotool",
             "✓" if deps.get("xclip") else "✗ 未安装 xclip",
             "✓" if (deps.get("qrencode") or deps.get("qrcode_module")) else "✗ 未安装 qrencode")
+        for reason in (st.get("backend_degrade") or deps.get("backend_degrade") or []):
+            mtxt += "\n⚠️ 降级：%s" % reason
         if mode.get("server_mode"):
             mtxt += "\n⚠️ Server 纯命令行模式：没有图形会话，RemoteDesk 无法抓屏；请先 `sudo augus mode work` 返回桌面。"
         if mode.get("root_mode") and running:

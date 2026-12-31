@@ -116,6 +116,14 @@ def cmd_status(args):
         "✓" if deps.get("ffmpeg") else "✗", deps.get("x11_display") or "无",
         "✓" if deps.get("xclip") else "✗", "✓" if deps.get("openssl") else "✗",
         "✓" if (deps.get("qrencode") or deps.get("qrcode_module")) else "✗"))
+    sess = {"wayland": "Wayland", "x11": "X11", "none": "无图形会话"}.get(
+        deps.get("session_type") or "", deps.get("session_type") or "?")
+    backend_label = {"portal": "Portal（ScreenCast/RemoteDesktop · PipeWire）",
+                     "x11": "X11（x11grab / XTest）",
+                     "none": "不可用"}.get(st.get("recommended_backend") or deps.get("recommended_backend"), "?")
+    _out("  会话/后端  %s ｜ 推荐后端: %s" % (sess, backend_label))
+    for reason in (st.get("backend_degrade") or deps.get("backend_degrade") or []):
+        _out("  ⚠️ 降级    %s" % reason)
     _out("  配置文件  %s" % st.get("config_path"))
     if mode.get("server_mode"):
         _out("")
@@ -132,7 +140,15 @@ def cmd_start(args):
     no_pair = "--no-pair" in args
     no_tls = "--no-tls" in args
     no_fw = "--no-firewall" in args
-    res = re_.start(no_qr=no_qr, no_pair=no_pair, no_tls=no_tls, no_firewall=no_fw)
+    backend = "auto"
+    if "--backend" in args:
+        i = args.index("--backend")
+        if i + 1 < len(args):
+            backend = args[i + 1]
+    if backend not in ("auto", "portal", "x11", "none"):
+        _out("  ✗ --backend 只能是 auto / portal / x11 / none")
+        return 2
+    res = re_.start(no_qr=no_qr, no_pair=no_pair, no_tls=no_tls, no_firewall=no_fw, backend=backend)
     _print_steps(res.get("steps"))
     if res.get("output"):
         _out(res["output"])

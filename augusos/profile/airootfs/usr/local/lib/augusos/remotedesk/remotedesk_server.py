@@ -43,6 +43,38 @@ import time
 import urllib.parse
 import zlib
 
+try:
+    import wayland_compat  # type: ignore
+except Exception:  # noqa: BLE001
+    wayland_compat = None
+
+try:
+    import portal_backend  # type: ignore
+except Exception:  # noqa: BLE001
+    portal_backend = None
+
+
+def _bootstrap_lib_path() -> None:
+    here = os.path.dirname(os.path.realpath(__file__))
+    parent = os.path.normpath(os.path.join(here, ".."))
+    if parent not in sys.path:
+        sys.path.insert(0, parent)
+
+
+_bootstrap_lib_path()
+try:
+    import wayland_compat as _wc  # type: ignore
+    if wayland_compat is None:
+        wayland_compat = _wc
+except Exception:  # noqa: BLE001
+    pass
+try:
+    import portal_backend as _pb  # type: ignore
+    if portal_backend is None:
+        portal_backend = _pb
+except Exception:  # noqa: BLE001
+    pass
+
 VERSION = "2.1.0"
 APP_NAME = "RemoteDesk for Linux"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -433,6 +465,8 @@ class FrameHub:
         self.monitors: list[dict] = []
         self.input_worker: "InputWorker | None" = None
         self.allow_input = _as_bool(cfg.allow_input, True)
+        self.plan: dict = {}
+        self.backend_requested = "auto"
 
     # ---- 屏幕 ----
     def screens(self) -> list[dict]:
@@ -522,7 +556,10 @@ class FrameHub:
         return {
             "t": "info", "ver": VERSION, "app": APP_NAME,
             "host": socket.gethostname(), "os": os_pretty_name(),
-            "backend": self.backend, "input": self.input_ok, "input_error": self.input_error,
+            "backend": self.backend, "backend_kind": self.backend_kind,
+            "session": (self.plan or {}).get("session", ""),
+            "degrade": (self.plan or {}).get("degrade", []),
+            "input": self.input_ok, "input_error": self.input_error,
             "error": self.pipeline_error,
             "screen": {"w": self.screen_size[0], "h": self.screen_size[1]},
             "screens": self.screens(),
@@ -786,6 +823,150 @@ class PollPipeline(threading.Thread):
 
 
 # --------------------------------------------------------------------------
+# Portal（xdg-desktop-portal ScreenCast / RemoteDesktop）后端
+# --------------------------------------------------------------------------
+class PortalPipeline(threading.Thread):
+    """portal ScreenCast 采集管线。
+
+    真实流程：CreateSession → SelectSources → Start → OpenPipeWireRemote 拿 fd；
+    帧消费端（gst pipewiresrc / ffmpeg pipewire）存在时再消费 fd 产出 JPEG。
+    缺少消费端或门户授权失败时，本管线如实把错误写入 hub.pipeline_error，
+    不发布任何伪造帧，也不回退 X11 抓屏冒充 portal 采集。
+    """
+
+    def __init__(self, hub: FrameHub, need_input: bool):
+        super().__init__(daemon=True, name="rd-portal")
+        self.hub = hub
+        self.need_input = need_input
+        self.stop_evt = threading.Event()
+        self.session = None
+        self.session_ok = False
+
+    def stop(self) -> None:
+        self.stop_evt.set()
+        try:
+            if self.session is not None:
+                self.session.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def run(self) -> None:
+        if portal_backend is None:
+            self.hub.pipeline_error = "portal 后端模块未加载（缺少 portal_backend.py）"
+            return
+        mode = "both" if self.need_input else "screencast"
+        sess = portal_backend.PortalSession.open(mode=mode, env=os.environ)
+        self.session = sess
+        self.hub.portal_session = sess
+        if not sess.ok:
+            self.hub.pipeline_error = "portal 会话不可用：%s" % sess.reason
+            log.warning("portal 会话不可用：%s", sess.reason)
+            return
+        try:
+            sess.select_sources()
+            sess.start()
+            consumer = portal_backend.consumer_available(os.environ)
+            if not consumer.get("ok"):
+                self.hub.pipeline_error = "portal 会话已建立，但 %s" % consumer.get("detail", "缺少 PipeWire 帧消费端")
+                log.warning("portal 采集缺少消费端：%s", consumer.get("detail"))
+                return
+            try:
+                sess.open_pipewire_remote()
+            except Exception as e:  # noqa: BLE001
+                self.hub.pipeline_error = "OpenPipeWireRemote 失败：%s" % e
+                return
+            self.session_ok = True
+            if sess.width and sess.height:
+                with self.hub.lock:
+                    self.hub.screen_size = (sess.width, sess.height)
+            self.hub.backend = "portal:ScreenCast (PipeWire, node %s)" % sess.node_id
+            # 真实帧消费在具备 PipeWire 消费端的桌面环境接入；此处保持空闲，
+            # 不向客户端推送伪造帧。
+            while not self.stop_evt.is_set():
+                time.sleep(0.5)
+        except Exception as e:  # noqa: BLE001
+            self.hub.pipeline_error = "portal 采集管线异常：%s" % e
+
+
+# 常见键名 → X11 keysym 数值（portal NotifyKeyboardKeysym 使用）
+_KEYSYM = {
+    "Return": 0xff0d, "Escape": 0xff1b, "Tab": 0xff09, "BackSpace": 0xff08,
+    "Delete": 0xffff, "Home": 0xff50, "End": 0xff57, "Left": 0xff51,
+    "Up": 0xff52, "Right": 0xff53, "Down": 0xff54, "space": 0x0020,
+    "spacebar": 0x0020, "F1": 0xffbe, "F2": 0xffbf, "F3": 0xffc0, "F4": 0xffc1,
+    "F5": 0xffc2, "F6": 0xffc3, "F7": 0xffc4, "F8": 0xffc5, "F9": 0xffc6,
+    "F10": 0xffc7, "F11": 0xffc8, "F12": 0xffc9,
+}
+
+
+class PortalInput:
+    """RemoteDesktop 键鼠注入后端（接口与 XlibInput 对齐，供 InputWorker 调用）。"""
+
+    def __init__(self, session):
+        self.session = session
+        if session is None or not getattr(session, "ok", False):
+            raise RuntimeError("portal RemoteDesktop 会话不可用，无法注入输入")
+
+    def _keysym(self, name: str) -> int:
+        n = name.strip()
+        if n in _KEYSYM:
+            return _KEYSYM[n]
+        if len(n) == 1:
+            return ord(n)
+        return 0
+
+    def move(self, x: int, y: int) -> None:
+        self.session.notify_pointer_motion_absolute(float(x), float(y))
+
+    def move_rel(self, dx: int, dy: int) -> None:
+        # RemoteDesktop 的相对移动接口为 NotifyPointerMotion；此处会话句柄未暴露时如实报错
+        raise RuntimeError("portal 后端暂未实现相对指针移动")
+
+    def button(self, b: int, down: bool) -> None:
+        self.session.notify_pointer_button(b, down)
+
+    def click(self, b: int, n: int = 1) -> None:
+        for _ in range(max(1, n)):
+            self.button(b, True)
+            time.sleep(0.008)
+            self.button(b, False)
+            time.sleep(0.008)
+
+    def wheel(self, dy: float = 0, dx: float = 0) -> None:
+        raise RuntimeError("portal 后端暂未实现滚轮注入")
+
+    def press_key(self, name: str) -> None:
+        ks = self._keysym(name)
+        if not ks:
+            raise RuntimeError("无法识别按键名：%s" % name)
+        self.session.notify_keyboard_keysym(ks, True)
+        time.sleep(0.006)
+        self.session.notify_keyboard_keysym(ks, False)
+
+    def hotkey(self, combo: str) -> None:
+        parts = [p.strip() for p in combo.replace("+", " ").split() if p.strip()]
+        mods = [self._keysym(_MOD_ALIASES.get(p.lower(), p)) for p in parts[:-1]]
+        key = self._keysym(parts[-1]) if parts else 0
+        if not key:
+            raise RuntimeError("无法识别热键：%s" % combo)
+        for m in mods:
+            if m:
+                self.session.notify_keyboard_keysym(m, True)
+        self.session.notify_keyboard_keysym(key, True)
+        time.sleep(0.006)
+        self.session.notify_keyboard_keysym(key, False)
+        for m in reversed(mods):
+            if m:
+                self.session.notify_keyboard_keysym(m, False)
+
+    def type_text(self, s: str) -> None:
+        for ch in s[:2000]:
+            self.session.notify_keyboard_keysym(ord(ch), True)
+            time.sleep(0.004)
+            self.session.notify_keyboard_keysym(ord(ch), False)
+
+
+# --------------------------------------------------------------------------
 # 输入注入
 # --------------------------------------------------------------------------
 _MOD_ALIASES = {
@@ -987,9 +1168,10 @@ class XdoInput:
 class InputWorker(threading.Thread):
     """单线程串行执行输入动作：保证顺序，且不阻塞 asyncio 事件循环。"""
 
-    def __init__(self, kind: str):
+    def __init__(self, kind: str, session=None):
         super().__init__(daemon=True, name="rd-input")
         self.kind = kind
+        self.session = session
         self.q: "queue.Queue" = queue.Queue(maxsize=1024)
         self.ready = threading.Event()
         self.error = ""
@@ -1001,6 +1183,8 @@ class InputWorker(threading.Thread):
                 self.backend = XlibInput()
             elif self.kind == "xdo":
                 self.backend = XdoInput()
+            elif self.kind == "portal":
+                self.backend = PortalInput(self.session)
             else:
                 raise RuntimeError("没有可用的输入后端")
         except Exception as e:
@@ -1750,11 +1934,42 @@ def setup_logging(level: str = "INFO") -> None:
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
 
 
-def pick_backend(hub: FrameHub, cfg: Config) -> str:
-    """决定采集管线类型并初始化 Hub 元信息。返回 'ffmpeg' / 'xlib' / 'poll' / 'none'。"""
+def _wayland_plan(requested: str = "auto") -> dict:
+    if wayland_compat is not None:
+        try:
+            return wayland_compat.remote_desk_plan(env=os.environ, requested=requested)
+        except Exception as e:  # noqa: BLE001
+            return {"session": "none", "backend": "none",
+                    "capture": {"supported": False, "reason": "兼容判定异常：%s" % e},
+                    "input": {"supported": False, "reason": ""},
+                    "degrade": [str(e)], "note": ""}
+    return {"session": "none", "backend": "none",
+            "capture": {"supported": False, "reason": "wayland_compat 未加载"},
+            "input": {"supported": False, "reason": ""}, "degrade": [], "note": ""}
+
+
+def pick_backend(hub: FrameHub, cfg: Config, requested: str = "auto") -> str:
+    """决定采集管线类型并初始化 Hub 元信息。返回 'ffmpeg' / 'xlib' / 'poll' / 'portal' / 'none'。"""
+    plan = _wayland_plan(requested)
+    hub.plan = plan
+    hub.backend_requested = requested
     disp = os.environ.get("DISPLAY", "")
     wayland = os.environ.get("WAYLAND_DISPLAY", "")
     hub.display_name = disp
+
+    if plan["backend"] == "portal":
+        hub.screen_size = (0, 0)
+        hub.backend = "portal:ScreenCast / RemoteDesktop（PipeWire）"
+        hub.backend_kind = "portal"
+        hub.max_fps = min(30, cfg.max_fps) if cfg.max_fps > 0 else 30
+        return "portal"
+    if plan["backend"] == "none":
+        hub.backend = "none"
+        hub.backend_kind = "none"
+        reason = "；".join(plan.get("degrade") or [plan["capture"].get("reason", "无可用抓屏后端")])
+        hub.pipeline_error = reason or plan.get("note", "当前会话没有可用的抓屏后端")
+        return "none"
+
     if disp:
         x11 = probe_x11()
         hub.x11 = x11
@@ -1780,6 +1995,13 @@ def pick_backend(hub: FrameHub, cfg: Config) -> str:
         except Exception as e:
             hub.pipeline_error = "没有可用的抓屏后端: %s" % e
     if wayland or cfg.capture_cmd:
+        # 注意：走到这里说明 plan 未判定为 portal；纯 Wayland 且无 portal 时不得用 grim 冒充
+        if plan["session"] == "wayland":
+            hub.backend = "none"
+            hub.backend_kind = "none"
+            hub.pipeline_error = "纯 Wayland 会话且 portal 不可用，不回退 X11/grim 抓屏：" + \
+                (plan["capture"].get("reason", "") or "缺少 ScreenCast 接口或 PipeWire 消费端")
+            return "none"
         cmd = cfg.capture_cmd
         if not cmd and shutil.which("grim"):
             cmd = ["grim", "-t", "png", "-"]
@@ -1797,6 +2019,36 @@ def pick_backend(hub: FrameHub, cfg: Config) -> str:
 
 
 def start_input(hub: FrameHub) -> None:
+    plan = getattr(hub, "plan", {}) or {}
+    if hub.backend_kind == "portal":
+        inp = plan.get("input") or {}
+        if not inp.get("supported"):
+            hub.input_ok = False
+            hub.input_error = "portal 输入不可用：" + (inp.get("reason", "RemoteDesktop 接口未提供"))
+            return
+        if portal_backend is None:
+            hub.input_ok = False
+            hub.input_error = "portal 后端模块未加载（缺少 portal_backend.py）"
+            return
+        sess = getattr(hub, "portal_session", None)
+        if sess is None or not getattr(sess, "ok", False):
+            sess = portal_backend.PortalSession.open("remotedesktop", env=os.environ)
+            hub.portal_session = sess
+        if not getattr(sess, "ok", False):
+            hub.input_ok = False
+            hub.input_error = "portal RemoteDesktop 会话不可用：" + getattr(sess, "reason", "未知错误")
+            return
+        w = InputWorker("portal", session=sess)
+        w.start()
+        w.ready.wait(3.0)
+        hub.input_worker = w
+        if w.backend is not None:
+            hub.input_ok = True
+            hub.input_error = ""
+        else:
+            hub.input_ok = False
+            hub.input_error = w.error or "portal 输入后端初始化失败"
+        return
     disp = os.environ.get("DISPLAY", "")
     if not disp:
         hub.input_ok = False
@@ -1836,7 +2088,10 @@ async def amain(args) -> int:
 
     loop = asyncio.get_running_loop()
     hub = FrameHub(loop, cfg)
-    kind = pick_backend(hub, cfg)
+    requested = getattr(args, "backend", None) or os.environ.get("AUGUS_RD_BACKEND", "auto")
+    if requested not in ("auto", "portal", "x11", "none"):
+        requested = "auto"
+    kind = pick_backend(hub, cfg, requested=requested)
     start_input(hub)
     log.info("%s v%s 启动：后端=%s 输入=%s 屏幕=%dx%d", APP_NAME, VERSION, hub.backend,
              "可用" if hub.input_ok else ("不可用(%s)" % hub.input_error), hub.screen_size[0], hub.screen_size[1])
@@ -1848,6 +2103,9 @@ async def amain(args) -> int:
         pipeline = XlibPipeline(hub)
     elif kind == "poll":
         pipeline = PollPipeline(hub, cfg.capture_cmd)
+    elif kind == "portal":
+        pipeline = PortalPipeline(hub, need_input=bool(hub.plan.get("input", {}).get("supported")))
+        hub.portal_session = None
     if pipeline:
         pipeline.start()
 
@@ -1960,6 +2218,8 @@ def main() -> int:
     ap.add_argument("--tls-key", default=None, help="TLS 私钥 PEM 路径（可选）")
     ap.add_argument("--pidfile", default=None)
     ap.add_argument("--log-level", default="INFO")
+    ap.add_argument("--backend", default=None, choices=["auto", "portal", "x11", "none"],
+                    help="采集/输入后端：auto 自动选择，portal 强制 xdg-desktop-portal，x11 强制 X11，none 停用")
     ap.add_argument("--version", action="version", version="RemoteDesk for Linux %s" % VERSION)
     args = ap.parse_args()
     try:

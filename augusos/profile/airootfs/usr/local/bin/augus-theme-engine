@@ -12,6 +12,9 @@ set -u
 
 XC="/usr/share/backgrounds/augusos"
 CFG="$HOME/.config/augusos"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${AUGUS_LIB_DIR:-$SCRIPT_DIR/../lib/augusos}"
+WC_APP="ThemeEngine"
 MODE_FILE="$CFG/theme-mode"
 LAST_FILE="$CFG/theme-last"
 LEGACY_FILE="$CFG/theme"
@@ -72,6 +75,30 @@ phase_isdark() {
 
 has_x() { [ -n "${DISPLAY:-}" ] && command -v xfconf-query >/dev/null 2>&1; }
 
+# ---- Wayland 兼容判定（由 wayland_compat 统一给出，不假报可用）----
+compat_supported() {
+    local feature="$1"
+    [ -d "$LIB_DIR" ] || return 0
+    AUGUS_WC_LIB="$LIB_DIR" python3 -c "
+import os, sys
+sys.path.insert(0, os.environ['AUGUS_WC_LIB'])
+import wayland_compat as wc
+r = wc.support('$WC_APP', '$feature', env=os.environ)
+sys.exit(0 if r.get('supported') else 1)
+" 2>/dev/null
+}
+
+compat_notice() {
+    local feature="$1"
+    [ -d "$LIB_DIR" ] || return 0
+    AUGUS_WC_LIB="$LIB_DIR" python3 -c "
+import os, sys
+sys.path.insert(0, os.environ['AUGUS_WC_LIB'])
+import wayland_compat as wc
+print(wc.degrade_notice('$WC_APP', '$feature', env=os.environ))
+" 2>/dev/null
+}
+
 apply_phase() {
     local phase="$1" quiet="${2:-0}"
     local wall gtk isdark
@@ -79,7 +106,16 @@ apply_phase() {
     isdark="$(phase_isdark "$phase")"
     if [ "$isdark" = "1" ]; then gtk="$DARK_GTK"; else gtk="$LIGHT_GTK"; fi
 
+    local gtk_ok=0 wm_ok=0
     if has_x; then
+        if compat_supported gtk_theme; then gtk_ok=1; fi
+        if compat_supported wm_decor; then wm_ok=1; fi
+        if [ "$gtk_ok" != "1" ]; then
+            echo "⚠ Wayland 兼容：ThemeEngine 的「GTK 主题」当前不可用，已跳过全部 xfconf 主题写入" >&2
+        fi
+    fi
+
+    if has_x && [ "$gtk_ok" = "1" ]; then
         # 壁纸：覆盖所有已存在的 last-image 属性（显示器名随硬件而变）
         local props prop
         props="$(xfconf-query -c xfce4-desktop -l 2>/dev/null | grep -E '^/backdrop/screen0/.*/workspace[0-9]+/last-image$' || true)"
@@ -95,7 +131,13 @@ apply_phase() {
             xfconf-query -c xsettings -p /Net/ThemeName -s "$gtk" 2>/dev/null || true
         fi
         xfconf-query -c xsettings -p /Net/IconThemeName -s "Papirus-Dark" 2>/dev/null || true
-        xfconf-query -c xfwm4 -p /general/theme -s "$XFWM_THEME" 2>/dev/null || true
+        # xfwm4 窗口装饰仅 X11：Wayland 会话下跳过并说明（GTK 主题部分仍生效）
+        if [ "$wm_ok" = "1" ]; then
+            xfconf-query -c xfwm4 -p /general/theme -s "$XFWM_THEME" 2>/dev/null || true
+        else
+            local wm_note; wm_note="$(compat_notice wm_decor)"
+            [ -n "$wm_note" ] && echo "$wm_note" >&2
+        fi
         # 面板明暗
         if [ "$isdark" = "1" ]; then
             xfconf-query -c xfce4-panel -p /panels/dark-mode -s true 2>/dev/null || true

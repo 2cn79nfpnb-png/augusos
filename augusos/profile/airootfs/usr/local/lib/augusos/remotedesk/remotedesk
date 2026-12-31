@@ -206,8 +206,12 @@ def cmd_start(args, cfg) -> int:
     logf.flush()
     env = dict(os.environ)
     env.pop("REMOTEDESK_CONFIG", None)
+    backend = getattr(args, "backend", None)
+    server_argv = [sys.executable, server_py(), "--config", cfg.path, "--pidfile", pidfile()]
+    if backend:
+        server_argv += ["--backend", backend]
     try:
-        proc = subprocess.Popen([sys.executable, server_py(), "--config", cfg.path, "--pidfile", pidfile()],
+        proc = subprocess.Popen(server_argv,
                                 stdin=subprocess.DEVNULL, stdout=logf, stderr=subprocess.STDOUT,
                                 start_new_session=True, env=env, close_fds=True)
     except Exception as e:
@@ -681,10 +685,13 @@ def build_parser():
     p = sub.add_parser("start", parents=[common], help="一键启用（后台运行）")
     p.add_argument("--no-qr", action="store_true")
     p.add_argument("--no-pair", action="store_true", help="二维码只编码地址，不含自动登录凭证")
+    p.add_argument("--backend", choices=["auto", "portal", "x11", "none"], default=None,
+                   help="强制采集/输入后端（auto/portal/x11/none）")
     sub.add_parser("stop", parents=[common], help="停止服务")
     p = sub.add_parser("restart", parents=[common], help="重启服务")
     p.add_argument("--no-qr", action="store_true")
     p.add_argument("--no-pair", action="store_true", help="二维码只编码地址，不含自动登录凭证")
+    p.add_argument("--backend", choices=["auto", "portal", "x11", "none"], default=None)
     p = sub.add_parser("status", parents=[common], help="查看状态与访问地址")
     p.add_argument("--no-qr", action="store_true")
     p.add_argument("--no-pair", action="store_true", help="二维码只编码地址，不含自动登录凭证")

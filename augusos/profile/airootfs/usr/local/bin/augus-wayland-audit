@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus OS 27 January —— Wayland 兼容审计 CLI（augus-wayland-audit）。
+
+包装 wayland_compat 的运行时能力探测 / 支持矩阵 / 静态源码审计：
+  augus-wayland-audit                    # 完整审计（等效 audit）
+  augus-wayland-audit --json             # JSON 报告
+  augus-wayland-audit --app QuickUse     # 只看某个自研应用
+  augus-wayland-audit caps [--json]      # 仅当前会话能力探测
+  augus-wayland-audit support --app APP [--json]   # 某应用全部能力判定
+"""
+import os
+import sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LIB = os.path.normpath(os.path.join(HERE, "..", "lib", "augusos"))
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+try:
+    import wayland_compat as wc  # noqa: E402
+except Exception as exc:  # noqa: BLE001
+    print("错误：无法加载 wayland_compat（%s）" % exc, file=sys.stderr)
+    sys.exit(2)
+
+
+def main(argv=None):
+    return wc.main(argv if argv is not None else sys.argv[1:])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -13,8 +13,28 @@ if LIB not in sys.path:
     sys.path.insert(0, LIB)
 
 import keymap_engine as ke  # noqa: E402
+try:
+    import wayland_compat as _wc  # noqa: E402
+except Exception:  # noqa: BLE001
+    _wc = None
 
 VERSION = "V1.0.0"
+
+
+def wayland_info():
+    """Wayland 下 QuickUse 的能力降级说明；X11 下返回空列表。"""
+    out = []
+    if _wc is None:
+        return out
+    try:
+        for r in _wc.app_support("QuickUse", env=os.environ):
+            if not r.get("supported"):
+                out.append({"feature": r["feature"], "title": r.get("title", r["feature"]),
+                            "reason": r.get("reason", ""),
+                            "notice": _wc.degrade_notice("QuickUse", r["feature"], env=os.environ)})
+    except Exception:  # noqa: BLE001
+        return []
+    return out
 
 
 def _keycaps(b):
@@ -23,6 +43,8 @@ def _keycaps(b):
 
 def cmd_status(args):
     info = ke.status(include_bindings=True)
+    notes = wayland_info()
+    info["wayland"] = {"degraded": notes}
     if args.json:
         print(json.dumps(info, ensure_ascii=False, indent=1))
         return 0
@@ -39,6 +61,8 @@ def cmd_status(args):
         mark = "●" if p["id"] == info["profile"] else "○"
         print("    %s %-10s %-10s %2d 项  %s" % (mark, p["id"], p["label"], p["count"], p["tagline"]))
     print("  切换方案  augus quickuse use <windows|macos|augus>")
+    for n in notes:
+        print("  ⚠ %s" % n["notice"])
     return 0
 
 
