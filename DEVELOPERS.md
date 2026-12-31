@@ -12,16 +12,16 @@
 
 | 项目 | 说明 |
 |---|---|
-| 基础系统 | Ubuntu 22.04 LTS（jammy）用户态 + Linux 6.8 HWE |
+| 基础系统 | 默认 Ubuntu 22.04 LTS（jammy）用户态 + Linux 6.8 HWE；构建链路已参数化，可选 noble（24.04）/ resolute（26.04） |
 | Live / 安装 | Debian live-boot / casper 风格 + Calamares 图形安装器 |
 | 桌面 | Xfce 4.16 + picom（dual_kawase 毛玻璃）+ Plank + LightDM + 自研液态玻璃主题层 |
-| 预装包 | `profile/packages.jammy` 共 373 个唯一包（374 行清单） |
-| 构建 | `scripts/build-ubuntu.sh`：debootstrap → chroot → airootfs → squashfs → BIOS/UEFI ISO |
-| 测试 | `tests/breathe` 36 项、`tests/region` 20 项、`tests/remote` 14 项、`tests/autoupdate` 11 组 |
+| 预装包 | `profile/packages.{jammy,noble,resolute}`：379 / 376 / 374 个唯一包（均经 Ubuntu 官方索引实测存在，`scripts/verify-packages.py` 校验） |
+| 构建 | `scripts/build-ubuntu.sh [--release=jammy|noble|resolute]`：debootstrap → chroot → airootfs → squashfs → BIOS/UEFI ISO |
+| 测试 | `tests/base` 59 项、`tests/wayland` 58 项、`tests/breathe` 42 项、`tests/region` 20 项、`tests/remote` 14 项、`tests/frost` 14 项、`tests/shift` 15 项、`tests/autoupdate` 11 组 |
 | 源码形态 | 系统文件全部通过 `profile/airootfs/` 覆盖进 rootfs；二进制大文件不跟踪 |
 | 文档 | 用户 README、本开发文档、设置教程、V1.0.0 验证说明、设计目标书 |
 
-> 仓库目前没有配置 GitHub Actions CI；所有测试需要本地手动运行。
+> GitHub Actions CI 已配置（`.github/workflows/tests.yml`）：每次 push / PR 在 ubuntu-22.04 上跑 8 套隔离测试与语法检查；本地仍可按第 6 节手动运行。
 
 ---
 
@@ -177,7 +177,20 @@ sudo bash scripts/build-ubuntu.sh
 sudo bash scripts/build-ubuntu.sh --stage=packages   # 只跑到指定阶段
 sudo bash scripts/build-ubuntu.sh --clean            # 清理 work-ubuntu 重来
 sudo bash scripts/build-ubuntu.sh --with-macos-de    # 可选：把 macos-de 源码放进 ISO
+sudo bash scripts/build-ubuntu.sh --release=noble    # 目标发行版：jammy（默认）/ noble / resolute
+bash scripts/build-ubuntu.sh --print-config          # 非 root 干跑：打印解析后的目标配置并退出
+bash scripts/build-ubuntu.sh --release=resolute --print-config
 ```
+
+### 5.3 构建目标参数化（P1-1）
+
+- 目标优先级：`--release=` 参数 > `AUGUS_RELEASE` 环境变量 > 既有 `UBUNTU_CODENAME` 环境变量 > 默认 `jammy`；白名单外的 codename 直接报错退出。
+- 每个发行版对应：`profile/packages.<codename>` 清单、HWE 内核镜像包与 AutoUpdate 内核元包（22.04 → `hwe-22.04`，24.04 → `hwe-24.04`，26.04 → `hwe-26.04`，均经索引实测存在）。
+- 构建时 `customize_airootfs.sh` 把目标写入 rootfs 的 `/etc/augusos/build-target`（`codename=` / `release=` / `kernel_package=`），并按目标改写 `/etc/os-release` 的 `UBUNTU_CODENAME`。
+- 运行时 `usr/local/lib/augusos/release_info.py` 读取 `build-target`（可用 `AUGUS_BUILD_TARGET` 覆盖路径做测试）；文件缺失回退 jammy / 22.04 / `linux-generic-hwe-22.04`，保证既有行为不变；白名单外的 codename 抛 `UnknownCodenameError`。
+- 消费方：`autoupdate_engine.DEFAULT_KERNEL_PACKAGE`、`augus-setup`（`_UBUNTU_LABEL` / `_KERNEL_PACKAGE`）、`augus-settings`（`_KERNEL_PACKAGE`）均跟随构建目标。
+- 包清单校验：`python3 scripts/verify-packages.py --index-dir <dir>`。索引目录放 `<codename>-{main,restricted,universe,multiverse}.gz`（Ubuntu `Packages.gz`，可从任意镜像 `dists/<codename>/<component>/binary-amd64/Packages.gz` 下载）；不带 `--index-dir` 时只做格式 / 重复 / 三版差异校验；索引缺失时默认提示跳过（`--strict` 视为失败），损坏 gzip 报中文错误并退出码 2。`tests/base/run_all.sh` 默认读 `AUGUS_INDEX_DIR`（缺省 `<仓库上级>/ubuntu-idx`）。
+- 版本号、系统名、GPL-2.0、17 个桌面入口与 22 个 Dock 图标均保持不变。
 
 阶段标记写在 `work-ubuntu/.stage-<name>`；`--stage=` 可用的名字为 `debootstrap`、`packages`、`overlay`、`firefox`、`squashfs`、`bootloaders`、`iso`、`verify`。环境变量：`AUGUS_WORK_DIR`（工作区目录）、`AUGUS_APT_MIRROR`（Ubuntu 镜像）、`AUGUS_HOST_ASSETS`（host-setup 的临时依赖目录）。
 
@@ -192,9 +205,13 @@ sudo bash scripts/build-ubuntu.sh --with-macos-de    # 可选：把 macos-de 源
 
 ```bash
 cd augusos
-timeout 300 bash tests/remote/run_all.sh    # 14 项
-timeout 300 bash tests/breathe/run_all.sh   # 36 项（engine 17 + gui 6 + ai 5 + integrations 8）
-timeout 300 bash tests/region/run_all.sh    # 20 项（基础 10 + 进阶 10）
+timeout 300 bash tests/base/run_all.sh       # 59 项（--release 参数 / 包清单 / 索引校验 / customize 注入 / release_info / 运行时消费）
+timeout 300 bash tests/wayland/run_all.sh    # 58 项（会话判定 / portal 探测 / 14 项能力矩阵 / RemoteDesk 后端 / portal 解析 / audit CLI / 静态审计 / 5 个应用真实降级）
+timeout 300 bash tests/frost/run_all.sh      # 14 项（CRIU fake 后端 / cgroup / signal 回退 / CLI / GUI stub / Wayland 审计）
+timeout 300 bash tests/shift/run_all.sh      # 15 项（插件发现与清单校验 / 示例插件 / CLI / GUI stub）
+timeout 300 bash tests/remote/run_all.sh     # 14 项
+timeout 300 bash tests/breathe/run_all.sh    # 42 项（engine/gui/ai/integrations + 差异与沙箱试跑 6 项）
+timeout 300 sh tests/region/run_all.sh       # 20 项（基础 10 + 进阶 10）
 timeout 300 bash tests/autoupdate/run_all.sh # 11 组（配置/检测/计划/执行/重启/开机语义/CLI/systemd/GUI/入口注册）
 ```
 
@@ -205,7 +222,7 @@ bash -n scripts/*.sh profile/airootfs/usr/local/bin/remotedesk
 python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 ```
 
-测试依赖（当前云主机已具备大部分）：Python 3、`python3-xlib`、`python3-qrcode` / `Pillow`（或 `qrencode`）、`ffmpeg`、`Xvfb`、`xdotool`、`xclip`、`openssl`。`ufw`、GTK 窗口、`systemctl`、`sysctl`、`nft`、`wg-quick`、`openvpn`、`ssh` 等在测试中使用 fake 命令或 GTK stub，不需要真实权限。
+测试依赖（当前云主机已具备大部分）：Python 3、`python3-xlib`、`python3-qrcode` / `Pillow`（或 `qrencode`）、`ffmpeg`、`Xvfb`、`xdotool`、`xclip`、`openssl`。`tests/base` 的索引校验使用 `AUGUS_INDEX_DIR` 下的 `jammy/noble/resolute-*.gz`（缺失则跳过并提示，`AUGUS_STRICT_INDEX=1` 强制要求）。`tests/gtk_stub/` 额外提供 `cairo.py` 占位，供 `augus-island` 在无显示环境做降级断言。`ufw`、GTK 窗口、`systemctl`、`sysctl`、`nft`、`wg-quick`、`openvpn`、`ssh` 等在测试中使用 fake 命令或 GTK stub，不需要真实权限。
 
 ### 测试覆盖与边界
 
@@ -215,7 +232,9 @@ python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 | Breathe | 隔离引擎/CLI 17 项、GUI stub 6 项、mock AI 5 项、集成 8 项；Root 门禁、快照/回滚、白名单/路径逃逸拒绝、规则与提示词可编辑 | 真实 root 会话 + 真实 `sysctl/systemctl/apt-get` 系统变更、真实 Xfce 渲染 |
 | 区域模拟 | 本机模拟真实 HTTP 定位服务、切换城市、时区回滚；真实出口 20 项（mock HTTP/HTTPS Geo、mock SOCKS5/HTTP 代理、fake ssh/wg-quick/openvpn/nft） | 真实美国节点、真实 nftables 规则、DNS/IPv6 泄漏、真实 Xfce 节点配置窗口 |
 | AutoUpdate | 11 组：配置默认值与注释保留/非法值拒绝、日志轮转、Intel/AMD/未知 CPU 与 NVIDIA/AMD/Intel GPU 识别、驱动计划、dry-run/`--only` 分类、完整顺序与 apt 参数/环境变量、phased 开关、重启检测、boot 语义（禁用/Live/已跑/离线/锁/全关）、CLI 全部子命令与提权提示、systemd 单元静态断言、GTK stub 控制中心刷新/开关/检查/更新/日志、7 个系统入口注册（fake apt/ubuntu-drivers/systemctl） | 真实开机 systemd timer 触发、真实 apt 升级 NVIDIA/AMD 驱动与内核、Secure Boot/MOK、apt 锁竞争、真实重启生效、真实 Xfce 渲染、最终 ISO |
-| Frost / Shift | Frost 以 signal 后端冻结 `sleep`、fake cgroup 验证；Shift CPU 路径与 3 个负载基准 | 真实 root cgroup+swap 释放内存、真实窗口灰卡；CUDA+PyTorch GPU 路径 |
+| Frost / Shift | Frost：signal 回退 / fake cgroup / fake CRIU（`criu check`、`criu dump`、`criu restore` 参数与检查点目录、失败回退）、Wayland 隐藏降级、CLI、GUI stub。Shift：插件发现/优先级覆盖/非法 manifest 拒绝/路径越界拒绝、2 个示例插件真实计算、CLI、GUI stub | 真实 root cgroup+swap 释放内存、真实窗口灰卡；真实 CRIU 恢复（PID 变化）；CUDA+PyTorch GPU 路径 |
+| 构建参数化（P1-1） | `--print-config` 三档目标与优先级/非法值拒绝；三份包清单格式与真实 USTC 索引 379/376/374 包全部存在；verify-packages 合成索引/缺包/`--strict`/损坏 gzip；customize 注入静态断言；`release_info` 默认/覆盖/白名单；autoupdate/setup/settings 跟随目标 | 用 `--release=noble` / `resolute` 真正跑完 chroot 安装与 ISO 启动（当前只在 jammy 目标重建 ISO） |
+| Wayland 兼容（P1-2） | 会话判定（XWayland）；portal 探测（无 D-Bus → 不可用；fake gdbus → ScreenCast+RemoteDesktop 可用；无 PipeWire 消费端 → 抓屏不可用）；14 项能力矩阵 X11 全可用、纯 Wayland 全诚实 False；RemoteDesk 后端选择；GVariant 解析；`augus-wayland-audit` CLI；静态审计；Island 不建窗、Framegen-daemon 不调 xprop、QuickUse 拦截、Spotlight/ThemeEngine 降级与 X11 对照 | 真实 GNOME/KDE/Xfce Wayland 合成器下的 portal 授权弹窗、真实 PipeWire 出帧与输入注入 |
 | 构建 / 安装 | `build-ubuntu.sh` 历史记录称完整跑通过；本轮只做静态整合断言 | 本次最新源码重新打包 ISO、Live / 安装器 / 启动链实机点验 |
 
 **测试隔离约定**
@@ -226,6 +245,16 @@ python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 - 任何新测试都要能在普通非 root 用户下运行；需要 root 的门禁只测试拒绝路径或显式允许测试钩子（不得写入产品脚本）。
 
 ---
+
+### 6.1 P1 工作包模块速查（2026-12-31）
+
+| 工作包 | 新增 / 修改 | 关键接口与用法 |
+|---|---|---|
+| 构建参数化 | `scripts/build-ubuntu.sh`、`scripts/verify-packages.py`、`profile/packages.{jammy,noble,resolute}`、`lib/augusos/release_info.py`、`root/customize_airootfs.sh`、`autoupdate_engine.py`、`augus-setup`、`augus-settings` | 见 5.3；`release_info.codename() / release() / kernel_package() / ubuntu_label() / target()` |
+| Wayland 兼容 | `lib/augusos/wayland_compat.py`、`lib/augusos/remotedesk/portal_backend.py`、`remote_engine.py`、`remotedesk_server.py`、`augus-wayland-audit`，以及 `augus-quickuse*` / `augus-framegen*` / `augus-island` / `augus-spotlight` / `augus-theme-engine` 的降级接入；`packages.*` 新增 `xdg-desktop-portal`、`xdg-desktop-portal-gtk`、`gstreamer1.0-pipewire`、`gstreamer1.0-tools`、`wl-clipboard`、`grim` | `wayland_compat.session_type(env) / capabilities(env) / support(app, feature, env) / app_support / remote_desk_plan(env) / feature_ok / degrade_notice / matrix_rows / static_audit / audit`；CLI：`augus-wayland-audit [audit|caps|support --app APP] [--json] [--app APP]`；测试钩子：`AUGUS_WAYLAND_TOOL_PATH`、`AUGUS_WAYLAND_NO_CACHE`、`AUGUS_PORTAL_GDBUS` / `AUGUS_PORTAL_BUSCTL`。`portal_backend.PortalSession.open(mode)` 走真实 `gdbus` / `busctl` 调用 `org.freedesktop.portal.ScreenCast` / `RemoteDesktop`（CreateSession → SelectSources → Start → OpenPipeWireRemote / Notify*），`parse_objectpath / parse_dict / parse_streams` 解析 GVariant 文本 |
+| Frost CRIU | `lib/augusos/frost_engine.py`、`augus-frost`、`augus-frost-gui` | 后端 `auto / cgroup / criu / signal`；`augus-frost doctor [--json]` 探测 CRIU/cgroup/Wayland；`freeze --pid|--title [--backend criu]` 用 `criu dump` 写检查点目录，`thaw` 用 `criu restore` 恢复（PID 可能变化，状态里记录 `backend` / `checkpoint_dir` / `criu_error` / `fallback_from`）；CRIU 失败如实回退 signal 并写明原因；Wayland 下窗口隐藏由 `wayland_compat` 判定后跳过（冻结进程仍可用） |
+| Shift 插件 | `lib/augusos/shift_engine.py`、`augus-shift`、`augus-shift-gui`、`etc/augusos/shift/plugins/{hash-throughput,prime-count,README.txt}` | 插件目录优先级：`~/.config/augusos/shift/plugins`（`AUGUS_SHIFT_USER_PLUGINS`）> `AUGUS_SHIFT_PLUGINS` > `/etc/augusos/shift/plugins`（`AUGUS_SHIFT_SYSTEM_PLUGINS`）；`manifest.json` 必填 `name/version/entry/function`，入口 `run(size, backend) -> dict`；`augus-shift plugin list|info|run|dirs|doctor [--json]`；非法 id/越界 entry/非法许可证被跳过并进入错误清单（详见插件目录 `README.txt`） |
+| Breathe 差异与沙箱 | `lib/augusos/breathe_engine.py`、`augus-breathe`、`augus-breathe-gui` | 新子命令 `augus-breathe diff <id>`（可审阅的统一 diff：文件 / 主题 / sysctl / 命令）、`augus-breathe sandbox <id> [--keep]`（在隔离根内真实执行文件、主题、sysctl 写入，命令类只记录不执行；默认结束即清理，真实系统字节级不变，越界/符号链接/白名单外路径被拒绝）；GUI 增加“查看差异 / 沙箱试跑”按钮与结果区。沙箱不是安全容器，只用于预览将要发生的变化 |
 
 ## 7. 贡献指南
 
@@ -284,8 +313,11 @@ python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 - [ ] **AutoUpdate 真机验收**：真实 systemd timer 开机触发、真实 `apt-get` 驱动/内核/用户态升级、NVIDIA `ubuntu-drivers autoinstall` 在 Secure Boot/MOK 机器上的结果、重启生效与 apt 锁竞争。
 - [ ] **Breathe 后续**：AI 修改自身源码的副本测试/原子替换管线、旧快照自动清理、多用户隔离。
 - [ ] **macos-de**：Rust/Smithay 合成器仍有大量编译错误，仅作实验源码保留，不进默认 ISO。
-- [ ] **OpenCode 二进制分发**：206 MB ELF 目前未纳入仓库，需单独提供获取/放置方式。
-- [ ] **CI**：当前无 GitHub Actions；可优先把四套隔离测试（breathe / region / remote / autoupdate）接到 CI。
+- [x] **OpenCode 二进制分发**：新增 `scripts/fetch-opencode.sh`（从 GitHub Releases 拉取 linux-x64 资产，或 `AUGUS_OPENCODE_URL` 指定直链；`--dry-run` 只打印动作），下载后放置到 `profile/airootfs/usr/local/bin/opencode`；不纳入仓库。
+- [x] **CI**：`.github/workflows/tests.yml` 已接 8 套隔离测试（base / frost / shift / wayland / autoupdate / breathe / remote / region）与 bash/python 语法检查。
+- [x] **Wayland 兼容层**：`wayland_compat` + `augus-wayland-audit` + RemoteDesk portal 后端 + 5 个应用诚实降级（详见 6.1）。
+- [x] **构建参数化 / Frost CRIU / Shift 插件 / Breathe 差异与沙箱**（详见 5.3、6.1）。
+- [ ] **Augus Gesture（摄像头手势鼠标）**：尚未实现（仅在需求清单里）。
 
 ---
 

@@ -1,0 +1,40 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  suites:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3 python3-xlib python3-pil python3-qrcode \
+            xvfb ffmpeg xdotool xclip x11-utils openssl qrencode
+
+      - name: Syntax check (bash + python)
+        working-directory: augusos
+        run: |
+          bash -n scripts/*.sh profile/airootfs/usr/local/bin/remotedesk
+          find . -name '*.py' -not -path './work-ubuntu/*' -print0 | xargs -0 python3 -m py_compile
+          bash -n profile/airootfs/usr/local/bin/augus-theme-engine
+
+      - name: Run isolated test suites
+        working-directory: augusos
+        run: |
+          set -e
+          for t in base frost shift wayland autoupdate breathe remote; do
+            echo "===== tests/$t ====="
+            bash tests/$t/run_all.sh
+          done
+          echo "===== tests/region ====="
+          sh tests/region/run_all.sh
+
+      # tests/base 的“真实 Ubuntu 索引”那组在 CI 里默认跳过；如需强制，设置
+      # AUGUS_STRICT_INDEX=1 并提供 AUGUS_INDEX_DIR（jammy/noble/resolute 的 Packages.gz）。

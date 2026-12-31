@@ -399,3 +399,12 @@ xclip
 openssl
 qrencode
 iproute2
+
+# ===== 13. Wayland 兼容层（xdg-desktop-portal ScreenCast / RemoteDesktop + PipeWire + 工具） =====
+# 均经 Ubuntu 官方 Packages 索引在 jammy / noble / resolute 三版实测存在（不含 snap 占位包）。
+xdg-desktop-portal
+xdg-desktop-portal-gtk
+gstreamer1.0-pipewire
+gstreamer1.0-tools
+wl-clipboard
+grim

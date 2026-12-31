@@ -722,3 +722,99 @@ V1.0.0 新增 Augus AutoUpdate（开机自动更新 CPU/GPU 驱动、内核、�
      驱动、内核与用户态、Secure Boot/MOK、真实 apt 锁竞争、真实重启生效、真实 Xfce/GTK
      渲染、最终 ISO 重打与实机验收。fake apt/ubuntu-drivers/systemctl 与 GTK stub 不能
      等同于真机验收。只使用系统已配置的 Ubuntu 22.04 官方源，不换源、不跨发行版升级。
+
+========================================================================
+八、P1 工作包（2026-12-31）：构建参数化 / Wayland 兼容 / Frost CRIU / Shift 插件 / Breathe 差异与沙箱
+========================================================================
+
+0. 总览（版本号 V1.0.0、系统名 Augus OS 27 January、GPL-2.0 均未改动；桌面入口 17 个、
+   Dock 图标 22 个、Settings 12 分区、Welcome 14 卡片均未变；全部为 deb 包，无 snap 占位）
+
+1. P1-1 构建链路参数化
+   · scripts/build-ubuntu.sh 新增 --release=jammy|noble|resolute（默认 jammy）与
+     --print-config（非 root 打印解析后的目标配置）；优先级：--release= > AUGUS_RELEASE >
+     既有 UBUNTU_CODENAME > 默认 jammy；未知值报错退出（可选值 jammy / noble / resolute）。
+   · 新增 profile/packages.noble（370 包，加 Wayland 包后 376）与 packages.resolute
+     （368 包，加 Wayland 包后 374）；packages.jammy 去掉重复的 nano 并追加 Wayland 段
+     （379 包）。noble 用 hwe-24.04 内核、fcitx5-modules，移除 fcitx5-module-wayland /
+     libgles2-mesa / plymouth-theme-ubuntu-logo；resolute 另用 fastfetch 换 neofetch、
+     gnome-snapshot 换 cheese，移除 wireless-tools / gimp-plugin-registry。
+   · 新增 scripts/verify-packages.py：按 Ubuntu Packages.gz 索引校验三份清单全部包真实存在，
+     报告重复 / 格式 / 缺包与相对 jammy 的增删；索引缺失默认提示跳过（--strict 失败），
+     损坏 gzip 报中文错误并退出码 2。
+   · customize_airootfs.sh 写入 /etc/augusos/build-target 并按目标改写 /etc/os-release；
+     新增 lib/augusos/release_info.py（缺省回退 jammy/22.04/linux-generic-hwe-22.04，
+     白名单外抛 UnknownCodenameError）；autoupdate_engine、augus-setup、augus-settings
+     的内核包/发行版标签跟随构建目标。
+   · 验证：tests/base/run_all.sh 59 项全部 PASS，其中真实 USTC 索引实测 jammy 379 /
+     noble 376 / resolute 374 包全部存在；autoupdate 11 组、breathe 42 项、region 20 项、
+     remote 14 项回归通过。
+   · 未实测：真正用 --release=noble / resolute 跑完 chroot 安装与 ISO 启动（本次 ISO
+     重建仍为默认 jammy）。
+
+2. P1-2 Wayland 兼容层与 RemoteDesk portal 后端
+   · 新增 lib/augusos/wayland_compat.py：会话判定（XWayland 存在时仍判 wayland）、真实
+     xdg-desktop-portal 探测（gdbus/busctl introspect 查 ScreenCast / RemoteDesktop）、
+     PipeWire 帧消费端探测（gstreamer1.0-pipewire 或 ffmpeg pipewire 输入）、7 个自研
+     应用 14 项能力的「诚实判定」矩阵、remote_desk_plan、degrade_notice、静态源码审计。
+   · 新增 lib/augusos/remotedesk/portal_backend.py：真实调用
+     org.freedesktop.portal.ScreenCast / RemoteDesktop（CreateSession → SelectSources →
+     Start → OpenPipeWireRemote / NotifyPointer* / NotifyKeyboard*），GVariant 回复解析
+     （parse_objectpath / parse_dict / parse_streams，支持真实 gdbus 的 <...> 包装与
+     (uint32 node, {props}) 流格式）。portal 不可用或缺少 PipeWire 消费端时明确报不可用，
+     不回退假装抓屏。
+   · 新增 CLI augus-wayland-audit（包装 wayland_compat：audit / caps / support --app，
+     支持 --json）。
+   · 接入降级并如实提示：QuickUse（helper 在 run_action 入口拦截受限动作、CLI status
+     与 GUI 显示降级说明）、Framegen（status 显示叠层不可用、开启时 stderr 提示、daemon
+     在 Wayland 下不调 xprop 并在 active.json 记录 overlay=false / session=wayland /
+     degrade）、Island（Wayland 不创建叠层窗口，退出码 1 并说明）、Spotlight（停用活动
+     窗口读取、底部与 stderr 给出说明）、ThemeEngine（Wayland 跳过 xfwm4 装饰写入并说明，
+     GTK 设置部分保留）、RemoteDesk（doctor 在 X11 下不再把 portal 判失败；Wayland 下给出
+     后端计划）。
+   · packages.{jammy,noble,resolute} 新增（三版索引实测均存在）：
+     xdg-desktop-portal、xdg-desktop-portal-gtk、gstreamer1.0-pipewire、gstreamer1.0-tools、
+     wl-clipboard、grim。
+   · 验证：tests/wayland/run_all.sh 58 项全部 PASS（伪造 gdbus 模拟 portal、空工具目录模拟
+     缺工具、X11 对照、各应用真实降级行为）；tests/remote 14 项回归通过。
+   · 未实测：真实 GNOME/KDE/Xfce Wayland 合成器下的 portal 授权弹窗、PipeWire 实际出帧、
+     portal 键鼠注入真实生效。
+
+3. P1-3 Frost CRIU 后端
+   · lib/augusos/frost_engine.py 新增 criu 后端（criu check / criu dump 写检查点目录 /
+     criu restore 恢复，记录 PID 可能变化），失败如实记录 criu_error 并回退 signal；保留
+     cgroup 与 signal 后端；Wayland 下窗口隐藏经 wayland_compat 判定后跳过并说明；
+     augus-frost 新增 doctor/backend 子命令与 --backend 选择；augus-frost-gui 显示后端与
+     重新检测按钮。
+   · 验证：tests/frost/run_all.sh 14 项全部 PASS（fake criu）；breathe / remote /
+     autoupdate / region 回归通过。
+   · 未实测：真实 root 环境下的 CRIU dump/restore 与恢复后窗口重建（当前为 fake criu）。
+
+4. P1-4 Shift 插件系统
+   · lib/augusos/shift_engine.py 新增插件加载器：目录优先级 ~/.config/augusos/shift/plugins >
+     AUGUS_SHIFT_PLUGINS > /etc/augusos/shift/plugins；manifest.json 必填
+     name/version/entry/function，校验 id、许可证白名单、entry 路径不越界（含符号链接）、
+     函数名为合法标识符；同 id 高优先级覆盖低优先级并记录 shadowed；非法插件跳过并进入
+     错误清单，不影响其他插件与内置负载。
+   · 新增示例插件 hash-throughput 与 prime-count（纯 CPU、真实计算）与插件规范 README.txt；
+     augus-shift 新增 plugin list|info|run|dirs|doctor；augus-shift-gui 支持插件列表与运行。
+   · 验证：tests/shift/run_all.sh 15 项全部 PASS；四套回归通过。
+   · 未实测：在真实 ISO 中以 augus 用户身份加载系统插件目录（本机通过环境变量指向仓库内
+     插件目录测试）。
+
+5. P1-5 Breathe 可审阅 diff 与沙箱试跑
+   · breathe_engine.py 新增 proposal_diff（文件 / 主题 / sysctl / 命令的统一 diff）与
+     sandbox_run（在临时隔离根内真实执行文件写入、主题与 sysctl 写入；命令类只记录不执行；
+     默认结束即清理，--keep 保留；越界路径、符号链接、白名单外路径被拒绝；真实系统不变）。
+   · augus-breathe 新增 diff / sandbox 子命令；augus-breathe-gui 新增「查看差异」「沙箱试跑」
+     按钮与结果区；tests/breathe 新增 6 项沙箱/差异测试。
+   · 验证：tests/breathe/run_all.sh 42 项全部 PASS（含沙箱前后真实系统字节级一致断言）。
+   · 边界：沙箱只用于预览将要发生的变化，不是安全容器；需要 root 的修改仍受 Root 模式门禁。
+
+6. 工程配套
+   · .github/workflows/tests.yml：push / PR 时在 ubuntu-22.04 上跑 8 套测试与 bash/python
+     语法检查。
+   · scripts/fetch-opencode.sh：从 GitHub Releases 获取 linux-x64 版 OpenCode（或
+     AUGUS_OPENCODE_URL 指定直链），放置到 profile/airootfs/usr/local/bin/opencode；不入库。
+   · 测试合计：base 59 + wayland 58 + breathe 42 + region 20 + shift 15 + frost 14 +
+     remote 14 + autoupdate 11 组，全部 PASS（云主机非 root，GTK stub，fake 命令）。
