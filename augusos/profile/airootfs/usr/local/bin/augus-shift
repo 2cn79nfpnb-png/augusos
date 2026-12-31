@@ -95,6 +95,102 @@ def cmd_list(args):
     return 0
 
 
+def cmd_plugin_list(args):
+    reg = se.registry()
+    if args.json:
+        print(json.dumps(reg, ensure_ascii=False, indent=2)); return 0
+    builtins = [r for r in reg if r["source"] == "builtin"]
+    plugins = [r for r in reg if r["source"] == "plugin"]
+    print("内置负载：%s" % ", ".join(r["id"] for r in builtins))
+    if not plugins:
+        print("插件：（未发现）")
+        return 0
+    print("插件：")
+    for r in plugins:
+        if r["status"] == "error":
+            print("  ✖ %-18s 错误：%s" % (r["id"], r["error"]))
+        else:
+            print("  ✔ %-18s v%-8s %s" % (r["id"], r.get("version") or "-", r.get("description") or ""))
+    return 0
+
+
+def cmd_plugin_info(args):
+    try:
+        info = se.plugin_info(args.id)
+    except Exception as exc:  # noqa: BLE001
+        print("查询失败：%s" % exc, file=sys.stderr); return 1
+    if args.json:
+        print(json.dumps(info, ensure_ascii=False, indent=2)); return 0
+    m = info["manifest"]
+    print("插件：%s（%s）" % (info["id"], info["source"]))
+    print("  名称：%s  版本：%s" % (m.get("name"), m.get("version")))
+    print("  说明：%s" % (m.get("description") or ""))
+    print("  许可证：%s  作者：%s" % (m.get("license") or "未声明", m.get("author") or "未声明"))
+    print("  目录：%s" % info["dir"])
+    print("  画像：%s" % json.dumps(info["features"], ensure_ascii=False))
+    print("  尺寸表：%s" % json.dumps(info["sizes"], ensure_ascii=False))
+    return 0
+
+
+def cmd_plugin_run(args):
+    try:
+        j = se.run_plugin(args.id, args.size, backend=args.backend)
+    except Exception as exc:  # noqa: BLE001
+        print("执行失败：%s" % exc, file=sys.stderr); return 1
+    if args.json:
+        print(json.dumps(j, ensure_ascii=False, indent=2)); return 0
+    print("⚡ 插件 %s（%s）size=%s → %s 后端，耗时 %.2f ms" % (
+        j["workload"], j["plugin_version"], j["size"], j["backend_used"], j["elapsed_ms"]))
+    print("  决策理由：%s" % j["reason"])
+    print("  数据：%s" % json.dumps(j["detail"], ensure_ascii=False))
+    return 0
+
+
+def cmd_plugin_dirs(args):
+    paths = se.plugin_search_paths()
+    if args.json:
+        print(json.dumps(paths, ensure_ascii=False, indent=2)); return 0
+    print("插件搜索目录（优先级从高到低）：")
+    for source, p in paths:
+        exists = "存在" if os.path.isdir(p) else "缺失"
+        print("  [%s] %s （%s）" % (source, p, exists))
+    return 0
+
+
+def cmd_plugin_doctor(args):
+    disc = se.discover_plugins()
+    report = {
+        "paths": se.plugin_search_paths(),
+        "plugins": [{"id": pid, "version": i["manifest"].get("version"),
+                     "name": i["manifest"].get("name"), "source": i["source"],
+                     "dir": i["dir"], "features": i["features"]}
+                    for pid, i in sorted(disc["plugins"].items())],
+        "errors": disc["errors"],
+        "shadowed": disc["shadowed"],
+    }
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2)); return 0
+    print("🔧 Shift 插件体检")
+    for source, p in report["paths"]:
+        print("  目录 [%s] %s（%s）" % (source, p, "存在" if os.path.isdir(p) else "缺失"))
+    if report["plugins"]:
+        print("  已发现插件：%s" % ", ".join(r["id"] for r in report["plugins"]))
+    else:
+        print("  未发现可用插件")
+    if report["shadowed"]:
+        print("  同名覆盖：")
+        for s in report["shadowed"]:
+            print("    · %s 保留自 %s，覆盖了 %s 的 %s" % (
+                s["id"], s["kept_dir"], s["shadowed_source"], s["shadowed_dir"]))
+    if report["errors"]:
+        print("  错误清单：")
+        for e in report["errors"]:
+            print("    ✖ [%s] %s：%s" % (e["source"], e["id"] or e["dir"], e["error"]))
+    else:
+        print("  无清单错误")
+    return 0
+
+
 def cmd_gui(args):
     for cand in (os.path.join(HERE, "augus-shift-gui"), shutil.which("augus-shift-gui")):
         if cand and os.path.exists(cand):
@@ -116,6 +212,15 @@ def main():
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("bench", help="运行三个内置负载基准（真实执行）"); p.add_argument("--json", action="store_true")
     p = sub.add_parser("list", help="列出最近任务记录"); p.add_argument("--json", action="store_true")
+    pp = sub.add_parser("plugin", help="插件管理：列表/详情/运行/目录/体检")
+    psub = pp.add_subparsers(dest="plugin_cmd")
+    pl = psub.add_parser("list", help="列出内置负载与插件"); pl.add_argument("--json", action="store_true")
+    pi = psub.add_parser("info", help="查看插件详情"); pi.add_argument("id"); pi.add_argument("--json", action="store_true")
+    pr = psub.add_parser("run", help="真实执行一个插件"); pr.add_argument("id")
+    pr.add_argument("--size", type=int); pr.add_argument("--backend", choices=("auto", "cpu", "gpu"), default="auto")
+    pr.add_argument("--json", action="store_true")
+    pd = psub.add_parser("dirs", help="列出插件搜索目录"); pd.add_argument("--json", action="store_true")
+    pdoc = psub.add_parser("doctor", help="发现插件并输出错误/覆盖清单"); pdoc.add_argument("--json", action="store_true")
     sub.add_parser("gui", help="打开 Shift 图形面板")
     ap.add_argument("--version", action="version", version="Augus Shift %s" % VERSION)
     args = ap.parse_args()
@@ -125,6 +230,13 @@ def main():
     if args.cmd == "bench": return cmd_bench(args)
     if args.cmd == "list": return cmd_list(args)
     if args.cmd == "gui": return cmd_gui(args)
+    if args.cmd == "plugin":
+        if args.plugin_cmd == "list": return cmd_plugin_list(args)
+        if args.plugin_cmd == "info": return cmd_plugin_info(args)
+        if args.plugin_cmd == "run": return cmd_plugin_run(args)
+        if args.plugin_cmd == "dirs": return cmd_plugin_dirs(args)
+        if args.plugin_cmd == "doctor": return cmd_plugin_doctor(args)
+        pp.print_help(); return 0
     ap.print_help(); return 0
 
 

@@ -1,0 +1,23 @@
+{
+  "name": "SHA-256 吞吐压测",
+  "version": "1.0.0",
+  "description": "纯 CPU 重复计算 SHA-256 摘要，按 size 决定迭代次数，返回真实校验和与吞吐字节数",
+  "author": "Augus OS",
+  "license": "GPL-2.0-or-later",
+  "entry": "workload.py",
+  "function": "run",
+  "features": {
+    "workload": "cpu-hash-throughput",
+    "kind": "批处理 SHA-256 哈希吞吐",
+    "gpu_capable": false,
+    "parallel_ratio": 0.6,
+    "branchiness": "low",
+    "arithmetic_intensity": "low",
+    "memory_estimate": "单个固定缓冲区，约 8 KiB"
+  },
+  "sizes": {
+    "small": 4096,
+    "medium": 16384,
+    "large": 65536
+  }
+}
