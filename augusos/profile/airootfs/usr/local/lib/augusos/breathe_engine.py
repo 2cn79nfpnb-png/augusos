@@ -13,6 +13,7 @@
 要求显式 --allow-destructive。
 """
 import datetime
+import difflib
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -1097,9 +1099,9 @@ def _rollback_snapshot(sid, allow_destructive=False):
 
 
 # --------------------------------------------------------------------------- action executors
-def _update_sysctl_file(values):
-    path = sysctl_file()
-    lines = _read_text(path).splitlines()
+def _merge_sysctl_text(current, values):
+    """把 values 合并进现有 sysctl 文本（纯字符串，不读写文件）。"""
+    lines = (current or "").splitlines()
     seen = set()
     out = []
     for line in lines:
@@ -1118,7 +1120,13 @@ def _update_sysctl_file(values):
     for k in sorted(values):
         if k not in seen:
             out.append("%s = %s" % (k, values[k]))
-    _atomic_write(path, "\n".join(out).rstrip() + "\n", 0o644)
+    return "\n".join(out).rstrip() + "\n"
+
+
+def _update_sysctl_file(values):
+    path = sysctl_file()
+    merged = _merge_sysctl_text(_read_text(path), values)
+    _atomic_write(path, merged, 0o644)
     return path
 
 
@@ -1336,6 +1344,335 @@ def rollback_proposal(pid):
         _write_json(_proposal_path(pid), p)
         _history({"type": "rolled_back", "proposal_id": pid, "snapshot_id": p["snapshot_id"]})
     return dict(rb, proposal_id=pid, proposal_status=p.get("status"))
+
+
+# --------------------------------------------------------------------------- read-only diff & sandbox dry-run
+PREVIEWABLE_ACTIONS = ("theme.set", "sysctl.set", "file.write")
+DIFF_MAX_LINES = 200
+DIFF_MAX_BYTES = 20000
+
+
+def _theme_real_path():
+    return os.path.expanduser("~/.config/augusos/theme-mode")
+
+
+def _action_target(action):
+    k = action.get("type")
+    if k == "theme.set":
+        return _theme_real_path()
+    if k == "sysctl.set":
+        return sysctl_file()
+    if k == "file.write":
+        return action.get("path", "")
+    if k == "service.set":
+        return action.get("unit", "")
+    if k == "package.set":
+        return action.get("name") or "apt"
+    if k == "mode.power":
+        return "power-profile"
+    if k == "memory.drop_caches":
+        return "vm.drop_caches"
+    if k == "command.run":
+        return " ".join(action.get("argv") or [])
+    return ""
+
+
+def _would_run_argv(action):
+    """沙箱/diff 中拟执行的命令行；这些命令在试跑中一律不执行。"""
+    k = action.get("type")
+    if k == "service.set":
+        return ["systemctl", "enable" if action.get("state") == "enable" else "disable",
+                "--now", action.get("unit", "")]
+    if k == "package.set":
+        st = action.get("state")
+        if st == "clean":
+            return ["apt-get", "clean"]
+        if st == "install":
+            return ["apt-get", "install", "-y", action.get("name", "")]
+        return ["apt-get", "remove", "-y", action.get("name", "")]
+    if k == "mode.power":
+        return ["augus-mode", "power", action.get("profile", "")]
+    if k == "memory.drop_caches":
+        return ["sysctl", "-w", "vm.drop_caches=3"]
+    if k == "command.run":
+        return list(action.get("argv") or [])
+    return []
+
+
+def _read_bytes(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _truncate_diff_side(text, tag):
+    """按行数/字节数截断 diff 单边文本，给出截断标记。"""
+    text = text or ""
+    raw = text.encode("utf-8", "replace")
+    if len(raw) <= DIFF_MAX_BYTES and len(text.splitlines()) <= DIFF_MAX_LINES:
+        return text, False
+    lines = text.splitlines()[:DIFF_MAX_LINES]
+    out = "\n".join(lines)
+    out += "\n# [diff 截断: %s 原始 %d 行 / %d 字节，仅保留前 %d 行]" % (
+        tag, len(text.splitlines()), len(raw), DIFF_MAX_LINES)
+    return out, True
+
+
+def _change_type(before, after):
+    b = (before or "").strip()
+    a = (after or "").strip()
+    if not b and a:
+        return "create"
+    if b and not a:
+        return "delete"
+    if b != a:
+        return "update"
+    return "no-op"
+
+
+def _unified_diff(before, after, path):
+    a_lines = (before or "").splitlines()
+    b_lines = (after or "").splitlines()
+    rel = str(path).lstrip("/")
+    diff = list(difflib.unified_diff(
+        a_lines, b_lines, fromfile="a/" + rel, tofile="b/" + rel, n=3, lineterm=""))
+    if not diff:
+        return "# 无内容差异（当前值与目标值一致）"
+    text = "\n".join(diff)
+    truncated = False
+    text, t1 = _truncate_diff_side(text, path)
+    truncated = t1
+    if truncated:
+        text += "\n# [diff 截断标记]"
+    return text
+
+
+def _preview_pair(action):
+    """只读读取真实当前值，纯内存计算目标值；返回 (before, after, path)。"""
+    k = action.get("type")
+    if k == "theme.set":
+        path = _theme_real_path()
+        before = _read_text(path)
+        after = str(action.get("mode", "")) + "\n"
+        return before, after, path
+    if k == "sysctl.set":
+        path = sysctl_file()
+        before = _read_text(path)
+        after = _merge_sysctl_text(before, action.get("values") or {})
+        return before, after, path
+    if k == "file.write":
+        path = action.get("path", "")
+        before = _read_text(path)
+        after = action.get("content", "")
+        return before, after, path
+    return "", "", ""
+
+
+def proposal_diff(pid):
+    """只读生成提案的可审阅统一 diff；不写真实系统、不建快照、不改提案状态。
+
+    返回结构：pid/title/proposal_status/diff/action 概览/reviewable/has_non_previewable。
+    """
+    p = load_proposal(pid)
+    if not p:
+        return {"ok": False, "error": "找不到提案：%s" % pid}
+    actions = p.get("actions") or []
+    sections = []
+    overview = []
+    has_non = False
+    for i, a in enumerate(actions):
+        kind = a.get("type", "")
+        target = _action_target(a)
+        header = "# 动作 #%d [%s/%s] %s" % (i + 1, kind, a.get("risk", ""), a.get("reason", ""))
+        if kind == "file.write":
+            ok, res = validate_write_path(a.get("path", ""))
+            if not ok:
+                # 白名单外路径：不读取真实文件内容，按不可预演处理
+                sections.append(header)
+                sections.append("# 目标路径不在可编辑白名单：%s（diff 不读取该真实文件内容）" % res)
+                overview.append({
+                    "index": i, "kind": kind, "target": target, "change_type": "blocked",
+                    "previewable": False, "executable_in_sandbox": False,
+                    "summary": "路径被白名单拒绝：%s" % res,
+                })
+                continue
+        if kind in PREVIEWABLE_ACTIONS:
+            before, after, path = _preview_pair(a)
+            sections.append(header)
+            sections.append(_unified_diff(before, after, path))
+            overview.append({
+                "index": i, "kind": kind, "target": target,
+                "change_type": _change_type(before, after),
+                "previewable": True, "executable_in_sandbox": True,
+                "summary": "文件 %s：%s" % (path, _change_type(before, after)),
+            })
+        else:
+            argv = _would_run_argv(a)
+            has_non = True
+            sections.append(header)
+            sections.append("# 不可预演：该动作需要调用真实系统二进制，diff/沙箱仅列出将执行的命令，不执行")
+            sections.append("# 将执行: " + " ".join(argv))
+            overview.append({
+                "index": i, "kind": kind, "target": target,
+                "change_type": "command", "previewable": False, "executable_in_sandbox": False,
+                "summary": "将执行: " + " ".join(argv),
+            })
+    return {
+        "ok": True,
+        "pid": pid,
+        "title": p.get("title", ""),
+        "proposal_status": p.get("status"),
+        "diff": "\n".join(sections),
+        "actions": overview,
+        "reviewable": bool(overview),
+        "has_non_previewable": has_non,
+        "modifies_system": False,
+    }
+
+
+# 别名，便于调用方按语义命名
+diff_proposal = proposal_diff
+
+
+def _sandbox_parent():
+    return os.environ.get("AUGUS_BREATHE_SANDBOX_ROOT") or None
+
+
+def _sandbox_map(root, real_path):
+    """把真实绝对路径映射到隔离根内；校验解析后仍位于隔离根内。"""
+    real_path = os.path.abspath(os.path.expanduser(str(real_path)))
+    if real_path in ("/", ""):
+        raise ValueError("拒绝映射沙箱根路径本身：%s" % real_path)
+    mapped = os.path.join(root, real_path.lstrip("/"))
+    real_root = os.path.realpath(root)
+    real_mapped = os.path.realpath(os.path.dirname(mapped) or mapped)
+    try:
+        if os.path.commonpath([real_root, real_mapped]) != real_root:
+            raise ValueError("沙箱路径越界：%s -> %s" % (real_path, mapped))
+    except ValueError:
+        raise ValueError("沙箱路径越界：%s -> %s" % (real_path, mapped))
+    return mapped
+
+
+def _sandbox_copy_in(root, real_path):
+    """把真实文件字节级只读拷贝进隔离根（不存在则只建映射路径，不报错）。"""
+    mapped = _sandbox_map(root, real_path)
+    if os.path.islink(real_path):
+        raise ValueError("拒绝符号链接：%s" % real_path)
+    if os.path.exists(real_path):
+        if not os.path.isfile(real_path):
+            raise ValueError("目标不是普通文件：%s" % real_path)
+        os.makedirs(os.path.dirname(mapped), mode=0o700, exist_ok=True)
+        shutil.copy2(real_path, mapped)
+    return mapped
+
+
+def sandbox_run(pid, keep=False):
+    """在临时隔离根内真实执行文件/主题/sysctl 类动作；系统命令类动作只记录不执行。
+
+    不使用 chroot/sudo/挂载；不写隔离根之外的路径；不改提案状态、不写历史记录。
+    除非 keep=True 或环境 AUGUS_BREATHE_SANDBOX_KEEP=1，否则运行结束后清理隔离根。
+    """
+    p = load_proposal(pid)
+    if not p:
+        return {"ok": False, "error": "找不到提案：%s" % pid}
+    root = tempfile.mkdtemp(prefix="augus-breathe-sandbox-", dir=_sandbox_parent())
+    kept = bool(keep or os.environ.get("AUGUS_BREATHE_SANDBOX_KEEP") == "1")
+    results = []
+    verify_results = []
+    result = None
+    try:
+        actions = p.get("actions") or []
+        for i, a in enumerate(actions):
+            kind = a.get("type", "")
+            target = _action_target(a)
+            try:
+                if kind == "theme.set":
+                    real_path = _theme_real_path()
+                    sp = _sandbox_copy_in(root, real_path)
+                    os.makedirs(os.path.dirname(sp), mode=0o700, exist_ok=True)
+                    _atomic_write(sp, str(a.get("mode", "")) + "\n", 0o644)
+                    results.append({
+                        "index": i, "type": kind, "ok": True, "action": a, "target": real_path,
+                        "detail": "沙箱内主题模式文件已写入 %s（未调用主题引擎/真实二进制）" % a.get("mode", ""),
+                        "sandbox_path": sp, "would_run": [], "executed": True,
+                    })
+                elif kind == "sysctl.set":
+                    real_path = sysctl_file()
+                    sp = _sandbox_copy_in(root, real_path)
+                    os.makedirs(os.path.dirname(sp), mode=0o700, exist_ok=True)
+                    current = _read_text(sp) if os.path.exists(sp) else ""
+                    after = _merge_sysctl_text(current, a.get("values") or {})
+                    _atomic_write(sp, after, 0o644)
+                    results.append({
+                        "index": i, "type": kind, "ok": True, "action": a, "target": real_path,
+                        "detail": "沙箱内 sysctl 配置已合并 %d 项（未执行 sysctl -w）" % len(a.get("values") or {}),
+                        "sandbox_path": sp, "would_run": [], "executed": True,
+                    })
+                elif kind == "file.write":
+                    ok, res = validate_write_path(a.get("path", ""))
+                    if not ok:
+                        raise ValueError(res)
+                    sp = _sandbox_copy_in(root, res)
+                    os.makedirs(os.path.dirname(sp), mode=0o700, exist_ok=True)
+                    _atomic_write(sp, a.get("content", ""), 0o644)
+                    results.append({
+                        "index": i, "type": kind, "ok": True, "action": a, "target": res,
+                        "detail": "沙箱内已写入文件（%d 字节）" % len(a.get("content", "").encode("utf-8")),
+                        "sandbox_path": sp, "would_run": [], "executed": True,
+                    })
+                else:
+                    argv = _would_run_argv(a)
+                    results.append({
+                        "index": i, "type": kind, "ok": True, "action": a, "target": target,
+                        "detail": "沙箱不执行系统命令；仅记录拟执行命令，未调用任何真实二进制",
+                        "sandbox_path": None, "would_run": argv, "executed": False,
+                    })
+            except Exception as exc:  # noqa: BLE001
+                results.append({
+                    "index": i, "type": kind, "ok": False, "action": a, "target": target,
+                    "detail": str(exc), "sandbox_path": None, "would_run": [], "executed": False,
+                })
+        for v in p.get("verify") or []:
+            vtype = v.get("type")
+            if vtype == "theme_mode":
+                sp = _sandbox_map(root, _theme_real_path())
+                got = _read_text(sp).strip()
+                ok = _theme_matches(v.get("mode"), got)
+                verify_results.append({"type": vtype, "ok": ok,
+                                        "message": "沙箱主题模式应为 %s，实际 %s" % (v.get("mode"), got or "(空)")})
+            elif vtype == "file_contains":
+                sp = _sandbox_map(root, v.get("path", ""))
+                ok = os.path.exists(sp) and v.get("text", "") in _read_text(sp)
+                verify_results.append({"type": vtype, "ok": ok,
+                                        "message": "沙箱文件 %s %s包含 %r" % (sp, "" if ok else "不", v.get("text", ""))})
+            else:
+                verify_results.append({"type": vtype, "ok": False,
+                                        "message": "沙箱不执行验证命令: %s" % " ".join(v.get("argv") or [])})
+        all_ok = all(r["ok"] for r in results) and all(v["ok"] for v in verify_results)
+        result = {
+            "ok": all_ok,
+            "proposal_id": pid,
+            "root": root,
+            "kept": kept,
+            "cleaned_up": False,
+            "results": results,
+            "verify_results": verify_results,
+            "modifies_system": False,
+            "note": "沙箱在临时隔离根内执行文件/sysctl/主题类动作；系统命令类动作仅记录拟执行命令但未执行；真实系统字节级未变化，提案状态与历史记录未被修改。",
+        }
+        return result
+    finally:
+        if not kept:
+            shutil.rmtree(root, ignore_errors=True)
+        if result is not None:
+            result["cleaned_up"] = not kept
+
+
+# 别名
+dry_run_proposal = sandbox_run
 
 
 # --------------------------------------------------------------------------- user-editable helpers
