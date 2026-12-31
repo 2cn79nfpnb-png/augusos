@@ -31,6 +31,8 @@ window.shift { background-color: rgba(13, 15, 27, 0.97); color: #F5F5F7; font-fa
 .card-meta { font-size: 12px; color: rgba(225,235,250,0.68); }
 .result { font-size: 13px; color: #D8ECFF; }
 .err { font-size: 13px; color: #FF8A80; }
+.plugin-ok { font-size: 13px; color: #B7F0C8; }
+.plugin-err { font-size: 13px; color: #FF8A80; }
 """
 
 
@@ -39,7 +41,7 @@ class ShiftWindow(Gtk.Window):
         super().__init__(title=APP_TITLE)
         self.set_wmclass("augus-shift", "AugusOS-Shift")
         self.get_style_context().add_class("shift")
-        self.set_default_size(800, 660)
+        self.set_default_size(800, 700)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.set_icon_name("augusos")
         self.connect("destroy", Gtk.main_quit)
@@ -76,9 +78,7 @@ class ShiftWindow(Gtk.Window):
         panel.get_style_context().add_class("panel")
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.combo = Gtk.ComboBoxText()
-        for w in ("hash", "matmul", "textindex"):
-            self.combo.append_text(w)
-        self.combo.set_active(1)
+        self._combo_entries = []
         self.size_entry = Gtk.Entry()
         self.size_entry.set_placeholder_text("规模 size（留空用默认）")
         self.btn_analyze = Gtk.Button(); self.btn_analyze.set_label("🔍 分析")
@@ -98,6 +98,10 @@ class ShiftWindow(Gtk.Window):
         panel.pack_start(self.result, False, False, 0)
         root.pack_start(panel, False, False, 0)
 
+        # 插件列表
+        self.plugin_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        root.pack_start(self.plugin_box, False, False, 0)
+
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -106,37 +110,66 @@ class ShiftWindow(Gtk.Window):
 
         tip = Gtk.Label(
             label="内置负载：hash（CPU 长任务）、matmul（规则并行矩阵，有 CUDA/PyTorch 时才可走 GPU）、textindex（分支文本索引）。\n"
-                  "本原型不做“GPU 模拟 CPU”的通用翻译；GPU 不可用时自动回退 CPU 并在记录中说明原因。",
+                  "插件负载在下方列出；纯 CPU 插件不声明 GPU 后端。本原型不做“GPU 模拟 CPU”的通用翻译，GPU 不可用时自动回退 CPU 并在记录中说明原因。",
             xalign=0, wrap=True)
         tip.get_style_context().add_class("hint")
         root.pack_end(tip, False, False, 0)
+        self._reload_combo()
+        self._refresh_plugins()
         self.refresh()
 
+    def _reload_combo(self):
+        reg = se.registry()
+        try:
+            self.combo.remove_all()
+        except Exception:  # noqa: BLE001
+            pass
+        self._combo_entries = []
+        for r in reg:
+            if r["status"] == "error":
+                continue
+            if r["source"] == "builtin":
+                label = "内置 · %s" % r["id"]
+            else:
+                label = "插件 · %s v%s" % (r["id"], r.get("version") or "?")
+            self.combo.append_text(label)
+            self._combo_entries.append((r["source"], r["id"], label))
+        if self._combo_entries:
+            self.combo.set_active(0)
+
     def _selected(self):
-        w = self.combo.get_active_text()
-        if w not in ("hash", "matmul", "textindex"):
-            w = "matmul"
+        label = self.combo.get_active_text()
+        source, pid = "builtin", "matmul"
+        for s, i, lab in self._combo_entries:
+            if lab == label:
+                source, pid = s, i
+                break
         raw = str(self.size_entry.get_text()).strip()
         size = int(raw) if raw.isdigit() and int(raw) > 0 else None
-        return w, size
+        return source, pid, size
 
     def on_analyze(self, *_):
-        w, size = self._selected()
+        source, pid, size = self._selected()
         try:
-            d = se.decide(w, size)
+            d = se.decide(pid, size)
         except Exception as exc:  # noqa: BLE001
             self.result.set_text("分析失败：%s" % exc); return
-        self.result.set_text("🔍 %s(size=%s)：建议 %s ｜ %s ｜ 预计收益 ×%.1f" % (
-            w, d["features"]["size"], d["backend"].upper(), d["reason"], d["estimated_gain"]))
+        origin = "插件" if source == "plugin" else "内置"
+        self.result.set_text("🔍 [%s] %s(size=%s)：建议 %s ｜ %s ｜ 预计收益 ×%.1f" % (
+            origin, pid, d["features"]["size"], d["backend"].upper(), d["reason"], d["estimated_gain"]))
 
     def on_run(self, *_):
-        w, size = self._selected()
+        source, pid, size = self._selected()
         try:
-            j = se.run_workload(w, size, "auto")
+            if source == "plugin":
+                j = se.run_plugin(pid, size, "auto")
+            else:
+                j = se.run_workload(pid, size, "auto")
         except Exception as exc:  # noqa: BLE001
             self.result.set_text("执行失败：%s" % exc); return
-        self.result.set_text("✅ %s(size=%s) → %s 后端，耗时 %.2f ms ｜ %s" % (
-            w, j["size"], j["backend_used"], j["elapsed_ms"], j["reason"]))
+        origin = "插件 v%s" % j.get("plugin_version") if j.get("source") == "plugin" else "内置"
+        self.result.set_text("✅ [%s] %s(size=%s) → %s 后端，耗时 %.2f ms ｜ %s" % (
+            origin, j["workload"], j["size"], j["backend_used"], j["elapsed_ms"], j["reason"]))
         self.refresh()
 
     def on_bench(self, *_):
@@ -148,6 +181,34 @@ class ShiftWindow(Gtk.Window):
             "%s %.2fms" % (j["workload"], j["elapsed_ms"]) for j in r["jobs"]))
         self.refresh()
 
+    def _clear_plugins(self):
+        for child in list(self.plugin_box.get_children()):
+            self.plugin_box.remove(child)
+
+    def _refresh_plugins(self):
+        self._clear_plugins()
+        reg = se.registry()
+        plugins = [r for r in reg if r["source"] == "plugin"]
+        if not plugins:
+            empty = Gtk.Label(label="（未发现插件；内置负载见上方下拉框）", xalign=0, wrap=True)
+            empty.get_style_context().add_class("hint")
+            self.plugin_box.pack_start(empty, False, False, 4)
+            return
+        head = Gtk.Label(label="插件负载：", xalign=0)
+        head.get_style_context().add_class("card-title")
+        self.plugin_box.pack_start(head, False, False, 0)
+        for r in plugins:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            if r["status"] == "error":
+                label = Gtk.Label(label="✖ %s：%s" % (r["id"], r["error"]), xalign=0, wrap=True)
+                label.get_style_context().add_class("plugin-err")
+            else:
+                label = Gtk.Label(label="✔ %s v%s — %s" % (
+                    r["id"], r.get("version") or "?", r.get("description") or ""), xalign=0, wrap=True)
+                label.get_style_context().add_class("plugin-ok")
+            row.pack_start(label, True, True, 0)
+            self.plugin_box.pack_start(row, False, False, 0)
+
     def _clear_cards(self):
         for child in list(self.cards.get_children()):
             self.cards.remove(child)
@@ -157,6 +218,7 @@ class ShiftWindow(Gtk.Window):
         gpu = "✅ " + st["gpu"]["detail"] if st["gpu"]["available"] else "— 未检测到 CUDA/PyTorch（GPU 负载将回退 CPU）"
         self.status_label.set_text("CPU：%s（%s 核） ｜ GPU：%s\n策略：%s" % (
             st["cpu"]["model"], st["cpu"]["cores"], gpu, st["policy_note"]))
+        self._refresh_plugins()
         self._clear_cards()
         hist = st["history"]
         if not hist:
@@ -170,8 +232,9 @@ class ShiftWindow(Gtk.Window):
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         card.get_style_context().add_class("card")
         icon = "🟢" if j.get("backend_used") == "gpu" else "🔵"
-        title = Gtk.Label(label="%s %s · size=%s · %s · %.2f ms" % (
-            icon, j.get("workload"), j.get("size"), j.get("backend_used"), j.get("elapsed_ms", 0.0)), xalign=0)
+        source_tag = "插件" if j.get("source") == "plugin" else "内置"
+        title = Gtk.Label(label="%s [%s] %s · size=%s · %s · %.2f ms" % (
+            icon, source_tag, j.get("workload"), j.get("size"), j.get("backend_used"), j.get("elapsed_ms", 0.0)), xalign=0)
         title.get_style_context().add_class("card-title")
         meta = Gtk.Label(label="请求=%s ｜ GPU可用=%s ｜ %s ｜ %s" % (
             j.get("requested_backend"), "是" if j.get("gpu_available") else "否", j.get("ts"), j.get("reason")),

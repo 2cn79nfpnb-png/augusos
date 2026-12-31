@@ -1,0 +1,23 @@
+{
+  "name": "素数计数（埃氏筛）",
+  "version": "1.0.0",
+  "description": "纯 Python 埃拉托斯特尼筛法统计 [2, size] 内素数个数，结果确定性可校验",
+  "author": "Augus OS",
+  "license": "GPL-2.0-or-later",
+  "entry": "workload.py",
+  "function": "run",
+  "features": {
+    "workload": "cpu-sieve-count",
+    "kind": "埃氏筛素数计数",
+    "gpu_capable": false,
+    "parallel_ratio": 0.2,
+    "branchiness": "medium",
+    "arithmetic_intensity": "medium",
+    "memory_estimate": "size 位的位图，约 size/8 字节"
+  },
+  "sizes": {
+    "small": 20000,
+    "medium": 50000,
+    "large": 100000
+  }
+}
