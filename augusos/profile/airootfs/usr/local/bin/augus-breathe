@@ -266,6 +266,49 @@ def cmd_reject(args):
     return 0 if res.get("ok") else 1
 
 
+def cmd_diff(args):
+    res = be.proposal_diff(args.id)
+    if args.json:
+        _out_json(res)
+        return 0 if res.get("ok") else 1
+    if not res.get("ok"):
+        print("❌ %s" % res.get("error"), file=sys.stderr)
+        return 1
+    print("📋 提案 %s 可审阅差异（只读，未修改系统）：%s" % (res["pid"], res["title"]))
+    print(res["diff"])
+    print("—— 动作概览 ——")
+    for a in res["actions"]:
+        print("  #%d [%s] %s → %s｜%s" % (a["index"] + 1, a["kind"], a.get("target", ""),
+                                            a["change_type"], a["summary"]))
+    if res["has_non_previewable"]:
+        print("⚠️  包含不可预演动作（系统命令类），已在上方以注释列出拟执行命令，未执行。")
+    print("ℹ️ 本次审阅未修改任何系统文件，也未改动提案状态。")
+    return 0
+
+
+def cmd_sandbox(args):
+    res = be.sandbox_run(args.id, keep=args.keep)
+    if args.json:
+        _out_json(res)
+        return 0 if res.get("ok") else 1
+    if not res.get("ok") and "results" not in res:
+        print("❌ %s" % res.get("error"), file=sys.stderr)
+        return 1
+    kept = bool(res.get("kept"))
+    print("🧪 沙箱试跑（隔离根：%s，%s）—— 未修改真实系统" % (
+        res.get("root", ""), "已保留（--keep）" if kept else "运行结束后已清理"))
+    for r in res.get("results", []):
+        mark = "✅" if r["ok"] else "❌"
+        print("  %s #%d [%s] %s" % (mark, r["index"] + 1, r["type"], r.get("detail", "")))
+        if r.get("would_run"):
+            print("      拟执行（未执行）: %s" % " ".join(r["would_run"]))
+    for v in res.get("verify_results", []):
+        print("  %s 验证: %s" % ("✅" if v["ok"] else "❌", v["message"]))
+    if not res.get("ok"):
+        print("⚠️ 存在未通过项；详见上方结果。真实系统未被修改。")
+    return 0 if res.get("ok") else 1
+
+
 def cmd_history(args):
     items = be.history(args.limit)
     if args.json:
@@ -327,6 +370,9 @@ def main(argv=None):
 
     p = sub.add_parser("list"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_list)
     p = sub.add_parser("show"); p.add_argument("id"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_show)
+    p = sub.add_parser("diff"); p.add_argument("id"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_diff)
+    p = sub.add_parser("sandbox"); p.add_argument("id"); p.add_argument("--json", action="store_true")
+    p.add_argument("--keep", action="store_true"); p.set_defaults(func=cmd_sandbox)
     p = sub.add_parser("edit"); p.add_argument("id"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_edit)
     p = sub.add_parser("apply"); p.add_argument("id"); p.add_argument("--allow-destructive", action="store_true"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_apply)
     p = sub.add_parser("rollback"); p.add_argument("id"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_rollback)
