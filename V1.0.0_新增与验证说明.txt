@@ -812,9 +812,46 @@ V1.0.0 新增 Augus AutoUpdate（开机自动更新 CPU/GPU 驱动、内核、�
    · 边界：沙箱只用于预览将要发生的变化，不是安全容器；需要 root 的修改仍受 Root 模式门禁。
 
 6. 工程配套
-   · .github/workflows/tests.yml：push / PR 时在 ubuntu-22.04 上跑 8 套测试与 bash/python
-     语法检查。
+   · .github/workflows/tests.yml：push / PR 时在 ubuntu-22.04 上跑测试与 bash/python 语法检查
+     （当时 8 套；第九套 tests/gesture 见本文第九节）。
    · scripts/fetch-opencode.sh：从 GitHub Releases 获取 linux-x64 版 OpenCode（或
      AUGUS_OPENCODE_URL 指定直链），放置到 profile/airootfs/usr/local/bin/opencode；不入库。
    · 测试合计：base 59 + wayland 58 + breathe 42 + region 20 + shift 15 + frost 14 +
      remote 14 + autoupdate 11 组，全部 PASS（云主机非 root，GTK stub，fake 命令）。
+
+========================================================================
+九、Augus Gesture 手势鼠标（V1.0.0，默认关闭）
+========================================================================
+
+1. 功能
+   · 摄像头前的手部关键点（21 点，MediaPipe Hands 约定）→ 手势分类 → 鼠标事件：
+       点指（只伸食指）：移动光标；
+       捏合（拇指+食指）：按住左键并跟随移动，松开即释放（按住不动=单击）；
+       剪刀手（食指+中指）：右键单击（进入手势时只触发一次）；
+       握拳：按住左键（不移动）；张开/其它手势释放。
+   · uinput 虚拟鼠标：EV_REL（REL_X / REL_Y）+ EV_KEY（BTN_LEFT / BTN_RIGHT）+ SYN，
+     纯 Python 标准库 ioctl 实现，不依赖 python-evdev。
+   · 急停：augus-gesture stop 写入 STOP 标记，运行中的进程下一帧立即释放所有按键并退出；
+     clear-stop 解除。
+   · 默认关闭（profile/airootfs/etc/augusos/gesture.conf enabled=false）；
+     enable 默认要求 doctor 就绪（tracker 可执行 + uinput 可写），否则拒绝启用。
+   · 新增：lib/augusos/gesture_engine.py、usr/local/bin/augus-gesture、
+     etc/augusos/gesture.conf、tests/gesture/{test_gesture.py,run_all.sh}。
+
+2. 诚实边界（必须明确）
+   · 仓库不包含手部关键点模型与摄像头采集器。tracker_cmd 留空或命令不存在时，
+     doctor / enable / run / preview 都会如实报告「不可用」，不会假装能识别手势。
+     需要用户在本机接入一个输出 JSON 行 {"landmarks": [[x,y,z]×21]} 的本地 tracker 进程。
+   · dry-run / 自动化测试使用「合成关键点」（synthetic_hand / synthetic_script），
+     只验证分类器、状态机、按键语义与 uinput 事件写入；不是真实摄像头识别结果。
+   · uinput 需要 /dev/uinput 写权限（root 或 uinput 组）；无权限时抛 UinputError 并说明。
+   · 测试用 AUGUS_GESTURE_UINPUT 指向 JSONL 文件模拟 uinput（不做 ioctl）；
+     真实 /dev/uinput 与真实摄像头识别未在实机验收。
+
+3. 验证记录（2026-12-31，云主机非 root，Python 3.12）
+   · tests/gesture/run_all.sh 45 项全部 PASS：配置默认关闭与读写、5 种合成手势分类、
+     阈值生效、状态机移动/按下/抬起/右键/握拳/空帧释放、急停释放按键与停止事件、
+     假 uinput 事件类型/键值/同步/无卡键、真实 uinput 缺失时如实报错、
+     CLI status/doctor/enable 拒绝未就绪/就绪后启用/preview 不写 uinput/run 写出事件/disable、
+     dry-run 内置脚本与自定义 JSONL 脚本。
+   · 回归：其余 8 套测试（base / wayland / frost / shift / breathe / autoupdate / remote / region）通过。

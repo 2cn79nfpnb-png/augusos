@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Augus OS 27 January —— Augus Gesture 手势鼠标 CLI。
+
+用法：
+  augus-gesture status [--json]         查看状态（默认关闭 / tracker / uinput / 急停）
+  augus-gesture doctor [--json]         自检（tracker 与 uinput 是否真的可用）
+  augus-gesture enable [--force]        启用（默认会先检查 tracker 与 uinput；--force 仅写配置）
+  augus-gesture disable                 关闭
+  augus-gesture stop                    紧急停止：写 STOP 标记并释放按键
+  augus-gesture clear-stop              解除急停
+  augus-gesture dry-run [--json]        用合成关键点回放，打印会产生的鼠标事件（不碰 uinput）
+  augus-gesture preview [--frames N]    真实 tracker 预览：只打印识别到的手势与事件，不写 uinput
+  augus-gesture run                     真实运行（tracker → 手势 → uinput 虚拟鼠标），需要 enabled=true
+  augus-gesture set <key> <value>       修改配置项（见 gesture_engine.CONFIG_SPEC）
+
+诚实边界：不包含手部关键点模型；tracker_cmd 未配置或不可用时 enable/run/preview 都会如实拒绝。
+"""
+import json
+import os
+import signal
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+LIB = os.path.normpath(os.path.join(HERE, "..", "lib", "augusos"))
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+try:
+    import gesture_engine as ge  # noqa: E402
+except Exception as exc:  # noqa: BLE001
+    print("augus-gesture: 无法加载 gesture_engine（%s）" % exc, file=sys.stderr)
+    sys.exit(2)
+
+
+def cmd_status(args):
+    st = ge.status()
+    if args.json:
+        print(json.dumps(st, ensure_ascii=False, indent=2))
+        return 0
+    print("%s %s · 手势鼠标" % (ge.APP_NAME, ge.VERSION))
+    print("  启用状态   %s" % ("开启" if st["enabled"] else "关闭（默认关闭）"))
+    print("  运行就绪   %s" % ("是" if st["ready"] else "否"))
+    print("  tracker    %s" % (("可用：" + st["tracker_cmd"]) if st["tracker_available"]
+                                else "未配置或不可用（需要本机手部关键点模型进程）"))
+    print("  uinput     %s" % st["uinput_detail"])
+    print("  急停       %s" % ("已触发（augus-gesture clear-stop 解除）" if st["stop_flag"] else "未触发"))
+    print("  配置       %s" % st["config_path"])
+    return 0
+
+
+def cmd_doctor(args):
+    doc = ge.doctor()
+    if args.json:
+        print(json.dumps(doc, ensure_ascii=False, indent=2))
+        return 0
+    print("Augus Gesture 自检")
+    for it in doc["items"]:
+        mark = "✓" if it["ok"] else "✗"
+        print("  %s %s：%s" % (mark, it["title"], it["detail"]))
+    print("  结论：%s" % ("可以启用" if doc["ready"] else "当前不可用（上述 ✗ 项未满足，不假装可用）"))
+    return 0 if doc["ready"] else 1
+
+
+def cmd_enable(args):
+    conf = ge.load_conf()
+    if not args.force:
+        doc = ge.doctor(conf)
+        if not doc["ready"]:
+            for it in doc["items"]:
+                if not it["ok"]:
+                    print("无法启用：%s — %s" % (it["title"], it["detail"]), file=sys.stderr)
+            print("（如只想先写入配置，可加 --force；运行时仍会再次检查）", file=sys.stderr)
+            return 1
+    conf["enabled"] = True
+    if not ge.save_conf(conf):
+        print("无法写入配置：%s" % ge.conf_path(), file=sys.stderr)
+        return 1
+    print("已启用 Augus Gesture（配置：%s）。运行 augus-gesture run 启动，随时可用 augus-gesture stop 急停。"
+          % ge.conf_path())
+    return 0
+
+
+def cmd_disable(args):
+    conf = ge.load_conf()
+    conf["enabled"] = False
+    if not ge.save_conf(conf):
+        print("无法写入配置：%s" % ge.conf_path(), file=sys.stderr)
+        return 1
+    print("已关闭 Augus Gesture。")
+    return 0
+
+
+def cmd_stop(args):
+    os.makedirs(ge.state_dir(), exist_ok=True)
+    with open(ge.stop_flag_path(), "w", encoding="utf-8") as fh:
+        fh.write("%s\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    print("已触发急停：正在运行的 augus-gesture run 会立即释放按键并退出（clear-stop 解除）。")
+    return 0
+
+
+def cmd_clear_stop(args):
+    try:
+        os.remove(ge.stop_flag_path())
+    except OSError:
+        pass
+    print("急停已解除。")
+    return 0
+
+
+def cmd_dry_run(args):
+    script = None
+    if args.script:
+        script = []
+        for line in open(args.script, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            d = json.loads(line)
+            script.append({"landmarks": d.get("landmarks", d)})
+    events, trace = ge.dry_run(script)
+    if args.json:
+        print(json.dumps({"synthetic": args.script is None, "events": events, "trace": trace},
+                         ensure_ascii=False, indent=2))
+        return 0
+    print("Augus Gesture dry-run（合成关键点，不触碰 uinput）")
+    for row in trace:
+        if row["events"]:
+            print("  帧 %2d  %-7s → %s" % (row["frame"], row["classified"],
+                                           ", ".join("%s %s" % (e["type"], e.get("dx", e.get("button", "")))
+                                                     for e in row["events"])))
+    kinds = {}
+    for e in events:
+        kinds[e["type"]] = kinds.get(e["type"], 0) + 1
+    print("  合计：%d 个事件 %s" % (len(events), kinds))
+    return 0
+
+
+def cmd_preview(args):
+    conf = ge.load_conf()
+    if not ge.tracker_available(conf):
+        print("无法预览：未配置可用的本地关键点 tracker（%r）。" % conf.get("tracker_cmd", ""), file=sys.stderr)
+        return 1
+    cmd = conf["tracker_cmd"]
+    import subprocess
+    p = subprocess.Popen([cmd], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    mouse = ge.GestureMouse(conf)
+    n = 0
+    try:
+        for line in p.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            lm = d.get("landmarks") if isinstance(d, dict) else None
+            if not lm or len(lm) < 21:
+                continue
+            evs = mouse.feed(lm)
+            if evs or mouse.last_pose != "unknown":
+                print("帧 %d  %-7s  %s" % (n, mouse.last_pose, evs if evs else ""))
+            n += 1
+            if args.frames and n >= args.frames:
+                break
+    finally:
+        try:
+            p.terminate()
+        except Exception:  # noqa: BLE001
+            pass
+    print("预览结束：%d 帧（未写入 uinput）" % n)
+    return 0
+
+
+def cmd_run(args):
+    conf = ge.load_conf()
+    if not conf.get("enabled"):
+        print("Augus Gesture 处于关闭状态（默认关闭）：先运行 augus-gesture enable。", file=sys.stderr)
+        return 1
+    d = ge.GestureDaemon(conf)
+
+    def _stop(*_):
+        d.should_stop = True
+
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+    try:
+        frames = d.run(max_frames=args.frames)
+    except ge.GestureError as exc:
+        print("augus-gesture run 失败：%s" % exc, file=sys.stderr)
+        return 1
+    print("augus-gesture 结束（处理 %d 帧）。" % frames)
+    return 0
+
+
+def cmd_set(args):
+    conf = ge.load_conf()
+    key = args.key
+    if key not in ge.CONFIG_SPEC:
+        print("未知配置项：%s（可选：%s）" % (key, ", ".join(ge.CONFIG_SPEC)), file=sys.stderr)
+        return 1
+    typ, _default = ge.CONFIG_SPEC[key]
+    if key == "enabled":
+        print("请使用 augus-gesture enable / disable 修改启用状态。", file=sys.stderr)
+        return 1
+    try:
+        if typ == "bool":
+            val = str(args.value).lower() in ("1", "true", "yes", "on")
+        elif typ == "int":
+            val = int(args.value)
+        elif typ == "float":
+            val = float(args.value)
+        else:
+            val = str(args.value)
+    except ValueError:
+        print("配置项 %s 需要 %s 类型的值" % (key, typ), file=sys.stderr)
+        return 1
+    conf[key] = val
+    if not ge.save_conf(conf):
+        print("无法写入配置：%s" % ge.conf_path(), file=sys.stderr)
+        return 1
+    print("已设置 %s=%s" % (key, val))
+    return 0
+
+
+def main(argv=None):
+    import argparse
+    ap = argparse.ArgumentParser(prog="augus-gesture", description="Augus Gesture 手势鼠标（默认关闭）")
+    ap.add_argument("--version", action="version", version="%s %s" % (ge.APP_NAME, ge.VERSION))
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("status", help="查看状态"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_status)
+    p = sub.add_parser("doctor", help="自检 tracker / uinput / 急停"); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_doctor)
+    p = sub.add_parser("enable", help="启用（默认先检查就绪）"); p.add_argument("--force", action="store_true"); p.set_defaults(func=cmd_enable)
+    p = sub.add_parser("disable", help="关闭"); p.set_defaults(func=cmd_disable)
+    p = sub.add_parser("stop", help="紧急停止"); p.set_defaults(func=cmd_stop)
+    p = sub.add_parser("clear-stop", help="解除急停"); p.set_defaults(func=cmd_clear_stop)
+    p = sub.add_parser("dry-run", help="合成关键点回放（不碰 uinput）")
+    p.add_argument("--json", action="store_true"); p.add_argument("--script", help="自定义关键点 JSONL 脚本")
+    p.set_defaults(func=cmd_dry_run)
+    p = sub.add_parser("preview", help="真实 tracker 预览（不写 uinput）")
+    p.add_argument("--frames", type=int, default=30); p.set_defaults(func=cmd_preview)
+    p = sub.add_parser("run", help="真实运行（tracker → uinput 虚拟鼠标）")
+    p.add_argument("--frames", type=int, default=0); p.set_defaults(func=cmd_run)
+    p = sub.add_parser("set", help="修改配置项"); p.add_argument("key"); p.add_argument("value"); p.set_defaults(func=cmd_set)
+
+    args = ap.parse_args(argv)
+    if not getattr(args, "func", None):
+        args = ap.parse_args(["status"])
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

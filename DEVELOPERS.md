@@ -17,11 +17,11 @@
 | 桌面 | Xfce 4.16 + picom（dual_kawase 毛玻璃）+ Plank + LightDM + 自研液态玻璃主题层 |
 | 预装包 | `profile/packages.{jammy,noble,resolute}`：379 / 376 / 374 个唯一包（均经 Ubuntu 官方索引实测存在，`scripts/verify-packages.py` 校验） |
 | 构建 | `scripts/build-ubuntu.sh [--release=jammy|noble|resolute]`：debootstrap → chroot → airootfs → squashfs → BIOS/UEFI ISO |
-| 测试 | `tests/base` 59 项、`tests/wayland` 58 项、`tests/breathe` 42 项、`tests/region` 20 项、`tests/remote` 14 项、`tests/frost` 14 项、`tests/shift` 15 项、`tests/autoupdate` 11 组 |
+| 测试 | `tests/base` 59 项、`tests/wayland` 58 项、`tests/gesture` 45 项、`tests/breathe` 42 项、`tests/region` 20 项、`tests/remote` 14 项、`tests/frost` 14 项、`tests/shift` 15 项、`tests/autoupdate` 11 组 |
 | 源码形态 | 系统文件全部通过 `profile/airootfs/` 覆盖进 rootfs；二进制大文件不跟踪 |
 | 文档 | 用户 README、本开发文档、设置教程、V1.0.0 验证说明、设计目标书 |
 
-> GitHub Actions CI 已配置（`.github/workflows/tests.yml`）：每次 push / PR 在 ubuntu-22.04 上跑 8 套隔离测试与语法检查；本地仍可按第 6 节手动运行。
+> GitHub Actions CI 已配置（`.github/workflows/tests.yml`）：每次 push / PR 在 ubuntu-22.04 上跑 9 套隔离测试与语法检查；本地仍可按第 6 节手动运行。
 
 ---
 
@@ -209,6 +209,7 @@ timeout 300 bash tests/base/run_all.sh       # 59 项（--release 参数 / 包�
 timeout 300 bash tests/wayland/run_all.sh    # 58 项（会话判定 / portal 探测 / 14 项能力矩阵 / RemoteDesk 后端 / portal 解析 / audit CLI / 静态审计 / 5 个应用真实降级）
 timeout 300 bash tests/frost/run_all.sh      # 14 项（CRIU fake 后端 / cgroup / signal 回退 / CLI / GUI stub / Wayland 审计）
 timeout 300 bash tests/shift/run_all.sh      # 15 项（插件发现与清单校验 / 示例插件 / CLI / GUI stub）
+timeout 300 bash tests/gesture/run_all.sh    # 45 项（手势分类 / 状态机 / 急停 / 假 uinput / CLI / dry-run）
 timeout 300 bash tests/remote/run_all.sh     # 14 项
 timeout 300 bash tests/breathe/run_all.sh    # 42 项（engine/gui/ai/integrations + 差异与沙箱试跑 6 项）
 timeout 300 sh tests/region/run_all.sh       # 20 项（基础 10 + 进阶 10）
@@ -254,6 +255,7 @@ python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 | Wayland 兼容 | `lib/augusos/wayland_compat.py`、`lib/augusos/remotedesk/portal_backend.py`、`remote_engine.py`、`remotedesk_server.py`、`augus-wayland-audit`，以及 `augus-quickuse*` / `augus-framegen*` / `augus-island` / `augus-spotlight` / `augus-theme-engine` 的降级接入；`packages.*` 新增 `xdg-desktop-portal`、`xdg-desktop-portal-gtk`、`gstreamer1.0-pipewire`、`gstreamer1.0-tools`、`wl-clipboard`、`grim` | `wayland_compat.session_type(env) / capabilities(env) / support(app, feature, env) / app_support / remote_desk_plan(env) / feature_ok / degrade_notice / matrix_rows / static_audit / audit`；CLI：`augus-wayland-audit [audit|caps|support --app APP] [--json] [--app APP]`；测试钩子：`AUGUS_WAYLAND_TOOL_PATH`、`AUGUS_WAYLAND_NO_CACHE`、`AUGUS_PORTAL_GDBUS` / `AUGUS_PORTAL_BUSCTL`。`portal_backend.PortalSession.open(mode)` 走真实 `gdbus` / `busctl` 调用 `org.freedesktop.portal.ScreenCast` / `RemoteDesktop`（CreateSession → SelectSources → Start → OpenPipeWireRemote / Notify*），`parse_objectpath / parse_dict / parse_streams` 解析 GVariant 文本 |
 | Frost CRIU | `lib/augusos/frost_engine.py`、`augus-frost`、`augus-frost-gui` | 后端 `auto / cgroup / criu / signal`；`augus-frost doctor [--json]` 探测 CRIU/cgroup/Wayland；`freeze --pid|--title [--backend criu]` 用 `criu dump` 写检查点目录，`thaw` 用 `criu restore` 恢复（PID 可能变化，状态里记录 `backend` / `checkpoint_dir` / `criu_error` / `fallback_from`）；CRIU 失败如实回退 signal 并写明原因；Wayland 下窗口隐藏由 `wayland_compat` 判定后跳过（冻结进程仍可用） |
 | Shift 插件 | `lib/augusos/shift_engine.py`、`augus-shift`、`augus-shift-gui`、`etc/augusos/shift/plugins/{hash-throughput,prime-count,README.txt}` | 插件目录优先级：`~/.config/augusos/shift/plugins`（`AUGUS_SHIFT_USER_PLUGINS`）> `AUGUS_SHIFT_PLUGINS` > `/etc/augusos/shift/plugins`（`AUGUS_SHIFT_SYSTEM_PLUGINS`）；`manifest.json` 必填 `name/version/entry/function`，入口 `run(size, backend) -> dict`；`augus-shift plugin list|info|run|dirs|doctor [--json]`；非法 id/越界 entry/非法许可证被跳过并进入错误清单（详见插件目录 `README.txt`） |
+| Augus Gesture（手势鼠标） | `lib/augusos/gesture_engine.py`、`augus-gesture`、`etc/augusos/gesture.conf` | 默认关闭。链路：本地 tracker 进程（JSON 行 `{"landmarks": [[x,y,z]×21]}`）→ 几何手势分类（open/point/pinch/peace/fist）→ 状态机（点指移动、捏合按住/松开左键、剪刀手右键单击、握拳按住）→ uinput 虚拟鼠标（EV_REL + BTN_LEFT/BTN_RIGHT + SYN）。CLI：`augus-gesture status|doctor|enable|disable|stop|clear-stop|dry-run|preview|run|set`。测试钩子：`AUGUS_GESTURE_CONF`、`AUGUS_GESTURE_STATE`、`AUGUS_GESTURE_UINPUT`（假 uinput，事件写 JSONL 不碰 /dev/uinput）。**仓库不含关键点模型/摄像头采集**：`tracker_cmd` 未配置时 doctor/enable/run 如实报不可用；`dry-run` 用合成关键点验证分类与状态机 |
 | Breathe 差异与沙箱 | `lib/augusos/breathe_engine.py`、`augus-breathe`、`augus-breathe-gui` | 新子命令 `augus-breathe diff <id>`（可审阅的统一 diff：文件 / 主题 / sysctl / 命令）、`augus-breathe sandbox <id> [--keep]`（在隔离根内真实执行文件、主题、sysctl 写入，命令类只记录不执行；默认结束即清理，真实系统字节级不变，越界/符号链接/白名单外路径被拒绝）；GUI 增加“查看差异 / 沙箱试跑”按钮与结果区。沙箱不是安全容器，只用于预览将要发生的变化 |
 
 ## 7. 贡献指南
@@ -314,10 +316,10 @@ python3 -m py_compile $(git ls-files 'augusos/**/*.py')
 - [ ] **Breathe 后续**：AI 修改自身源码的副本测试/原子替换管线、旧快照自动清理、多用户隔离。
 - [ ] **macos-de**：Rust/Smithay 合成器仍有大量编译错误，仅作实验源码保留，不进默认 ISO。
 - [x] **OpenCode 二进制分发**：新增 `scripts/fetch-opencode.sh`（从 GitHub Releases 拉取 linux-x64 资产，或 `AUGUS_OPENCODE_URL` 指定直链；`--dry-run` 只打印动作），下载后放置到 `profile/airootfs/usr/local/bin/opencode`；不纳入仓库。
-- [x] **CI**：`.github/workflows/tests.yml` 已接 8 套隔离测试（base / frost / shift / wayland / autoupdate / breathe / remote / region）与 bash/python 语法检查。
+- [x] **CI**：`.github/workflows/tests.yml` 已接 9 套隔离测试（base / frost / shift / wayland / gesture / autoupdate / breathe / remote / region）与 bash/python 语法检查。
 - [x] **Wayland 兼容层**：`wayland_compat` + `augus-wayland-audit` + RemoteDesk portal 后端 + 5 个应用诚实降级（详见 6.1）。
 - [x] **构建参数化 / Frost CRIU / Shift 插件 / Breathe 差异与沙箱**（详见 5.3、6.1）。
-- [ ] **Augus Gesture（摄像头手势鼠标）**：尚未实现（仅在需求清单里）。
+- [x] **Augus Gesture（摄像头手势鼠标）**：引擎 + CLI + 配置 + 45 项测试已实现（默认关闭；不含手部关键点模型与摄像头采集，需本机 `tracker_cmd` 接入；真实 /dev/uinput 与摄像头未实机验收）。
 
 ---
 
