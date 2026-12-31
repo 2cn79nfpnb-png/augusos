@@ -15,6 +15,42 @@ import subprocess
 import sys
 import time
 
+_HERE = os.path.dirname(os.path.realpath(__file__))
+_LIB = os.path.normpath(os.path.join(_HERE, "..", "lib", "augusos"))
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    import wayland_compat as _wc  # noqa: E402
+except Exception:  # noqa: BLE001
+    _wc = None
+
+
+def wayland_notes():
+    """当前会话下 Spotlight 不可用的能力与中文降级说明（X11 下为空列表）。"""
+    out = []
+    if _wc is None:
+        return out
+    try:
+        for feat in ("hotkey", "window_focus"):
+            r = _wc.support("Spotlight", feat, env=os.environ)
+            if not r.get("supported"):
+                out.append({"feature": feat, "title": r.get("title", feat),
+                            "level": r.get("level", ""), "reason": r.get("reason", ""),
+                            "notice": _wc.degrade_notice("Spotlight", feat, env=os.environ)})
+    except Exception:  # noqa: BLE001
+        return []
+    return out
+
+
+def window_focus_supported():
+    """Wayland 下停用活动窗口读取（不调用任何 X11 窗口查询）。"""
+    if _wc is None:
+        return True
+    try:
+        return bool(_wc.support("Spotlight", "window_focus", env=os.environ).get("supported"))
+    except Exception:  # noqa: BLE001
+        return True
+
 try:
     import gi
     gi.require_version("Gtk", "3.0")
@@ -327,6 +363,9 @@ class SpotlightWindow(Gtk.Window):
 
         self.lbl_footer = Gtk.Label(label="↑↓ 选择 · Enter 打开 · Esc 关闭", xalign=0)
         self.lbl_footer.get_style_context().add_class("footer")
+        _notes = wayland_notes()
+        if _notes:
+            self.lbl_footer.set_text(self.lbl_footer.get_text() + " · " + "；".join(n["notice"] for n in _notes))
         shell.pack_start(self.lbl_footer, False, False, 0)
 
         self.connect("key-press-event", self.on_key)
@@ -506,6 +545,8 @@ def main():
     if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
         print("augus-spotlight: 需要图形会话", file=sys.stderr)
         return 1
+    for _n in wayland_notes():
+        print(_n["notice"], file=sys.stderr)
     runtime = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
     try:
         os.makedirs(runtime, exist_ok=True)

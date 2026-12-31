@@ -13,6 +13,29 @@ import subprocess
 import sys
 import time
 
+_HERE = os.path.dirname(os.path.realpath(__file__))
+_LIB = os.path.normpath(os.path.join(_HERE, "..", "lib", "augusos"))
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    import wayland_compat as _wc  # noqa: E402
+except Exception:  # noqa: BLE001
+    _wc = None
+
+
+def overlay_compat():
+    """(available, notice)：Wayland 下合成器层叠层直通不可用，如实说明。"""
+    if _wc is None:
+        return True, ""
+    try:
+        r = _wc.support("Framegen", "present", env=os.environ)
+    except Exception:  # noqa: BLE001
+        return True, ""
+    if r.get("supported"):
+        return True, ""
+    return False, (_wc.degrade_notice("Framegen", "present", env=os.environ) or r.get("reason", ""))
+
+
 CONF = os.environ.get("AUGUS_FRAMEGEN_CONF", "/etc/augusos/framegen.conf")
 STATE_DIR = os.environ.get("AUGUS_FRAMEGEN_STATE", "/run/augusos/framegen")
 STATE = os.path.join(STATE_DIR, "state.json")
@@ -171,6 +194,9 @@ def cmd_set(enabled=None, mode=None, multiplier=None):
     save_conf(c)
     st = apply_runtime(dict(st))
     if enabled is True or mode in ("quality", "balanced", "performance"):
+        _ok, _notice = overlay_compat()
+        if not _ok and _notice:
+            print(_notice, file=sys.stderr)
         notify("系统级帧生成已开启（%dx · %s）" % (st["multiplier"], st["mode"]))
     elif enabled is False or mode == "off":
         notify("系统级帧生成已关闭")
@@ -185,6 +211,8 @@ def cmd_status(as_json=False):
     except (OSError, ValueError):
         pass
     st["active"] = act
+    _ok, _notice = overlay_compat()
+    st["overlay"] = {"supported": _ok, "notice": _notice}
     if as_json:
         print(json.dumps(st, ensure_ascii=False, indent=1))
         return 0
@@ -193,6 +221,7 @@ def cmd_status(as_json=False):
     print("Augus FrameGen 系统级帧生成")
     print("  状态      %s（%s · %dx）" % (on, st.get("mode", "balanced"), mult))
     print("  全屏检测  %s" % ("开启（仅全屏应用生效）" if st.get("only_fullscreen", True) else "关闭"))
+    print("  叠层直通  %s" % ("可用" if _ok else "不可用（" + _notice + "）"))
     if act:
         print("  当前前台  %s  fullscreen=%s" % (act.get("app", "-"), act.get("fullscreen")))
     print("  运行态    %s" % STATE)

@@ -12,6 +12,15 @@ import subprocess
 import sys
 import time
 
+_HERE = os.path.dirname(os.path.realpath(__file__))
+_LIB = os.path.normpath(os.path.join(_HERE, "..", "lib", "augusos"))
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    import wayland_compat as _wc  # noqa: E402
+except Exception:  # noqa: BLE001
+    _wc = None
+
 STATE_DIR = os.environ.get("AUGUS_FRAMEGEN_STATE", "/run/augusos/framegen")
 STATE = os.path.join(STATE_DIR, "state.json")
 ACTIVE = os.path.join(STATE_DIR, "active.json")
@@ -77,12 +86,23 @@ def main():
         st = read_json(STATE, {}) or {}
         enabled = bool(st.get("enabled"))
         only_full = bool(st.get("only_fullscreen", True))
+        # Wayland：合成器层叠层直通不可用，不调用 xprop（Wayland 不暴露其他窗口属性）
+        overlay_ok, ov_notice, sess = True, "", "x11"
+        if _wc is not None:
+            try:
+                sess = _wc.session_type(env=os.environ)
+                r = _wc.support("Framegen", "present", env=os.environ)
+                overlay_ok = bool(r.get("supported"))
+                if not overlay_ok:
+                    ov_notice = _wc.degrade_notice("Framegen", "present", env=os.environ) or r.get("reason", "")
+            except Exception:  # noqa: BLE001
+                pass
         # 性能优化：帧生成关闭时不调用 xprop 子进程；开启时才检测全屏前台窗口
-        if enabled and os.environ.get("DISPLAY"):
+        if enabled and os.environ.get("DISPLAY") and sess != "wayland":
             full, app = active_window()
         else:
-            full, app = False, ("未启用" if not enabled else "无图形会话")
-        interpolating = enabled and (full or not only_full)
+            full, app = False, ("未启用" if not enabled else ("Wayland 会话不支持全屏检测" if sess == "wayland" else "无图形会话"))
+        interpolating = enabled and overlay_ok and (full or not only_full)
         active = {
             "enabled": enabled,
             "mode": st.get("mode", "balanced"),
@@ -90,11 +110,14 @@ def main():
             "fullscreen": full,
             "app": app,
             "interpolating": interpolating,
-            "engine": "frame-pacing+driver-hints",
+            "engine": "frame-pacing+driver-hints" if overlay_ok else "degraded",
+            "overlay": overlay_ok,
+            "degrade": ov_notice,
+            "session": sess,
             "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         }
         now = time.time()
-        core = (enabled, active["mode"], active["multiplier"], full, app, interpolating)
+        core = (enabled, active["mode"], active["multiplier"], full, app, interpolating, overlay_ok)
         # 只有状态变化才触发写盘/发信号；空闲时每 15 秒刷新一次心跳
         if core != last_core or now - last_write >= 15.0:
             os.makedirs(STATE_DIR, exist_ok=True)

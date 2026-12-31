@@ -15,6 +15,29 @@ import subprocess
 import sys
 import time
 
+_HERE = os.path.dirname(os.path.realpath(__file__))
+_LIB = os.path.normpath(os.path.join(_HERE, "..", "lib", "augusos"))
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    import wayland_compat as _wc  # noqa: E402
+except Exception:  # noqa: BLE001
+    _wc = None
+
+
+def island_overlay_block():
+    """Wayland 下灵动岛（置顶叠层窗口，依赖 X11 override-redirect / Gdk input shape）不可用：返回中文说明或空串。"""
+    if _wc is None:
+        return ""
+    try:
+        r = _wc.support("Island", "overlay", env=os.environ)
+    except Exception:  # noqa: BLE001
+        return ""
+    if r.get("supported"):
+        return ""
+    return _wc.degrade_notice("Island", "overlay", env=os.environ) or r.get("reason", "Wayland 下不可用")
+
+
 import cairo
 import gi
 gi.require_version("Gtk", "3.0")
@@ -869,6 +892,11 @@ def main():
     if load_conf().get("enabled", "true") != "true":
         print("augus-island: 已在配置中禁用（enabled=false）")
         return 0
+    _block = island_overlay_block()
+    if _block:
+        # Wayland：不创建窗口（不假装可用），说明原因后以非零码退出
+        print("augus-island: " + _block, file=sys.stderr)
+        return 1
     try:
         app = AugusIsland()
         app.run()

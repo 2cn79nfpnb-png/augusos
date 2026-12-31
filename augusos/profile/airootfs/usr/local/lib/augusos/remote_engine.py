@@ -25,6 +25,26 @@ APP_NAME = "Augus RemoteDesk"
 AUGUS_VERSION = "V1.0.0"
 HERE = os.path.dirname(os.path.realpath(__file__))
 
+try:
+    import wayland_compat as _wc  # noqa: E402
+except Exception:  # noqa: BLE001
+    _wc = None
+
+
+def _wayland_plan(requested: str = "auto") -> dict:
+    """RemoteDesk 后端选择建议（wayland_compat 诚实判定）。"""
+    if _wc is not None:
+        try:
+            return _wc.remote_desk_plan(env=os.environ, requested=requested)
+        except Exception as exc:  # noqa: BLE001
+            return {"session": "none", "backend": "none",
+                    "capture": {"supported": False, "reason": "兼容判定异常：%s" % exc},
+                    "input": {"supported": False, "reason": ""},
+                    "degrade": [str(exc)], "note": ""}
+    return {"session": "none", "backend": "none",
+            "capture": {"supported": False, "reason": "wayland_compat 未加载"},
+            "input": {"supported": False, "reason": ""}, "degrade": [], "note": ""}
+
 
 def _find_rd_dir() -> str:
     cand = os.environ.get("AUGUS_REMOTEDESK_LIB", "").strip()
@@ -269,7 +289,16 @@ def dependencies() -> dict:
     wl = os.environ.get("WAYLAND_DISPLAY", "")
     ff = _which("ffmpeg")
     fv_major, fv = (rd.ffmpeg_version() if (rd and ff) else (0, ""))
-    return {
+    plan = _wayland_plan()
+    caps = {}
+    if _wc is not None:
+        try:
+            caps = _wc.capabilities()
+        except Exception:  # noqa: BLE001
+            caps = {}
+    portal = caps.get("portal", {}) if caps else {}
+    consumer = caps.get("pipewire_consumer", {}) if caps else {}
+    deps = {
         "ffmpeg": bool(ff),
         "ffmpeg_version": fv,
         "ffmpeg_x11grab": bool(rd and ff and rd.ffmpeg_has_x11grab()),
@@ -285,7 +314,21 @@ def dependencies() -> dict:
         "qrcode_module": _has_qrcode_module(),
         "ip": bool(_which("ip")),
         "ufw": bool(_which("ufw")),
+        # ---- Wayland / portal 兼容判定（只增不删既有键） ----
+        "session_type": plan.get("session", "none"),
+        "recommended_backend": plan.get("backend", "none"),
+        "backend_note": plan.get("note", ""),
+        "backend_degrade": plan.get("degrade", []),
+        "portal_screencast": bool(plan.get("portal", {}).get("screencast")),
+        "portal_remotedesktop": bool(plan.get("portal", {}).get("remotedesktop")),
+        "portal_available": portal.get("available"),
+        "portal_reason": portal.get("reason", ""),
+        "pipewire_consumer": consumer.get("ok", False),
+        "pipewire_consumer_detail": consumer.get("detail", ""),
+        "capture_supported": bool(plan.get("capture", {}).get("supported")),
+        "input_supported": bool(plan.get("input", {}).get("supported")),
     }
+    return deps
 
 
 def _has_python_xlib() -> bool:
@@ -525,7 +568,10 @@ def status() -> dict:
         "pair_url": pair_url,
         "firewall": firewall_status(cfg.port),
         "dependencies": dependencies(),
+        "backend_plan": _wayland_plan(),
     })
+    out["recommended_backend"] = out["backend_plan"]["backend"]
+    out["backend_degrade"] = out["backend_plan"]["degrade"]
     return out
 
 
@@ -558,7 +604,8 @@ def ensure_firewall_if_needed(no_firewall=False) -> dict:
     return firewall_allow()
 
 
-def start(no_qr=False, no_pair=False, no_tls=False, no_firewall=False, quiet=False) -> dict:
+def start(no_qr=False, no_pair=False, no_tls=False, no_firewall=False, quiet=False,
+          backend: str = "auto") -> dict:
     """准备 TLS/防火墙后调用真实 `remotedesk start`。返回 {ok, output, steps}。"""
     steps = []
     if rd is None:
@@ -573,9 +620,16 @@ def start(no_qr=False, no_pair=False, no_tls=False, no_firewall=False, quiet=Fal
     if st.get("mode", {}).get("server_mode"):
         steps.append({"ok": False, "message": "当前是 Server 纯命令行模式：没有图形会话可供抓屏。请先 `sudo augus mode work` 返回桌面。"})
         return {"ok": False, "output": "", "error": "Server 纯命令行模式无法启动远程桌面抓屏", "steps": steps}
+    plan = _wayland_plan(requested=backend)
+    if plan["backend"] == "none":
+        raw = [r for r in plan.get("degrade") or [plan.get("capture", {}).get("reason", "当前会话无可用抓屏后端")] if r]
+        reasons = "；".join(dict.fromkeys(raw))
+        steps.append({"ok": False, "message": "当前会话无法启动远程桌面：%s" % reasons})
+        return {"ok": False, "output": "", "error": reasons or plan.get("note", "无可用抓屏后端"), "steps": steps}
+    backend_argv = ["--backend", plan["backend"]] if plan["backend"] in ("portal", "x11", "none") else []
     if st.get("running"):
         # 已运行：直接把当前地址/二维码交给上游 CLI 输出即可
-        args = ["start"] + (["--no-qr"] if no_qr else []) + (["--no-pair"] if no_pair else [])
+        args = ["start"] + backend_argv + (["--no-qr"] if no_qr else []) + (["--no-pair"] if no_pair else [])
         rc, out, err = run_remotedesk(args, timeout=30)
         return {"ok": rc == 0, "output": out, "error": err if rc else "", "steps": steps}
     prep_tls = ensure_tls_if_needed(no_tls=no_tls)
@@ -587,7 +641,7 @@ def start(no_qr=False, no_pair=False, no_tls=False, no_firewall=False, quiet=Fal
     if not prep_fw.get("ok", False):
         # 防火墙规则失败不阻止本机监听，但必须让用户看到，避免“启动了但手机连不上”
         pass
-    args = ["start"] + (["--no-qr"] if no_qr else []) + (["--no-pair"] if no_pair else [])
+    args = ["start"] + backend_argv + (["--no-qr"] if no_qr else []) + (["--no-pair"] if no_pair else [])
     rc, out, err = run_remotedesk(args, timeout=35)
     return {"ok": rc == 0, "output": out, "error": err if rc else "", "steps": steps}
 
@@ -686,6 +740,40 @@ def doctor() -> list:
     disp = os.environ.get("DISPLAY", "")
     wl = os.environ.get("WAYLAND_DISPLAY", "")
     add(bool(disp), "X11 DISPLAY", disp or ("未设置" + ("（Wayland: %s）" % wl if wl else "")))
+
+    # ---- Wayland / xdg-desktop-portal 诚实判定 ----
+    plan = _wayland_plan()
+    sess_label = {"wayland": "Wayland", "x11": "X11", "none": "无图形会话"}.get(plan["session"], plan["session"])
+    add(None, "图形会话类型", sess_label)
+    portal = plan.get("portal", {})
+    avail = portal.get("available")
+    if plan.get("session") != "wayland":
+        # X11 会话下采集 / 注入走 x11grab / XTest，portal 属于"不适用"，不能判成失败
+        add(None, "xdg-desktop-portal", "X11 会话不需要 portal（抓屏/注入走 x11grab / XTest）")
+        add(None, "portal ScreenCast", "X11 会话不适用")
+        add(None, "portal RemoteDesktop", "X11 会话不适用")
+    else:
+        if avail is True:
+            add(True, "xdg-desktop-portal", portal.get("reason", "接口可用"))
+        elif avail is False:
+            add(False, "xdg-desktop-portal", portal.get("reason", "不可用"))
+        else:
+            add(None, "xdg-desktop-portal", portal.get("reason", "无法确认"))
+        add(bool(portal.get("screencast")), "portal ScreenCast",
+            "可用" if portal.get("screencast") else "未提供接口")
+        add(bool(portal.get("remotedesktop")), "portal RemoteDesktop",
+            "可用" if portal.get("remotedesktop") else "未提供接口")
+    consumer = plan.get("capture", {})
+    add(bool(plan.get("capture", {}).get("supported")), "portal 抓屏（含 PipeWire 消费端）",
+        (plan.get("capture", {}).get("reason", "")))
+    add(bool(plan.get("input", {}).get("supported")), "portal 键鼠注入",
+        (plan.get("input", {}).get("reason", "")))
+    backend_label = {"portal": "xdg-desktop-portal (PipeWire)", "x11": "X11 x11grab / XTest",
+                     "none": "不可用"}.get(plan["backend"], plan["backend"])
+    add(plan["backend"] != "none", "推荐后端", "%s · %s" % (backend_label, plan.get("note", "")))
+    for reason in plan.get("degrade", []):
+        add(None, "降级提示", reason)
+
     ff = _which("ffmpeg")
     ver_major, ver_str = rd.ffmpeg_version()
     if ff:

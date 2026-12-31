@@ -13,11 +13,28 @@ if LIB not in sys.path:
     sys.path.insert(0, LIB)
 
 import keymap_engine as ke  # noqa: E402
+try:
+    import wayland_compat as _wc  # noqa: E402
+except Exception:  # noqa: BLE001
+    _wc = None
 
 import gi  # noqa: E402
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
+
+def _wayland_notice():
+    """Wayland 下不可用的 QuickUse 能力说明（X11 下为空字符串）。"""
+    if _wc is None:
+        return ""
+    try:
+        notes = [_wc.degrade_notice("QuickUse", r["feature"], env=os.environ)
+                 for r in _wc.app_support("QuickUse", env=os.environ) if not r.get("supported")]
+    except Exception:  # noqa: BLE001
+        return ""
+    notes = [n for n in notes if n]
+    return ("⚠ " + "；".join(notes)) if notes else ""
+
 
 CSS = b"""
 window.quwin {
@@ -269,6 +286,9 @@ class QuickUseWindow(Gtk.Window):
         else:
             self.lbl_applied.set_text("尚未应用方案（默认 Augus 原生键位）\n点上方任意方案即可启用")
             self.lbl_method.set_text("点上方 Windows / macOS 方案即可写入 Xfce 桌面全局快捷键；随时可切回 Augus 原生。")
+        _notice = _wayland_notice()
+        if _notice:
+            self.lbl_method.set_text(self.lbl_method.get_text() + "\n" + _notice)
         self.refresh_bindings()
 
     def refresh_bindings(self):

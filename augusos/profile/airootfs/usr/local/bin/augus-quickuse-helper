@@ -9,6 +9,39 @@ import shutil
 import subprocess
 import sys
 
+_HERE = os.path.dirname(os.path.realpath(__file__))
+_LIB = os.path.normpath(os.path.join(_HERE, "..", "lib", "augusos"))
+if _LIB not in sys.path:
+    sys.path.insert(0, _LIB)
+try:
+    import wayland_compat as _wc  # noqa: E402
+except Exception:  # noqa: BLE001
+    _wc = None
+
+# 每个动作依赖的 QuickUse 能力（hotkey / window_op / screenshot）
+_ACTION_CAP = {
+    "show-desktop": "window_op", "close-window": "window_op", "minimize-window": "window_op",
+    "window-left": "window_op", "window-right": "window_op", "window-max": "window_op",
+    "screenshot-full": "screenshot", "screenshot-region": "screenshot", "screenshot-tool": "screenshot",
+    "app-switcher": "hotkey", "toggle-input": "hotkey",
+}
+
+
+def _wayland_block(action):
+    """Wayland 下不假装可用：返回 (blocked, reason)。"""
+    if _wc is None:
+        return False, ""
+    cap = _ACTION_CAP.get(action)
+    if not cap:
+        return False, ""
+    try:
+        r = _wc.support("QuickUse", cap, env=os.environ)
+    except Exception:  # noqa: BLE001
+        return False, ""
+    if r.get("supported"):
+        return False, ""
+    return True, _wc.degrade_notice("QuickUse", cap, env=os.environ) or r.get("reason", "")
+
 ACTIONS = {
     "open-files": "打开 Thunar 文件管理器",
     "show-desktop": "显示桌面 / 还原所有窗口",
@@ -175,6 +208,9 @@ def _screenshot(mode):
 def run_action(action):
     if action not in ACTIONS:
         return False, "未知动作: %s（--list 查看全部）" % action
+    blocked, reason = _wayland_block(action)
+    if blocked:
+        return False, reason
     if action == "open-files":
         return _spawn(["thunar"])
     if action == "show-desktop":
@@ -236,7 +272,21 @@ def main():
         print("用法: augus-quickuse-helper <action>\n      augus-quickuse-helper --list")
         return 0
     if args[0] == "--list":
-        print(json.dumps([{"action": k, "desc": v} for k, v in ACTIONS.items()], ensure_ascii=False, indent=1))
+        rows = []
+        for k, v in ACTIONS.items():
+            row = {"action": k, "desc": v}
+            cap = _ACTION_CAP.get(k)
+            if cap and _wc is not None:
+                try:
+                    r = _wc.support("QuickUse", cap, env=os.environ)
+                    row["capability"] = cap
+                    row["supported"] = bool(r.get("supported"))
+                    if not r.get("supported"):
+                        row["reason"] = r.get("reason", "")
+                except Exception:  # noqa: BLE001
+                    pass
+            rows.append(row)
+        print(json.dumps(rows, ensure_ascii=False, indent=1))
         return 0
     ok, msg = run_action(args[0])
     if msg:
