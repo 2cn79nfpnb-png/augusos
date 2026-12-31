@@ -17,6 +17,10 @@ for p in (LIB, "/usr/local/lib/augusos"):
     if os.path.isdir(p) and p not in sys.path:
         sys.path.insert(0, p)
 try:
+    import release_info as _release_info
+except Exception:  # noqa: BLE001
+    _release_info = None
+try:
     import gi
     gi.require_version("Gtk", "3.0")
     gi.require_version("Gdk", "3.0")
@@ -27,6 +31,7 @@ except Exception as exc:  # noqa: BLE001
 
 APP_TITLE = "Augus 设置"
 VERSION = "V1.0.0"
+_KERNEL_PACKAGE = _release_info.kernel_package() if _release_info else "linux-generic-hwe-22.04"
 OPEN_SOURCE_URL = "https://github.com/2cn79nfpnb-png/augusos"
 TUTORIAL_CANDIDATES = [
     "/usr/share/doc/augusos/AugusOS_安装后设置教程.txt",
@@ -219,7 +224,7 @@ class SettingsWindow(Gtk.Window):
                        ("✅ 开启开机更新", lambda *_: self.on_autoupdate(True)),
                        ("⏸ 关闭开机更新", lambda *_: self.on_autoupdate(False)),
                        ("🔍 仅检查更新（dry-run）", lambda *_: self.on_autoupdate_check())],
-                      hint="开机后由 systemd timer 延迟约 2 分钟自动执行：CPU 微码、GPU 驱动（NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）与 linux-firmware、内核（linux-generic-hwe-22.04）、用户态 full-upgrade。更新内核/微码后需要重启生效，不会自动重启；Live ISO 默认跳过。关闭总开关后开机不再自动更新，仍可手动运行。策略文件：/etc/augusos/autoupdate.conf。")
+                      hint="开机后由 systemd timer 延迟约 2 分钟自动执行：CPU 微码、GPU 驱动（NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）与 linux-firmware、内核（%s）、用户态 full-upgrade。更新内核/微码后需要重启生效，不会自动重启；Live ISO 默认跳过。关闭总开关后开机不再自动更新，仍可手动运行。策略文件：/etc/augusos/autoupdate.conf。" % _KERNEL_PACKAGE)
 
         # 6 区域模拟
         self.region_label = Gtk.Label(label="", xalign=0, wrap=True)

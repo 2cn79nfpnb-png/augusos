@@ -1,18 +1,24 @@
 #!/usr/bin/env bash
-# Augus OS 27 January —— Ubuntu 22.04 (jammy) Live/Install ISO 构建脚本
+# Augus OS 27 January —— Ubuntu Live/Install ISO 构建脚本（默认 jammy 22.04）
 # =============================================================================
 # 不依赖 live-build：自建 debootstrap → chroot → squashfs(casper) → xorriso 混合 ISO 流水线。
 #
 # 用法:
-#   sudo ./build-ubuntu.sh                # 完整构建
-#   sudo ./build-ubuntu.sh --clean        # 清空 work 目录后重建
-#   sudo ./build-ubuntu.sh --no-macos-de  # 不把 macos-de 源码放进 ISO（默认不放）
-#   sudo ./build-ubuntu.sh --stage=packages   # 只跑到某阶段（debug 用）
+#   sudo ./build-ubuntu.sh [--release=<jammy|noble|resolute>] [--clean]
+#                          [--no-macos-de|--with-macos-de] [--stage=packages]
+#   ./build-ubuntu.sh --print-config      # 非 root：只打印解析后的目标配置并退出
 #
-# 产物:
+#   --release=<codename>  目标 Ubuntu 发行版（默认 jammy；也可用环境变量
+#                         AUGUS_RELEASE / 既有 UBUNTU_CODENAME 覆盖）：
+#                           jammy   → 22.04，linux-image-generic-hwe-22.04
+#                           noble   → 24.04，linux-image-generic-hwe-24.04
+#                           resolute→ 26.04，linux-image-generic-hwe-26.04
+#                         内核元包名均经 Ubuntu 官方 Packages 索引实测存在。
+#
+# 产物（版本号/卷标固定 V1.0.0，与目标发行版无关）:
 #   out/augusos-V1.0.0-amd64.iso    BIOS + UEFI 双启动混合 ISO
 #
-# 要求: Ubuntu 22.04 host，先执行 scripts/host-setup-ubuntu.sh
+# 要求: Ubuntu host，先执行 scripts/host-setup-ubuntu.sh
 #   apt: debootstrap xorriso squashfs-tools syslinux-common isolinux grub-efi-amd64-bin
 #        grub-common dosfstools mtools rsync zstd
 
@@ -34,7 +40,6 @@ ISO_STAGE="$WORK_DIR/iso"
 OUT_DIR="$PROJECT_ROOT/out"
 MACOS_DE_SRC="$PROJECT_ROOT/../macos-de"
 
-UBUNTU_CODENAME="${UBUNTU_CODENAME:-jammy}"
 MIRROR="${AUGUS_APT_MIRROR:-http://mirrors.aliyun.com/ubuntu/}"
 SEC_MIRROR="${AUGUS_APT_SEC_MIRROR:-$MIRROR}"
 ISO_VOLID="AUGUS_OS_27JAN"
@@ -46,17 +51,54 @@ LIVE_USER="augus"
 CLEAN=0
 INCLUDE_MACOS_DE=0
 STOP_STAGE=""
+PRINT_CONFIG=0
+RELEASE_ARG=""
 for arg in "$@"; do
     case "$arg" in
         --clean)       CLEAN=1 ;;
         --no-macos-de) INCLUDE_MACOS_DE=0 ;;
         --with-macos-de) INCLUDE_MACOS_DE=1 ;;
         --stage=*)     STOP_STAGE="${arg#--stage=}" ;;
-        -h|--help)     sed -n '2,20p' "$0"; exit 0 ;;
+        --release=*)   RELEASE_ARG="${arg#--release=}" ;;
+        --print-config) PRINT_CONFIG=1 ;;
+        -h|--help)     sed -n '2,24p' "$0"; exit 0 ;;
         *) err "未知参数: $arg"; exit 1 ;;
     esac
 done
+
+# ---- 构建目标（Ubuntu 发行版）参数化 ----
+# 优先级: --release= 参数 > AUGUS_RELEASE 环境变量 > 既有 UBUNTU_CODENAME 环境变量 > 默认 jammy
+UBUNTU_CODENAME="${RELEASE_ARG:-${AUGUS_RELEASE:-${UBUNTU_CODENAME:-jammy}}}"
+case "$UBUNTU_CODENAME" in
+    jammy)
+        UBUNTU_RELEASE="22.04"
+        KERNEL_IMAGE_PACKAGE="linux-image-generic-hwe-22.04"
+        AUTOUPDATE_KERNEL_PACKAGE="linux-generic-hwe-22.04"
+        ;;
+    noble)
+        UBUNTU_RELEASE="24.04"
+        KERNEL_IMAGE_PACKAGE="linux-image-generic-hwe-24.04"
+        AUTOUPDATE_KERNEL_PACKAGE="linux-generic-hwe-24.04"
+        ;;
+    resolute)
+        UBUNTU_RELEASE="26.04"
+        KERNEL_IMAGE_PACKAGE="linux-image-generic-hwe-26.04"
+        AUTOUPDATE_KERNEL_PACKAGE="linux-generic-hwe-26.04"
+        ;;
+    *) err "未知 --release=$UBUNTU_CODENAME（可选: jammy / noble / resolute）"; exit 1 ;;
+esac
+PACKAGE_LIST="$PROFILE_DIR/packages.$UBUNTU_CODENAME"
 [[ "$INCLUDE_MACOS_DE" == "1" ]] && warn "macos-de 源码尚未编译通过，默认不放进 ISO"
+
+# 非 root 干跑：只输出解析后的目标配置，不触碰系统（便于测试 / 调试）
+if [[ "$PRINT_CONFIG" == "1" ]]; then
+    echo "codename=$UBUNTU_CODENAME"
+    echo "release=$UBUNTU_RELEASE"
+    echo "kernel_image_package=$KERNEL_IMAGE_PACKAGE"
+    echo "kernel_package=$AUTOUPDATE_KERNEL_PACKAGE"
+    echo "package_list=$PACKAGE_LIST"
+    exit 0
+fi
 
 # ---------------------------------------------------------------------------
 # 基础工具函数
@@ -67,6 +109,9 @@ in_chroot() {
     chroot "$ROOTFS" /usr/bin/env -i \
         HOME=/root TERM=xterm PATH="$CHROOT_PATH" LANG=C.UTF-8 LC_ALL=C.UTF-8 \
         DEBIAN_FRONTEND=noninteractive \
+        AUGUS_UBUNTU_CODENAME="$UBUNTU_CODENAME" \
+        AUGUS_UBUNTU_RELEASE="$UBUNTU_RELEASE" \
+        AUGUS_KERNEL_PACKAGE="$AUTOUPDATE_KERNEL_PACKAGE" \
         "$@"
 }
 
@@ -106,7 +151,19 @@ check_env() {
         if ! command -v "$c" >/dev/null 2>&1; then err "缺少命令: $c（请先运行 scripts/host-setup-ubuntu.sh）"; missing=1; fi
     done
     [[ "$missing" == "1" ]] && exit 1
-    [[ -f "$PROFILE_DIR/packages.jammy" ]] || { err "缺少 profile/packages.jammy"; exit 1; }
+    [[ -f "$PACKAGE_LIST" ]] || { err "缺少包清单 $PACKAGE_LIST"; exit 1; }
+    # 包清单与 Ubuntu 索引一致性校验：提供 AUGUS_INDEX_DIR 时执行；无索引目录则跳过并警告，不阻塞构建
+    if [[ -n "${AUGUS_INDEX_DIR:-}" && -d "$AUGUS_INDEX_DIR" ]]; then
+        if command -v python3 >/dev/null 2>&1; then
+            python3 "$SCRIPT_DIR/verify-packages.py" --index-dir "$AUGUS_INDEX_DIR" \
+                --profile-dir "$PROFILE_DIR" --codename "$UBUNTU_CODENAME" \
+                || { err "包清单校验未通过（见上方报告）"; exit 1; }
+        else
+            warn "未找到 python3，跳过包清单校验"
+        fi
+    else
+        warn "未提供 Ubuntu 包索引目录（AUGUS_INDEX_DIR），跳过清单存在性校验（不阻塞构建）"
+    fi
     ok "工具齐全：$(xorriso -version 2>/dev/null | awk '/xorriso version/{print $0; exit}')"
 }
 
@@ -164,7 +221,7 @@ EOF
 }
 
 stage_packages() {
-    step "2/9 chroot 安装软件包（$(grep -vc '^#' "$PROFILE_DIR/packages.jammy") 行清单）"
+    step "2/9 chroot 安装软件包（$(grep -vc '^#' "$PACKAGE_LIST") 行清单 · $UBUNTU_CODENAME $UBUNTU_RELEASE）"
     if stage_done packages; then ok "已存在，跳过"; return 0; fi
     prepare_rootfs_files
     mount_pseudo_fs
@@ -177,15 +234,15 @@ stage_packages() {
     log "apt-get update ..."
     in_chroot apt-get update -qq
 
-    log "第一阶段：内核 + casper + 基础"
+    log "第一阶段：内核 $KERNEL_IMAGE_PACKAGE + casper + 基础"
     in_chroot apt-get install -y -qq --no-install-recommends \
-        linux-image-generic-hwe-22.04 casper ubiquity-casper localechooser-data \
+        "$KERNEL_IMAGE_PACKAGE" casper ubiquity-casper localechooser-data \
         initramfs-tools initramfs-tools-core initramfs-tools-bin kmod \
         console-setup keyboard-configuration locales tzdata sudo ca-certificates \
         network-manager plymouth plymouth-themes plymouth-label 2>&1 | tail -4
 
     log "第二阶段：全部应用与桌面（约 350 个包，可能需要 10-25 分钟）..."
-    grep -v '^#' "$PROFILE_DIR/packages.jammy" | sed '/^$/d' | sort -u | tr '\n' ' ' > "$WORK_DIR/pkglist.txt"
+    grep -v '^#' "$PACKAGE_LIST" | sed '/^$/d' | sort -u | tr '\n' ' ' > "$WORK_DIR/pkglist.txt"
     # shellcheck disable=SC2046
     in_chroot apt-get install -y -qq --no-install-recommends $(cat "$WORK_DIR/pkglist.txt") 2>&1 | tail -8
 

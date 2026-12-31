@@ -44,9 +44,15 @@ try:
     import region_engine  # noqa: E402
 except Exception:  # noqa: BLE001
     region_engine = None
+try:
+    import release_info as _release_info
+except Exception:  # noqa: BLE001
+    _release_info = None
 
 APP_NAME = "Augus OS 27 January"
 VERSION = "V1.0.0"
+_UBUNTU_LABEL = _release_info.ubuntu_label() if _release_info else "Ubuntu 22.04 LTS"
+_KERNEL_PACKAGE = _release_info.kernel_package() if _release_info else "linux-generic-hwe-22.04"
 BIN_DIR = os.environ.get("AUGUS_BIN_DIR", "/usr/local/bin")
 TUTORIAL_PATH = "/usr/share/doc/augusos/AugusOS_安装后设置教程.txt"
 TUTORIAL_CANDIDATES = [
@@ -81,7 +87,7 @@ LICENSE_TEXT = """Augus OS 27 January · 用户许可协议（V1.0.0）
 请在使用本系统前阅读以下条款。继续使用或点击“我已阅读并同意”即表示你理解并接受本协议。
 
 一、软件性质
-1. Augus OS 27 January（版本 V1.0.0）是基于 Ubuntu 22.04 LTS 用户态与开源组件构建的社区
+1. Augus OS 27 January（版本 V1.0.0）是基于 %s 用户态与开源组件构建的社区
    Linux 发行版，包含项目自研脚本、主题、配置，以及大量第三方开源软件。
 2. 第三方软件各自遵循其原许可证（GPL、LGPL、MIT、Apache-2.0、MPL 等）；项目自有脚本与
    主题的许可证以公开发布源码仓库中的 LICENSE 文件为准（未发布前随源码包说明）。
@@ -120,7 +126,7 @@ LICENSE_TEXT = """Augus OS 27 January · 用户许可协议（V1.0.0）
 1. 本系统为个人/社区项目，不提供商业 SLA 或官方售后；问题反馈与源码获取以公开仓库为准。
 2. 文中提及的 Linux、Ubuntu、Firefox、LibreOffice 等名称与商标归各自权利人所有。
 3. 如不同意本协议任何条款，请不要继续使用；可选择关闭本向导并卸载/停止使用系统。
-"""
+""" % _UBUNTU_LABEL
 
 CSS = b"""
 window.augus-setup {
@@ -214,7 +220,7 @@ def get_open_source_url():
 
 
 BUILTIN_GROUPS = [
-    ("系统与桌面", "Linux 6.8 HWE 内核 · Ubuntu 22.04 LTS 用户态 · Xfce 4.16 · picom 毛玻璃 · "
+    ("系统与桌面", f"Linux 6.8 HWE 内核 · {_UBUNTU_LABEL} 用户态 · Xfce 4.16 · picom 毛玻璃 · "
                   "Plank Dock · LightDM · fcitx5 拼音输入法 · Liquid Glass 时间感知主题"),
     ("Augus 自研应用", "❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令（中文指令预览/执行/撤销）· "
                        "⚙️ Augus 设置中心 · 🚀 Augus Hub 应用库与控制中心 · 👋 欢迎中心 · 🏝️ 灵动岛（含帧生成开关）· 🧬 Augus Breathe 呼吸引擎 · "
@@ -242,7 +248,7 @@ BUILTIN_GROUPS = [
                                   "支持只读查看锁定、远程读取电脑剪贴板、登录自启；配置 /etc/augusos/remote.conf、~/.config/remotedesk/config.json"),
     ("自动更新（Augus AutoUpdate）", "🔄 开机后约 2 分钟由 augus-autoupdate.timer 自动执行："
                                     "CPU 微码 + GPU 驱动（NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）+ linux-firmware、"
-                                    "内核 linux-generic-hwe-22.04、用户态 full-upgrade；默认全开、可随时在设置或自动更新中心关闭，"
+                                    f"内核 {_KERNEL_PACKAGE}、用户态 full-upgrade；默认全开、可随时在设置或自动更新中心关闭，"
                                     "更新后不自动重启；Live ISO 默认跳过；配置 /etc/augusos/autoupdate.conf"),
 ]
 

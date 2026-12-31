@@ -4,15 +4,25 @@
 
 set -euo pipefail
 
-echo "[Augus OS] 开始定制 airootfs ..."
+# ---- 构建目标解析（Ubuntu codename / release / 内核元包）----
+# 由 build-ubuntu.sh 通过环境变量注入；缺省 jammy / 22.04 / linux-generic-hwe-22.04，
+# 保证不传 --release 时行为与改造前完全一致。
+AUGUS_CUSTOMIZE_LIB="${AUGUS_CUSTOMIZE_LIB:-0}"
+TGT_CODENAME="${AUGUS_UBUNTU_CODENAME:-jammy}"
+case "$TGT_CODENAME" in
+    jammy)    TGT_RELEASE_DEFAULT="22.04";  TGT_KERNEL_DEFAULT="linux-generic-hwe-22.04" ;;
+    noble)    TGT_RELEASE_DEFAULT="24.04";  TGT_KERNEL_DEFAULT="linux-generic-hwe-24.04" ;;
+    resolute) TGT_RELEASE_DEFAULT="26.04";  TGT_KERNEL_DEFAULT="linux-generic-hwe-26.04" ;;
+    *) echo "[Augus OS] 未知 AUGUS_UBUNTU_CODENAME=$TGT_CODENAME（白名单 jammy/noble/resolute）" >&2; exit 1 ;;
+esac
+TGT_RELEASE="${AUGUS_UBUNTU_RELEASE:-$TGT_RELEASE_DEFAULT}"
+TGT_KERNEL_PACKAGE="${AUGUS_KERNEL_PACKAGE:-$TGT_KERNEL_DEFAULT}"
 
 detect_distro() {
     if command -v pacman >/dev/null 2>&1; then echo "arch"
     elif command -v apt-get >/dev/null 2>&1; then echo "ubuntu"
     else echo "unknown"; fi
 }
-DISTRO="$(detect_distro)"
-echo "[Augus OS] 检测到发行版: $DISTRO"
 
 enable_unit() {  # enable_unit <unit>
     local unit="$1"
@@ -40,6 +50,58 @@ enable_timer() {  # enable_timer <unit>：systemd 不可用时回退 timers.targ
     return 1
 }
 
+# ---- 目标发行版写入（root 前缀可指定，便于在沙箱中测试；默认 /）----
+augus_write_build_target() {  # $1 = root prefix
+    local root="${1:-/}"
+    mkdir -p "$root/etc/augusos"
+    cat > "$root/etc/augusos/build-target" <<EOF
+codename=$TGT_CODENAME
+release=$TGT_RELEASE
+kernel_package=$TGT_KERNEL_PACKAGE
+EOF
+}
+
+augus_apply_target_os_release() {  # $1 = root prefix
+    local root="${1:-/}"
+    [ -f "$root/etc/os-release" ] || return 0
+    sed -i "s/^UBUNTU_CODENAME=.*/UBUNTU_CODENAME=$TGT_CODENAME/" "$root/etc/os-release"
+}
+
+augus_apply_target_autoupdate_conf() {  # $1 = root prefix
+    local root="${1:-/}"
+    [ -f "$root/etc/augusos/autoupdate.conf" ] || return 0
+    sed -i "s|^kernel_package=.*|kernel_package=$TGT_KERNEL_PACKAGE|" "$root/etc/augusos/autoupdate.conf"
+}
+
+augus_write_motd() {  # $1 = root prefix
+    local root="${1:-/}"
+    mkdir -p "$root/etc"
+    cat > "$root/etc/motd" <<EOF
+
+   █████╗ ██╗   ██╗ ██████╗ ██╗   ██╗███████╗ ██████╗ ███████╗
+  ██╔══██╗██║   ██║██╔════╝ ██║   ██║██╔════╝██╔═══██╗██╔════╝
+  ███████║██║   ██║██║  ███╗██║   ██║███████╗██║   ██║███████╗
+  ██╔══██║██║   ██║██║   ██║██║   ██║╚════██║██║   ██║╚════██║
+  ██║  ██║╚██████╔╝╚██████╔╝╚██████╔╝███████║╚██████╔╝███████║
+  ╚═╝  ╚═╝ ╚═════╝  ╚═════╝  ╚═════╝ ╚══════╝ ╚═════╝ ╚══════╝
+
+        Augus OS 27 January  ·  Ubuntu $TGT_RELEASE LTS 内核
+
+    默认账号: augus    密码: augus    （sudo 免密）
+    安装到硬盘: 桌面「安装 Augus OS 27 January」或 sudo calamares
+    欢迎中心: /usr/local/bin/augusos-welcome
+
+EOF
+}
+
+# AUGUS_CUSTOMIZE_LIB=1 时仅加载函数，不执行主流程（测试用）
+if [ "$AUGUS_CUSTOMIZE_LIB" != "1" ]; then
+
+echo "[Augus OS] 开始定制 airootfs ..."
+
+DISTRO="$(detect_distro)"
+echo "[Augus OS] 检测到发行版: $DISTRO（目标 Ubuntu: $TGT_CODENAME $TGT_RELEASE）"
+
 # ===== 1. 品牌信息 =====
 if [[ "$DISTRO" == "arch" ]]; then
     cat > /etc/os-release <<'EOF'
@@ -54,7 +116,7 @@ HOME_URL="https://augusos.local"
 LOGO=augusos
 EOF
 else
-    cat > /etc/os-release <<'EOF'
+    cat > /etc/os-release <<EOF
 NAME="Augus OS"
 VERSION="V1.0.0"
 VERSION_ID="V1.0.0"
@@ -65,7 +127,7 @@ PRETTY_NAME="Augus OS 27 January"
 ANSI_COLOR="0;36"
 HOME_URL="https://augusos.local"
 LOGO=augusos
-UBUNTU_CODENAME=jammy
+UBUNTU_CODENAME=$TGT_CODENAME
 EOF
 fi
 cat > /etc/lsb-release <<'EOF'
@@ -246,26 +308,17 @@ if [[ "$DISTRO" != "arch" ]]; then
     fi
 fi
 
-# ===== 12. motd / issue 品牌横幅 =====
+# ===== 12. 注入构建目标：build-target / os-release / autoupdate.conf / motd =====
+augus_write_build_target /
+augus_apply_target_os_release /
+augus_apply_target_autoupdate_conf /
+augus_write_motd /
+
+# ===== 13. issue 品牌横幅 =====
 cat > /etc/issue <<'EOF'
 Augus OS 27 January \n \l
 
 EOF
-cat > /etc/motd <<'EOF'
-
-   █████╗ ██╗   ██╗ ██████╗ ██╗   ██╗███████╗ ██████╗ ███████╗
-  ██╔══██╗██║   ██║██╔════╝ ██║   ██║██╔════╝██╔═══██╗██╔════╝
-  ███████║██║   ██║██║  ███╗██║   ██║███████╗██║   ██║███████╗
-  ██╔══██║██║   ██║██║   ██║██║   ██║╚════██║██║   ██║╚════██║
-  ██║  ██║╚██████╔╝╚██████╔╝╚██████╔╝███████║╚██████╔╝███████║
-  ╚═╝  ╚═╝ ╚═════╝  ╚═════╝  ╚═════╝ ╚══════╝ ╚═════╝ ╚══════╝
-
-        Augus OS 27 January  ·  Ubuntu 22.04 LTS 内核
-
-    默认账号: augus    密码: augus    （sudo 免密）
-    安装到硬盘: 桌面「安装 Augus OS 27 January」或 sudo calamares
-    欢迎中心: /usr/local/bin/augusos-welcome
-
-EOF
 
 echo "[Augus OS] airootfs 定制完成"
+fi

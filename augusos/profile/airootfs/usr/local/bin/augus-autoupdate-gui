@@ -181,7 +181,7 @@ class AutoUpdateWindow(Gtk.Window):
         self.lbl_cats = Gtk.Label(label="", xalign=0, wrap=True)
         self.lbl_cats.get_style_context().add_class("body")
         card2.pack_start(self.lbl_cats, False, False, 0)
-        h2 = Gtk.Label(label="驱动：CPU 微码 + GPU（NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）+ linux-firmware；内核默认 linux-generic-hwe-22.04；用户态为 Ubuntu 官方源 full-upgrade。更新内核/微码后需要重启生效，系统不会擅自重启。", xalign=0, wrap=True)
+        h2 = Gtk.Label(label="驱动：CPU 微码 + GPU（NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）+ linux-firmware；内核默认 %s；用户态为 Ubuntu 官方源 full-upgrade。更新内核/微码后需要重启生效，系统不会擅自重启。" % au_.DEFAULT_KERNEL_PACKAGE, xalign=0, wrap=True)
         h2.get_style_context().add_class("hint")
         card2.pack_start(h2, False, False, 0)
         outer.pack_start(card2, False, False, 0)
