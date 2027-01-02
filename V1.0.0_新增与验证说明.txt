@@ -880,8 +880,19 @@ V1.0.0 新增 Augus AutoUpdate（开机自动更新 CPU/GPU 驱动、内核、�
    · tests/base/run_all.sh 60 项全部 PASS（默认目标断言改为 resolute / 26.04 / hwe-26.04 /
      packages.resolute，并新增 --release=jammy 仍可选的检查）；tests/autoupdate 11 组 PASS。
    · 说明：breathe / wayland 等其余测试在改默认值之前跑过，改后仅复跑 base 与 autoupdate。
-   · 未实测（截至本记录）：基于 resolute 的完整 ISO 仍在构建中，chroot 安装与启动未完成；
+   · 2027-01-02 云主机完整构建通过：debootstrap resolute → chroot 安装 385 行包清单
+     （内核 7.0.0-56-generic）→ customize_airootfs.sh 识别目标 Ubuntu resolute 26.04 →
+     Firefox 162.0.2 → squashfs 2.63 GiB（zstd-3）→ BIOS isolinux + UEFI GRUB 双引导
+     ISO 2.75 GiB（2,952,790,016 字节），sha256
+     f88b8ed88374e61b0774d483b6ffb2ad99e8d12875854a8375b8fe3b3156b971；rootfs 内
+     /etc/augusos/build-target 为 codename=resolute / release=26.04 /
+     kernel_package=linux-generic-hwe-26.04，autoupdate.conf 默认内核为 hwe-26.04。
+   · 未实测（必须诚实）：该 resolute ISO 未在虚拟机/真机中启动，未做 Xfce 桌面逐项点验；
      --release=noble 仍只验证过包清单与配置解析。
+   · 构建日志要点（已修复）：宿主机无 resolute 的 debootstrap 脚本时自动改用
+     /opt/augusos-debootstrap 的 debootstrap 1.0.145；USTC 偶发 503 时用 wget 重试
+     包装脚本；apt 下载缓存放超大磁盘（避免云主机 10G 根分区写满），debootstrap 的
+     /dev rbind 残留改用 force_unmount_dir 逐个懒卸载兜底。
 
 3. 构建脚本安全修复
    · stage_debootstrap 在 rm -rf "$ROOTFS" 之前先 unmount_pseudo_fs 并对 rootfs/dev、

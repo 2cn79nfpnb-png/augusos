@@ -135,10 +135,20 @@ mount_pseudo_fs() {
     MOUNTS_DONE=1
 }
 
+force_unmount_dir() {
+    local d="$1" i
+    umount -R -l "$d" 2>/dev/null || true
+    for i in 1 2 3 4; do
+        [[ -d "$d" ]] || break
+        grep -q " $d " /proc/self/mountinfo 2>/dev/null || break
+        umount -l "$d" 2>/dev/null || true
+    done
+}
 unmount_pseudo_fs() {
     [[ "$MOUNTS_DONE" == "1" ]] || return 0
-    for d in tmp sys run dev; do
-        umount -R "$ROOTFS/$d" 2>/dev/null || true
+    # 逐个挂载点懒卸载（嵌套 rbind 时 umount -R 可能报 not mounted 而残留）
+    for d in dev sys run tmp; do
+        force_unmount_dir "$ROOTFS/$d"
     done
     MOUNTS_DONE=0
 }
@@ -190,10 +200,7 @@ stage_debootstrap() {
     # 【安全】先卸载可能残留的伪文件系统挂载（例如上次中断遗留的 $ROOTFS/dev 是宿主 /dev 的 rbind），
     # 否则 rm -rf 会穿透挂载点把宿主 /dev 里的设备节点全部删光。
     unmount_pseudo_fs
-    umount -R -l "$ROOTFS/dev" 2>/dev/null || true
-    umount -R -l "$ROOTFS/sys" 2>/dev/null || true
-    umount -R -l "$ROOTFS/run" 2>/dev/null || true
-    umount -R -l "$ROOTFS/tmp" 2>/dev/null || true
+    for d in dev sys run tmp; do force_unmount_dir "$ROOTFS/$d"; done
     rm -rf "$ROOTFS"
     mkdir -p "$WORK_DIR/debootstrap-cache" "$ROOTFS/dev"
     # 本沙箱禁止 mknod：先把宿主 /dev rbind 进目标（setup_devices_simple 会跳过已存在的设备），

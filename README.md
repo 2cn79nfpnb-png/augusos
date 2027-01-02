@@ -64,7 +64,7 @@ Augus OS 27 January 是一套中文桌面 Linux：底子是大家熟悉的 Ubunt
 
 ## 💻 怎么用上它
 
-**当前状态：这是源码项目**；云主机已构建过 V1.0.0 ISO，GitHub 仓库本身不托管大文件。想自己出包需要一台 Ubuntu 22.04+ x86_64 主机（需要 root、联网和至少 12 GB 空闲磁盘）：
+**当前状态：这是源码项目**；云主机已构建过基于 Ubuntu 26.04 LTS（resolute）的 V1.0.0 ISO，GitHub 仓库本身不托管大文件。想自己出包需要一台 Ubuntu 22.04+ x86_64 主机（需要 root、联网和至少 12 GB 空闲磁盘）：
 
 ```bash
 cd augusos
@@ -101,13 +101,13 @@ augusos/out/augusos-V1.0.0-amd64.iso
 
 还没做到的：
 
-- 最终 ISO 已在云主机上空跑打包成功（Ubuntu 22.04 / jammy 版 2.27 GiB 双引导），但没有在虚拟机/真机里启动实测，也没有经过真实 Xfce 桌面逐项点验。
+- 最终 ISO 已在云主机上空跑打包成功：默认 Ubuntu 26.04 LTS / resolute 版 2.75 GiB 双引导（内核 vmlinuz-7.0.0-56-generic，sha256 `f88b8ed88374e61b0774d483b6ffb2ad99e8d12875854a8375b8fe3b3156b971`），旧 jammy 版 2.27 GiB 也打包过；但都没有在虚拟机/真机里启动实测，也没有经过真实 Xfce 桌面逐项点验。
 - GTK 界面目前主要用无头 GTK stub 验证逻辑；ufw、Kill-Switch 用模拟命令验证规则。
 - 真实手机浏览器、公网 IPv6 入口、Safari 信任自签证书、真实外部节点和真实 nftables 防火墙仍待真机验收。
 - 自动更新的真实开机 systemd 定时执行、真实 apt 升级 NVIDIA/AMD 驱动与内核重启仍待在实机/最终 ISO 验收（当前用 fake apt/ubuntu-drivers/systemctl 与 GTK stub 验证）。
 - Wayland 兼容层目前用伪造 `gdbus` / 假工具目录验证探测与降级逻辑；真实 GNOME/KDE/Xfce Wayland 合成器下的 portal 授权弹窗、PipeWire 出帧与输入注入尚未实机验收。
 - Frost 的 CRIU 后端用 fake `criu` 验证参数、检查点目录与失败回退，真实 CRIU dump/restore 尚未在 root 实机验收。
-- Ubuntu 26.04 LTS（resolute，当前默认）已完成构建配置与包清单校验，ISO 构建在云主机上进行中；`--release=noble` 只验证了包清单在对应 Ubuntu 索引中全部存在以及构建配置解析，未做 ISO 构建与启动。
+- Ubuntu 26.04 LTS（resolute，当前默认）已在云主机上完成 debootstrap + chroot 装包 + airootfs 定制 + squashfs + 双引导 ISO 打包（build-target 写入 resolute / 26.04 / linux-generic-hwe-26.04），未做虚拟机/真机启动；`--release=noble` 只验证了包清单在对应 Ubuntu 索引中全部存在以及构建配置解析，未做 ISO 构建与启动。
 - 摄像头手势鼠标（Augus Gesture）已实现引擎、CLI 与 45 项自动化测试（默认关闭），但仓库不包含关键点模型与摄像头采集，真实摄像头 + `/dev/uinput` 实机验收尚未进行。
 - `macos-de` 合成器仍是实验路线，暂不进入默认 ISO。
 
