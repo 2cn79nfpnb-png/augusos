@@ -300,7 +300,9 @@ stage_firefox() {
     fi
     rm -rf "$ROOTFS/opt/firefox"
     mkdir -p "$ROOTFS/opt/firefox"
-    tar xjf "$tar" -C "$ROOTFS/opt" --strip-components=1 firefox 2>/dev/null || true
+    # 解压到 /opt/firefox：-C 指向 firefox 目录，--strip-components=1 去掉包内顶层 firefox/
+    # GNU tar 自动识别 xz / bz2：Mozilla 现已改发 .tar.xz
+    tar xf "$tar" -C "$ROOTFS/opt/firefox" --strip-components=1 firefox 2>/dev/null || true
     if [[ -x "$ROOTFS/opt/firefox/firefox" ]]; then
         mkdir -p "$ROOTFS/usr/local/bin" "$ROOTFS/usr/share/applications" "$ROOTFS/usr/share/icons/hicolor/64x64/apps"
         ln -sf /opt/firefox/firefox "$ROOTFS/usr/local/bin/firefox"
@@ -372,6 +374,8 @@ stage_squashfs() {
     log "内核 $k，initrd $(du -h "$ISO_STAGE/casper/initrd" | cut -f1)"
     in_chroot dpkg-query -W --showformat='${Package} ${Version}\n' > "$ISO_STAGE/casper/filesystem.manifest"
     du -sx --block-size=1 "$ROOTFS" | cut -f1 > "$ISO_STAGE/casper/filesystem.size"
+    # 生成 squashfs 前必须先卸载 /dev /sys /run /tmp 伪文件系统，否则会把它们打进镜像
+    unmount_pseudo_fs
     log "mksquashfs（zstd-3，2 核约 1-2 分钟）..."
     rm -f "$ISO_STAGE/casper/filesystem.squashfs"
     mksquashfs "$ROOTFS" "$ISO_STAGE/casper/filesystem.squashfs" \
