@@ -80,13 +80,19 @@ def print_config(*args, env=None):
 def test_print_config():
     r, c = print_config()
     check(r.returncode == 0, "--print-config 在非 root 下可运行", r.stderr)
-    check(c.get("codename") == "jammy" and c.get("release") == "22.04",
-          "缺省构建目标仍为 jammy / 22.04（既有行为不变）", c)
-    check(c.get("kernel_image_package") == "linux-image-generic-hwe-22.04"
-          and c.get("kernel_package") == "linux-generic-hwe-22.04",
-          "缺省内核元包为 hwe-22.04", c)
-    check(c.get("package_list", "").endswith("profile/packages.jammy"),
-          "缺省选用 packages.jammy", c)
+    check(c.get("codename") == "resolute" and c.get("release") == "26.04",
+          "缺省构建目标为 resolute / 26.04（Ubuntu 26.04 LTS）", c)
+    check(c.get("kernel_image_package") == "linux-image-generic-hwe-26.04"
+          and c.get("kernel_package") == "linux-generic-hwe-26.04",
+          "缺省内核元包为 hwe-26.04", c)
+    check(c.get("package_list", "").endswith("profile/packages.resolute"),
+          "缺省选用 packages.resolute", c)
+
+    r, c = print_config("--release=jammy")
+    check(c.get("codename") == "jammy" and c.get("release") == "22.04"
+          and c.get("kernel_package") == "linux-generic-hwe-22.04"
+          and c.get("package_list", "").endswith("packages.jammy"),
+          "--release=jammy 仍可选，解析为 22.04 / hwe-22.04 / packages.jammy", c)
 
     r, c = print_config("--release=noble")
     check(c.get("codename") == "noble" and c.get("release") == "24.04"
@@ -111,8 +117,8 @@ def test_print_config():
     check(r.returncode != 0 and "未知" in (r.stderr + r.stdout),
           "非法 --release=focal 被拒绝并给出可选值提示", r.stderr)
     r, _ = print_config("--release=")
-    check("jammy" in run(["bash", BUILD, "--print-config"], env={"AUGUS_RELEASE": ""}).stdout,
-          "空 --release= 回落默认 jammy")
+    check("resolute" in run(["bash", BUILD, "--print-config"], env={"AUGUS_RELEASE": ""}).stdout,
+          "空 --release= 回落默认 resolute")
 
 
 # ------------------------------------------------------------- 2. 三份包清单
@@ -254,10 +260,10 @@ def test_release_info():
     os.environ["AUGUS_BUILD_TARGET"] = os.path.join(TMP, "no-such-target")
     import release_info as ri  # noqa: E402
 
-    check(ri.target() == {"codename": "jammy", "release": "22.04",
-                          "kernel_package": "linux-generic-hwe-22.04"},
-          "无 build-target 时 release_info 回退 jammy 默认值", ri.target())
-    check(ri.ubuntu_label() == "Ubuntu 22.04 LTS", "缺省 UI 标签为 Ubuntu 22.04 LTS")
+    check(ri.target() == {"codename": "resolute", "release": "26.04",
+                          "kernel_package": "linux-generic-hwe-26.04"},
+          "无 build-target 时 release_info 回退 resolute 默认值", ri.target())
+    check(ri.ubuntu_label() == "Ubuntu 26.04 LTS", "缺省 UI 标签为 Ubuntu 26.04 LTS")
 
     p = write_target(os.path.join(TMP, "bt-noble"), "noble")
     os.environ["AUGUS_BUILD_TARGET"] = p
@@ -325,11 +331,11 @@ def test_consumers():
     p = write_target(os.path.join(TMP, "bt-noble2"), "noble")
     env = dict(base_env, AUGUS_BUILD_TARGET=p)
 
-    # 默认（无 build-target）→ 既有 22.04 行为
+    # 默认（无 build-target）→ resolute 26.04 行为
     env_def = dict(base_env, AUGUS_BUILD_TARGET=os.path.join(TMP, "missing-target"))
     vals, r = import_attr(os.path.join(LIB, "autoupdate_engine.py"), ["DEFAULT_KERNEL_PACKAGE"], env_def)
-    check(vals and vals["DEFAULT_KERNEL_PACKAGE"] == "linux-generic-hwe-22.04",
-          "autoupdate_engine 默认内核包仍为 hwe-22.04", (r.stderr or "")[-300:])
+    check(vals and vals["DEFAULT_KERNEL_PACKAGE"] == "linux-generic-hwe-26.04",
+          "autoupdate_engine 默认内核包为 hwe-26.04", (r.stderr or "")[-300:])
     vals, r = import_attr(os.path.join(LIB, "autoupdate_engine.py"), ["DEFAULT_KERNEL_PACKAGE"], env)
     check(vals and vals["DEFAULT_KERNEL_PACKAGE"] == "linux-generic-hwe-24.04",
           "autoupdate_engine 在 noble 目标下改用 hwe-24.04", (r.stderr or "")[-300:])
@@ -346,8 +352,8 @@ def test_consumers():
     if vals is None:
         bad("augus-settings 无法在 GTK stub 下导入", (r.stderr or "")[-400:])
     else:
-        check(vals["_KERNEL_PACKAGE"] == "linux-generic-hwe-22.04",
-              "设置中心的默认内核包保持 22.04（既有行为不变）", vals)
+        check(vals["_KERNEL_PACKAGE"] == "linux-generic-hwe-26.04",
+              "设置中心的默认内核包为 26.04", vals)
     vals, r = import_attr(os.path.join(BIN, "augus-settings"), ["_KERNEL_PACKAGE"], env)
     check(vals and vals["_KERNEL_PACKAGE"] == "linux-generic-hwe-24.04",
           "设置中心在 noble 目标下显示 hwe-24.04", vals)

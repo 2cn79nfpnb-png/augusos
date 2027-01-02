@@ -51,8 +51,8 @@ except Exception:  # noqa: BLE001
 
 APP_NAME = "Augus OS 27 January"
 VERSION = "V1.0.0"
-_UBUNTU_LABEL = _release_info.ubuntu_label() if _release_info else "Ubuntu 22.04 LTS"
-_KERNEL_PACKAGE = _release_info.kernel_package() if _release_info else "linux-generic-hwe-22.04"
+_UBUNTU_LABEL = _release_info.ubuntu_label() if _release_info else "Ubuntu 26.04 LTS"
+_KERNEL_PACKAGE = _release_info.kernel_package() if _release_info else "linux-generic-hwe-26.04"
 BIN_DIR = os.environ.get("AUGUS_BIN_DIR", "/usr/local/bin")
 TUTORIAL_PATH = "/usr/share/doc/augusos/AugusOS_安装后设置教程.txt"
 TUTORIAL_CANDIDATES = [

@@ -5,10 +5,10 @@
 set -euo pipefail
 
 # ---- 构建目标解析（Ubuntu codename / release / 内核元包）----
-# 由 build-ubuntu.sh 通过环境变量注入；缺省 jammy / 22.04 / linux-generic-hwe-22.04，
-# 保证不传 --release 时行为与改造前完全一致。
+# 由 build-ubuntu.sh 通过环境变量注入；缺省 resolute / 26.04 / linux-generic-hwe-26.04
+# （Ubuntu 26.04 LTS 为默认基础系统）。
 AUGUS_CUSTOMIZE_LIB="${AUGUS_CUSTOMIZE_LIB:-0}"
-TGT_CODENAME="${AUGUS_UBUNTU_CODENAME:-jammy}"
+TGT_CODENAME="${AUGUS_UBUNTU_CODENAME:-resolute}"
 case "$TGT_CODENAME" in
     jammy)    TGT_RELEASE_DEFAULT="22.04";  TGT_KERNEL_DEFAULT="linux-generic-hwe-22.04" ;;
     noble)    TGT_RELEASE_DEFAULT="24.04";  TGT_KERNEL_DEFAULT="linux-generic-hwe-24.04" ;;

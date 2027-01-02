@@ -2,7 +2,7 @@
 
 ### 会呼吸的液态玻璃 Linux 桌面
 
-**V1.0.0（版本号永久固定） · 基于 Ubuntu 22.04 · GPL-2.0 开源**
+**V1.0.0（版本号永久固定） · 基于 Ubuntu 26.04 LTS（resolute）· GPL-2.0 开源**
 
 Augus OS 27 January 是一套中文桌面 Linux：底子是大家熟悉的 Ubuntu，外面套着一层自己做的液态玻璃界面，还带了一组别处不一定有的小工具——会随时间变色的桌面、能听懂中文指令的系统、用手机浏览器控制电脑的远程桌面，以及一个能和你一起把系统改得更顺手的“呼吸引擎”。
 
@@ -42,7 +42,7 @@ Augus OS 27 January 是一套中文桌面 Linux：底子是大家熟悉的 Ubunt
 
 ### 🔄 自动更新怎么用
 
-- 默认开启：开机约 2 分钟后由 `augus-autoupdate.timer` 自动检查并安装 CPU 微码、GPU 驱动/固件、内核 `linux-generic-hwe-22.04` 和 Ubuntu 用户态更新。
+- 默认开启：开机约 2 分钟后由 `augus-autoupdate.timer` 自动检查并安装 CPU 微码、GPU 驱动/固件、内核 `linux-generic-hwe-26.04` 和 Ubuntu 用户态更新。
 - 想关掉：⚙️ Augus 设置 → 🔄 自动更新 → 「⏸ 关闭开机更新」，或运行 `augus autoupdate disable`；也可以单独关闭驱动 / 内核 / 用户态三类更新。
 - 不擅自重启：装完内核或微码后会在状态和下次开机提示需要重启；Live ISO 默认不执行自动更新。
 - 诚实边界：只使用系统已配置的 Ubuntu 官方软件源，不换源、不跨发行版升级，也不安装第三方闭源源中没有的驱动。
@@ -64,13 +64,13 @@ Augus OS 27 January 是一套中文桌面 Linux：底子是大家熟悉的 Ubunt
 
 ## 💻 怎么用上它
 
-**当前状态：这是源码项目，还没有提供官方预构建 ISO 下载。** 想体验需要先在一台 Ubuntu 22.04 x86_64 主机上自行构建（需要 root、联网和至少 12 GB 空闲磁盘）：
+**当前状态：这是源码项目**；云主机已构建过 V1.0.0 ISO，GitHub 仓库本身不托管大文件。想自己出包需要一台 Ubuntu 22.04+ x86_64 主机（需要 root、联网和至少 12 GB 空闲磁盘）：
 
 ```bash
 cd augusos
 sudo bash scripts/host-setup-ubuntu.sh    # 安装构建依赖，会切换 apt 到阿里云镜像
-sudo bash scripts/build-ubuntu.sh         # 构建完整 ISO 流水线（默认 Ubuntu 22.04 / jammy）
-sudo bash scripts/build-ubuntu.sh --release=noble   # 可选：Ubuntu 24.04 / resolute=26.04（清单已校验）
+sudo bash scripts/build-ubuntu.sh         # 构建完整 ISO 流水线（默认 Ubuntu 26.04 LTS / resolute）
+sudo bash scripts/build-ubuntu.sh --release=jammy   # 可选：Ubuntu 22.04 / noble=24.04（清单已校验）
 python3 scripts/verify-packages.py --index-dir <Packages.gz 目录>   # 校验三份包清单
 bash scripts/fetch-opencode.sh            # 可选：获取 OpenCode 二进制放进 ISO（不入库）
 ```
@@ -95,18 +95,19 @@ augusos/out/augusos-V1.0.0-amd64.iso
 已经做到的：
 
 - 最新 V1.0.0 功能（包括 RemoteDesk、Breathe、自动更新、区域模拟、快捷指令、快速使用、Frost、Shift、语令）都已经并入 `profile/airootfs` 源码。
-- P1 工作包已落地：构建链路参数化（`--release=jammy|noble|resolute` + 三份包清单 + 索引校验）、Wayland 兼容层与 RemoteDesk portal 后端、Frost CRIU 后端、Shift 插件系统、Breathe 可审阅 diff 与沙箱试跑；GitHub Actions CI 与 OpenCode 获取脚本也已就位。
-- 自动测试全部通过（9 套）：构建链路 **59 项**、Wayland **58 项**、手势鼠标 **45 项**、Breathe **42 项**、区域模拟 **20 项**、Shift **15 项**、Frost **14 项**、RemoteDesk **14 项**、自动更新 **11 组**；Python / Shell 语法检查通过。
+- 默认基础系统已切换到 Ubuntu 26.04 LTS（codename `resolute`，内核 `linux-image-generic-hwe-26.04`）；`--release=jammy` / `--release=noble` 仍可选。
+- P1 工作包已落地：构建链路参数化（`--release=resolute|noble|jammy` + 三份包清单 + 索引校验）、Wayland 兼容层与 RemoteDesk portal 后端、Frost CRIU 后端、Shift 插件系统、Breathe 可审阅 diff 与沙箱试跑；GitHub Actions CI 与 OpenCode 获取脚本也已就位。
+- 自动测试全部通过（9 套）：构建链路 **60 项**、Wayland **58 项**、手势鼠标 **45 项**、Breathe **42 项**、区域模拟 **20 项**、Shift **15 项**、Frost **14 项**、RemoteDesk **14 项**、自动更新 **11 组**；Python / Shell 语法检查通过。
 
 还没做到的：
 
-- 尚未重新打包最终 ISO，也没有经过真实 Xfce 桌面逐项点验。
+- 最终 ISO 已在云主机上空跑打包成功（Ubuntu 22.04 / jammy 版 2.27 GiB 双引导），但没有在虚拟机/真机里启动实测，也没有经过真实 Xfce 桌面逐项点验。
 - GTK 界面目前主要用无头 GTK stub 验证逻辑；ufw、Kill-Switch 用模拟命令验证规则。
 - 真实手机浏览器、公网 IPv6 入口、Safari 信任自签证书、真实外部节点和真实 nftables 防火墙仍待真机验收。
 - 自动更新的真实开机 systemd 定时执行、真实 apt 升级 NVIDIA/AMD 驱动与内核重启仍待在实机/最终 ISO 验收（当前用 fake apt/ubuntu-drivers/systemctl 与 GTK stub 验证）。
 - Wayland 兼容层目前用伪造 `gdbus` / 假工具目录验证探测与降级逻辑；真实 GNOME/KDE/Xfce Wayland 合成器下的 portal 授权弹窗、PipeWire 出帧与输入注入尚未实机验收。
 - Frost 的 CRIU 后端用 fake `criu` 验证参数、检查点目录与失败回退，真实 CRIU dump/restore 尚未在 root 实机验收。
-- `--release=noble` / `resolute` 目前只验证了包清单在对应 Ubuntu 索引中全部存在以及构建配置解析，尚未真正完成这两个发行版的 ISO 构建与启动。
+- Ubuntu 26.04 LTS（resolute，当前默认）已完成构建配置与包清单校验，ISO 构建在云主机上进行中；`--release=noble` 只验证了包清单在对应 Ubuntu 索引中全部存在以及构建配置解析，未做 ISO 构建与启动。
 - 摄像头手势鼠标（Augus Gesture）已实现引擎、CLI 与 45 项自动化测试（默认关闭），但仓库不包含关键点模型与摄像头采集，真实摄像头 + `/dev/uinput` 实机验收尚未进行。
 - `macos-de` 合成器仍是实验路线，暂不进入默认 ISO。
 

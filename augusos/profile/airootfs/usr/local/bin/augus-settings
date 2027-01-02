@@ -31,7 +31,7 @@ except Exception as exc:  # noqa: BLE001
 
 APP_TITLE = "Augus 设置"
 VERSION = "V1.0.0"
-_KERNEL_PACKAGE = _release_info.kernel_package() if _release_info else "linux-generic-hwe-22.04"
+_KERNEL_PACKAGE = _release_info.kernel_package() if _release_info else "linux-generic-hwe-26.04"
 OPEN_SOURCE_URL = "https://github.com/2cn79nfpnb-png/augusos"
 TUTORIAL_CANDIDATES = [
     "/usr/share/doc/augusos/AugusOS_安装后设置教程.txt",

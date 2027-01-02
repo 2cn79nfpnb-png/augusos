@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Augus OS 27 January —— Ubuntu Live/Install ISO 构建脚本（默认 jammy 22.04）
+# Augus OS 27 January —— Ubuntu Live/Install ISO 构建脚本（默认 resolute 26.04 LTS）
 # =============================================================================
 # 不依赖 live-build：自建 debootstrap → chroot → squashfs(casper) → xorriso 混合 ISO 流水线。
 #
@@ -8,11 +8,11 @@
 #                          [--no-macos-de|--with-macos-de] [--stage=packages]
 #   ./build-ubuntu.sh --print-config      # 非 root：只打印解析后的目标配置并退出
 #
-#   --release=<codename>  目标 Ubuntu 发行版（默认 jammy；也可用环境变量
-#                         AUGUS_RELEASE / 既有 UBUNTU_CODENAME 覆盖）：
-#                           jammy   → 22.04，linux-image-generic-hwe-22.04
+#   --release=<codename>  目标 Ubuntu 发行版（默认 resolute；也可用环境变量
+#                          AUGUS_RELEASE / 既有 UBUNTU_CODENAME 覆盖）：
+#                           resolute→ 26.04 LTS（默认），linux-image-generic-hwe-26.04
 #                           noble   → 24.04，linux-image-generic-hwe-24.04
-#                           resolute→ 26.04，linux-image-generic-hwe-26.04
+#                           jammy   → 22.04，linux-image-generic-hwe-22.04
 #                         内核元包名均经 Ubuntu 官方 Packages 索引实测存在。
 #
 # 产物（版本号/卷标固定 V1.0.0，与目标发行版无关）:
@@ -67,8 +67,8 @@ for arg in "$@"; do
 done
 
 # ---- 构建目标（Ubuntu 发行版）参数化 ----
-# 优先级: --release= 参数 > AUGUS_RELEASE 环境变量 > 既有 UBUNTU_CODENAME 环境变量 > 默认 jammy
-UBUNTU_CODENAME="${RELEASE_ARG:-${AUGUS_RELEASE:-${UBUNTU_CODENAME:-jammy}}}"
+# 优先级: --release= 参数 > AUGUS_RELEASE 环境变量 > 既有 UBUNTU_CODENAME 环境变量 > 默认 resolute（26.04 LTS）
+UBUNTU_CODENAME="${RELEASE_ARG:-${AUGUS_RELEASE:-${UBUNTU_CODENAME:-resolute}}}"
 case "$UBUNTU_CODENAME" in
     jammy)
         UBUNTU_RELEASE="22.04"
@@ -88,6 +88,14 @@ case "$UBUNTU_CODENAME" in
     *) err "未知 --release=$UBUNTU_CODENAME（可选: jammy / noble / resolute）"; exit 1 ;;
 esac
 PACKAGE_LIST="$PROFILE_DIR/packages.$UBUNTU_CODENAME"
+# 宿主 debootstrap 较旧（如 Ubuntu 22.04 自带的 1.0.126）时没有 noble/resolute 脚本：
+# 若 /opt/augusos-debootstrap 下放了新版 debootstrap（debootstrap_1.0.14x_all.deb 解包），自动改用之。
+DEBOOTSTRAP_BIN="debootstrap"
+DEBOOTSTRAP_DATA_DIR=""
+if [[ ! -f "/usr/share/debootstrap/scripts/$UBUNTU_CODENAME" && -x /opt/augusos-debootstrap/usr/sbin/debootstrap ]]; then
+    DEBOOTSTRAP_BIN="/opt/augusos-debootstrap/usr/sbin/debootstrap"
+    DEBOOTSTRAP_DATA_DIR="/opt/augusos-debootstrap/usr/share/debootstrap"
+fi
 [[ "$INCLUDE_MACOS_DE" == "1" ]] && warn "macos-de 源码尚未编译通过，默认不放进 ISO"
 
 # 非 root 干跑：只输出解析后的目标配置，不触碰系统（便于测试 / 调试）
@@ -164,6 +172,9 @@ check_env() {
     else
         warn "未提供 Ubuntu 包索引目录（AUGUS_INDEX_DIR），跳过清单存在性校验（不阻塞构建）"
     fi
+    if [[ "$DEBOOTSTRAP_BIN" != "debootstrap" ]]; then
+        log "宿主 debootstrap 无 $UBUNTU_CODENAME 脚本，改用 $DEBOOTSTRAP_BIN（DEBOOTSTRAP_DIR=$DEBOOTSTRAP_DATA_DIR）"
+    fi
     ok "工具齐全：$(xorriso -version 2>/dev/null | awk '/xorriso version/{print $0; exit}')"
 }
 
@@ -176,15 +187,30 @@ stage_debootstrap() {
     if stage_done debootstrap && [[ -x "$ROOTFS/bin/bash" ]]; then
         ok "已存在，跳过"; return 0
     fi
+    # 【安全】先卸载可能残留的伪文件系统挂载（例如上次中断遗留的 $ROOTFS/dev 是宿主 /dev 的 rbind），
+    # 否则 rm -rf 会穿透挂载点把宿主 /dev 里的设备节点全部删光。
+    unmount_pseudo_fs
+    umount -R -l "$ROOTFS/dev" 2>/dev/null || true
+    umount -R -l "$ROOTFS/sys" 2>/dev/null || true
+    umount -R -l "$ROOTFS/run" 2>/dev/null || true
+    umount -R -l "$ROOTFS/tmp" 2>/dev/null || true
     rm -rf "$ROOTFS"
     mkdir -p "$WORK_DIR/debootstrap-cache" "$ROOTFS/dev"
     # 本沙箱禁止 mknod：先把宿主 /dev rbind 进目标（setup_devices_simple 会跳过已存在的设备），
     # 并用 container=lxc 让 debootstrap 跳过 mknod 自检。
     mount --rbind /dev "$ROOTFS/dev" 2>/dev/null || warn "/dev rbind 失败"
-    container=lxc debootstrap --variant=minbase --arch=amd64 \
-        --cache-dir="$WORK_DIR/debootstrap-cache" \
-        "$UBUNTU_CODENAME" "$ROOTFS" "$MIRROR"
+    MOUNTS_DONE=1   # 交给 EXIT trap 兜底卸载：debootstrap 中途失败也不会把 /dev 挂载留在 rootfs 里被 rm -rf 穿透
+    if [[ -n "$DEBOOTSTRAP_DATA_DIR" ]]; then
+        container=lxc DEBOOTSTRAP_DIR="$DEBOOTSTRAP_DATA_DIR" "$DEBOOTSTRAP_BIN" --variant=minbase --arch=amd64 \
+            --cache-dir="$WORK_DIR/debootstrap-cache" \
+            "$UBUNTU_CODENAME" "$ROOTFS" "$MIRROR"
+    else
+        container=lxc "$DEBOOTSTRAP_BIN" --variant=minbase --arch=amd64 \
+            --cache-dir="$WORK_DIR/debootstrap-cache" \
+            "$UBUNTU_CODENAME" "$ROOTFS" "$MIRROR"
+    fi
     umount -R "$ROOTFS/dev" 2>/dev/null || true
+    MOUNTS_DONE=0
     mark_stage debootstrap
     ok "debootstrap 完成：$(du -sh "$ROOTFS" | cut -f1)"
 }

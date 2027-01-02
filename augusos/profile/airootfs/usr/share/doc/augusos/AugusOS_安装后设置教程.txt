@@ -214,7 +214,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
     206MB 的 opencode 二进制、壁纸与大尺寸图标，也不包含任何 API Key。
 【内置软件清单】（按类别）
   1) 系统与桌面
-     Linux 6.8 HWE 内核 · Ubuntu 22.04 LTS 用户态 · Xfce 4.16 · picom 毛玻璃 ·
+     Linux HWE 内核（linux-generic-hwe-26.04）· Ubuntu 26.04 LTS 用户态 · Xfce 4.16 · picom 毛玻璃 ·
      Plank Dock · LightDM · fcitx5 + 拼音输入法 · Liquid Glass 时间感知主题
   2) Augus 自研应用
      ❄️ Augus Frost 冰封窗口 · ⚡ Augus Shift 异构任务调度 · 🗣️ Augus 语令（中文指令
@@ -260,7 +260,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
  12) 自动更新（Augus AutoUpdate）
      🔄 开机后约 2 分钟由 augus-autoupdate.timer 自动执行：CPU 微码 + GPU 驱动
      （NVIDIA 用 ubuntu-drivers；AMD/Intel 用 Mesa/Vulkan）+ linux-firmware、内核
-     linux-generic-hwe-22.04、用户态 full-upgrade；默认全开，可在设置或自动更新中心随时关闭，
+     linux-generic-hwe-26.04、用户态 full-upgrade；默认全开，可在设置或自动更新中心随时关闭，
      更新后不自动重启；Live ISO 默认跳过；配置 /etc/augusos/autoupdate.conf
 【Plank Dock 默认 22 项】
   🚀 应用库与控制中心 · 👋 欢迎中心 · 📁 Thunar · 🌐 Firefox · 🖥️ 终端 · 📝 文本编辑器 ·
@@ -530,7 +530,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         1) CPU/GPU 驱动与固件：Intel CPU 装 intel-microcode、AMD CPU 装 amd64-microcode；
            识别到 NVIDIA 显卡时安装 ubuntu-drivers-common 并执行 ubuntu-drivers autoinstall；
            AMD/Intel 显卡更新 Mesa/Vulkan 包；每次都包含 linux-firmware。
-        2) 内核版本：安装 linux-generic-hwe-22.04（HWE 内核元包，更新后需重启生效）。
+        2) 内核版本：安装 linux-generic-hwe-26.04（HWE 内核元包，更新后需重启生效）。
         3) 用户态软件包：apt-get update 后执行 apt-get full-upgrade -y（只使用系统现有 Ubuntu 官方源）。
   默认策略（用户可编辑文件 /etc/augusos/autoupdate.conf）：
         enabled=true          # 开机自动更新总开关
@@ -540,7 +540,7 @@ Augus OS 27 January · 安装后完整设置教程（V1.0.0）
         phased_updates=true   # 不等待 Ubuntu 分阶段发布节流
         check_network=true    # 离线时跳过本轮并记录
         skip_live=true        # Live ISO / casper 默认跳过
-        kernel_package=linux-generic-hwe-22.04
+        kernel_package=linux-generic-hwe-26.04
   怎么关闭 / 调整：
         ⚙️ 设置 → 🔄 自动更新 → 点「⏸ 关闭开机更新」；或在「🔄 自动更新」控制中心里
         点总开关、单独切换「CPU/GPU 驱动」「内核版本」「用户态软件包」，或点「🔍 仅检查」
@@ -878,7 +878,7 @@ Augus OS 27 January · 用户许可协议（V1.0.0）
 请在使用本系统前阅读以下条款。继续使用或点击“我已阅读并同意”即表示你理解并接受本协议。
 
 一、软件性质
-1. Augus OS 27 January（版本 V1.0.0）是基于 Ubuntu 22.04 LTS 用户态与开源组件构建的社区
+1. Augus OS 27 January（版本 V1.0.0）是基于 Ubuntu 26.04 LTS 用户态与开源组件构建的社区
    Linux 发行版，包含项目自研脚本、主题、配置，以及大量第三方开源软件。
 2. 第三方软件各自遵循其原许可证（GPL、LGPL、MIT、Apache-2.0、MPL 等）；项目自有脚本与
    主题的许可证以公开发布源码仓库中的 LICENSE 文件为准（未发布前随源码包说明）。

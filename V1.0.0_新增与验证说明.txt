@@ -855,3 +855,36 @@ V1.0.0 新增 Augus AutoUpdate（开机自动更新 CPU/GPU 驱动、内核、�
      CLI status/doctor/enable 拒绝未就绪/就绪后启用/preview 不写 uinput/run 写出事件/disable、
      dry-run 内置脚本与自定义 JSONL 脚本。
    · 回归：其余 8 套测试（base / wayland / frost / shift / breathe / autoupdate / remote / region）通过。
+
+========================================================================
+十、默认基础系统切换为 Ubuntu 26.04 LTS（resolute）
+========================================================================
+
+1. 背景与改动
+   · 用户要求把 Augus OS 的“基于版本”从 Ubuntu 22.04 LTS（jammy）改为 Ubuntu 26.04 LTS
+     （codename resolute）。构建脚本原本已支持 --release=jammy|noble|resolute，本次把
+     默认值统一改为 resolute。
+   · scripts/build-ubuntu.sh：默认 codename=resolute（26.04）、内核元包
+     linux-image-generic-hwe-26.04、包清单 packages.resolute；--release=jammy / noble 仍可选。
+   · profile/airootfs/root/customize_airootfs.sh：默认目标 codename 改为 resolute。
+   · profile/airootfs/usr/local/lib/augusos/release_info.py：缺省回退改为
+     resolute / 26.04 / linux-generic-hwe-26.04。
+   · etc/augusos/autoupdate.conf 与 autoupdate_engine.py：默认内核包改为
+     linux-generic-hwe-26.04（模板与异常回退同步）。
+   · augus-settings / augus-setup / augusos-welcome：缺少 release_info 时的回退标签改为
+     Ubuntu 26.04 LTS。
+   · 文档同步：README.md、DEVELOPERS.md、AugusOS_安装后设置教程.txt（rootfs 内与仓库根
+     两份）中的基础版本与内核包描述改为 26.04 / hwe-26.04。
+
+2. 验证记录
+   · tests/base/run_all.sh 60 项全部 PASS（默认目标断言改为 resolute / 26.04 / hwe-26.04 /
+     packages.resolute，并新增 --release=jammy 仍可选的检查）；tests/autoupdate 11 组 PASS。
+   · 说明：breathe / wayland 等其余测试在改默认值之前跑过，改后仅复跑 base 与 autoupdate。
+   · 未实测（截至本记录）：基于 resolute 的完整 ISO 仍在构建中，chroot 安装与启动未完成；
+     --release=noble 仍只验证过包清单与配置解析。
+
+3. 构建脚本安全修复
+   · stage_debootstrap 在 rm -rf "$ROOTFS" 之前先 unmount_pseudo_fs 并对 rootfs/dev、
+     sys、run、tmp 做 umount -R -l，避免上次中断残留的 /dev rbind 被 rm -rf 穿透而删掉
+     宿主 /dev 设备节点；debootstrap 的 /dev rbind 挂载后立即置 MOUNTS_DONE=1 交由
+     EXIT trap 兜底卸载，成功后复位 MOUNTS_DONE=0。

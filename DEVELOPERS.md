@@ -12,12 +12,12 @@
 
 | 项目 | 说明 |
 |---|---|
-| 基础系统 | 默认 Ubuntu 22.04 LTS（jammy）用户态 + Linux 6.8 HWE；构建链路已参数化，可选 noble（24.04）/ resolute（26.04） |
+| 基础系统 | 默认 Ubuntu 26.04 LTS（resolute）用户态 + Linux 6.14/6.17+ HWE 内核元包 `linux-image-generic-hwe-26.04`；构建链路已参数化，可选 noble（24.04）/ jammy（22.04） |
 | Live / 安装 | Debian live-boot / casper 风格 + Calamares 图形安装器 |
 | 桌面 | Xfce 4.16 + picom（dual_kawase 毛玻璃）+ Plank + LightDM + 自研液态玻璃主题层 |
 | 预装包 | `profile/packages.{jammy,noble,resolute}`：379 / 376 / 374 个唯一包（均经 Ubuntu 官方索引实测存在，`scripts/verify-packages.py` 校验） |
-| 构建 | `scripts/build-ubuntu.sh [--release=jammy|noble|resolute]`：debootstrap → chroot → airootfs → squashfs → BIOS/UEFI ISO |
-| 测试 | `tests/base` 59 项、`tests/wayland` 58 项、`tests/gesture` 45 项、`tests/breathe` 42 项、`tests/region` 20 项、`tests/remote` 14 项、`tests/frost` 14 项、`tests/shift` 15 项、`tests/autoupdate` 11 组 |
+| 构建 | `scripts/build-ubuntu.sh [--release=resolute|noble|jammy]`：debootstrap → chroot → airootfs → squashfs → BIOS/UEFI ISO（默认 resolute，宿主 debootstrap 过旧时自动改用 `/opt/augusos-debootstrap` 新版） |
+| 测试 | `tests/base` 60 项、`tests/wayland` 58 项、`tests/gesture` 45 项、`tests/breathe` 42 项、`tests/region` 20 项、`tests/remote` 14 项、`tests/frost` 14 项、`tests/shift` 15 项、`tests/autoupdate` 11 组 |
 | 源码形态 | 系统文件全部通过 `profile/airootfs/` 覆盖进 rootfs；二进制大文件不跟踪 |
 | 文档 | 用户 README、本开发文档、设置教程、V1.0.0 验证说明、设计目标书 |
 
@@ -159,8 +159,8 @@ sudo bash scripts/build-ubuntu.sh
 | 步骤 | 内容 |
 |---|---|
 | `0/9` | 环境检查（工具、root、包清单） |
-| `1/9` | `debootstrap jammy minbase` |
-| `2/9` | chroot 安装 `packages.jammy`（中断后可跳过已完成阶段） |
+| `1/9` | `debootstrap resolute minbase` |
+| `2/9` | chroot 安装 `packages.resolute`（中断后可跳过已完成阶段） |
 | `3/9` | 覆盖 `profile/airootfs/` → 执行 `customize_airootfs.sh`、`02-user-home.sh` |
 | `4/9` | 下载 Mozilla 官方 Firefox zh-CN tar 包到 `/opt/firefox` |
 | `5/9` | 清理 rootfs（apt 缓存、machine-id 等） |
@@ -177,14 +177,14 @@ sudo bash scripts/build-ubuntu.sh
 sudo bash scripts/build-ubuntu.sh --stage=packages   # 只跑到指定阶段
 sudo bash scripts/build-ubuntu.sh --clean            # 清理 work-ubuntu 重来
 sudo bash scripts/build-ubuntu.sh --with-macos-de    # 可选：把 macos-de 源码放进 ISO
-sudo bash scripts/build-ubuntu.sh --release=noble    # 目标发行版：jammy（默认）/ noble / resolute
+sudo bash scripts/build-ubuntu.sh --release=jammy    # 目标发行版：resolute（默认）/ noble / jammy
 bash scripts/build-ubuntu.sh --print-config          # 非 root 干跑：打印解析后的目标配置并退出
 bash scripts/build-ubuntu.sh --release=resolute --print-config
 ```
 
 ### 5.3 构建目标参数化（P1-1）
 
-- 目标优先级：`--release=` 参数 > `AUGUS_RELEASE` 环境变量 > 既有 `UBUNTU_CODENAME` 环境变量 > 默认 `jammy`；白名单外的 codename 直接报错退出。
+- 目标优先级：`--release=` 参数 > `AUGUS_RELEASE` 环境变量 > 既有 `UBUNTU_CODENAME` 环境变量 > 默认 `resolute`；白名单外的 codename 直接报错退出。
 - 每个发行版对应：`profile/packages.<codename>` 清单、HWE 内核镜像包与 AutoUpdate 内核元包（22.04 → `hwe-22.04`，24.04 → `hwe-24.04`，26.04 → `hwe-26.04`，均经索引实测存在）。
 - 构建时 `customize_airootfs.sh` 把目标写入 rootfs 的 `/etc/augusos/build-target`（`codename=` / `release=` / `kernel_package=`），并按目标改写 `/etc/os-release` 的 `UBUNTU_CODENAME`。
 - 运行时 `usr/local/lib/augusos/release_info.py` 读取 `build-target`（可用 `AUGUS_BUILD_TARGET` 覆盖路径做测试）；文件缺失回退 jammy / 22.04 / `linux-generic-hwe-22.04`，保证既有行为不变；白名单外的 codename 抛 `UnknownCodenameError`。

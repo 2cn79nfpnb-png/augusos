@@ -7,7 +7,7 @@
 该文件，向自动更新引擎、设置 / 欢迎中心 / 设置向导等组件提供当前构建目标。
 
 缺省（无 build-target 文件、或环境变量 AUGUS_BUILD_TARGET 指向的文件缺失）时
-回退到 jammy / 22.04 / linux-generic-hwe-22.04，保证既有行为与既有测试不变。
+回退到 resolute / 26.04 / linux-generic-hwe-26.04（Ubuntu 26.04 LTS 默认目标）。
 
 白名单：codename 仅接受 jammy / noble / resolute；其它值抛 UnknownCodenameError。
 """
@@ -28,7 +28,7 @@ _KNOWN = {
     "resolute": {"release": "26.04", "kernel_package": "linux-generic-hwe-26.04"},
 }
 
-_DEFAULTS = {"codename": "jammy", "release": "22.04", "kernel_package": "linux-generic-hwe-22.04"}
+_DEFAULTS = {"codename": "resolute", "release": "26.04", "kernel_package": "linux-generic-hwe-26.04"}
 
 
 class UnknownCodenameError(ValueError):

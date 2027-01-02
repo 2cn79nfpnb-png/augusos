@@ -43,8 +43,8 @@ DEFAULT_RUN_DIR = "/run/augusos"
 try:
     import release_info as _release_info
     DEFAULT_KERNEL_PACKAGE = _release_info.kernel_package()
-except Exception:  # noqa: BLE001 —— 无 build-target / 库缺失时回退 jammy 默认
-    DEFAULT_KERNEL_PACKAGE = "linux-generic-hwe-22.04"
+except Exception:  # noqa: BLE001 —— 无 build-target / 库缺失时回退 resolute（26.04 LTS）默认
+    DEFAULT_KERNEL_PACKAGE = "linux-generic-hwe-26.04"
 
 # key -> (type, default)
 CONFIG_SPEC = {
@@ -64,7 +64,7 @@ DEFAULT_CONFIG_TEXT = """# Augus OS 27 January —— Augus AutoUpdate 自动更
 enabled=true
 # drivers=true：自动更新 CPU 微码、GPU 驱动（NVIDIA 走 ubuntu-drivers，AMD/Intel 走 Mesa/Vulkan）与 linux-firmware。
 drivers=true
-# kernel=true：自动更新内核（缺省 linux-generic-hwe-22.04；构建时按目标发行版注入对应 HWE 元包），更新后需要重启生效。
+# kernel=true：自动更新内核（缺省 linux-generic-hwe-26.04；构建时按目标发行版注入对应 HWE 元包），更新后需要重启生效。
 kernel=true
 # userspace=true：自动执行 Ubuntu 用户态软件包升级（apt-get full-upgrade）。
 userspace=true
@@ -74,8 +74,8 @@ phased_updates=true
 check_network=true
 # skip_live=true：Live ISO / casper 启动时跳过自动更新，只对安装到硬盘的系统自动更新。
 skip_live=true
-# 内核元包（缺省 Ubuntu 22.04 HWE；构建 customize 阶段按 --release 目标改写为对应 HWE 元包）。
-kernel_package=linux-generic-hwe-22.04
+# 内核元包（缺省 Ubuntu 26.04 HWE；构建 customize 阶段按 --release 目标改写为对应 HWE 元包）。
+kernel_package=linux-generic-hwe-26.04
 """
 
 # 常用环境变量钩子（隔离测试 / 无 systemd 环境）
